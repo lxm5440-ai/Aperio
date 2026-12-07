@@ -1967,7 +1967,8 @@ const List<String> _monospaceFontFamilyFallback = <String>[
   'monospace',
 ];
 
-const Color _brandSeedColor = Color(0xFF3B82F6);
+/// Teal-blue brand seed, matching the launcher icon gradient.
+const Color _brandSeedColor = Color(0xFF0E9BB5);
 
 /// Resolves the application's Material palette for the requested brightness.
 ColorScheme operitColorScheme(

@@ -25,6 +25,12 @@ const List<ThemeColorPreset> themeColorPresets = <ThemeColorPreset>[
     useCustomColors: false,
   ),
   ThemeColorPreset(
+    id: 'teal',
+    primaryColor: 0xFF0E9BB5,
+    secondaryColor: 0xFF2563EB,
+    useCustomColors: true,
+  ),
+  ThemeColorPreset(
     id: 'sky',
     primaryColor: 0xFF4C9EEB,
     secondaryColor: 0xFF32B8C6,

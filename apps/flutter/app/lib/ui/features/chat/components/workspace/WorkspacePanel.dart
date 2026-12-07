@@ -36,6 +36,7 @@ import 'WorkspaceTabModels.dart';
 import 'WorkspaceArtifactOwner.dart';
 import 'WorkspaceArtifactPicker.dart';
 import 'WorkspaceDeviceSessionPicker.dart';
+import 'device/BoundDeviceSurfaceStore.dart';
 import 'device/WorkspaceDeviceSurfacePicker.dart';
 import 'WorkspaceSession.dart';
 import 'WorkspaceUnbindDialog.dart';
@@ -1215,6 +1216,11 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
   }) async {
     try {
       if (selection == null) {
+        // Prefer the bound device surface so the user's own phone opens
+        // directly without re-selecting; fall back to the local desktop.
+        selection = await BoundDeviceSurfaceStore.load();
+      }
+      if (selection == null) {
         final topology = await _coreClients.server.runtimeRemoteLinkService
             .deviceSpaceTopology();
         final device = topology.devices.firstWhere(
@@ -1223,6 +1229,7 @@ class _WorkspacePanelState extends State<WorkspacePanel> {
         selection = WorkspaceDeviceSurfaceSelection.desktop(
           WorkspaceArtifactOwner.fromDevice(device, topology.currentDeviceId),
         );
+        await BoundDeviceSurfaceStore.save(selection);
       }
       if (!mounted) return;
       final chosen = selection;

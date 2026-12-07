@@ -5,6 +5,7 @@ import 'package:operit2/core/proxy/generated/CoreProxyClients.g.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart';
 import '../WorkspaceArtifactOwner.dart';
 import '../WorkspaceArtifactPicker.dart';
+import 'BoundDeviceSurfaceStore.dart';
 
 const _coreClients = GeneratedCoreProxyClients(ProxyCoreRuntimeBridge());
 
@@ -29,6 +30,18 @@ class WorkspaceDeviceSurfaceSelection {
   final WorkspaceArtifactOwner owner;
   final RuntimeDeviceSurface surface;
 }
+
+/// Rebuilds a surface from a persisted binding (see BoundDeviceSurfaceStore).
+RuntimeDeviceSurface boundSurface({
+  required String? windowId,
+  required String title,
+  required String packageName,
+}) => RuntimeDeviceSurface(
+  windowId: windowId,
+  title: title,
+  packageName: packageName,
+  active: false,
+);
 
 /// Discovers the desktops and native windows of online device-space members.
 Future<WorkspaceDeviceSurfaceSelection?> showWorkspaceDeviceSurfacePicker(
@@ -80,6 +93,9 @@ class _DeviceSurfacePicker extends StatefulWidget {
 
 class _DeviceSurfacePickerState extends State<_DeviceSurfacePicker> {
   late Future<RuntimeDeviceSpaceTopology> _topology;
+  WorkspaceDeviceSurfaceSelection? _bound;
+  bool _boundLoaded = false;
+  bool _autoBindAttempted = false;
 
   /// Starts discovery as soon as the picker opens.
   @override
@@ -92,6 +108,51 @@ class _DeviceSurfacePickerState extends State<_DeviceSurfacePicker> {
   void _reload() {
     _topology = widget.clients.server.runtimeRemoteLinkService
         .deviceSpaceTopology();
+    BoundDeviceSurfaceStore.load().then((bound) {
+      if (mounted) {
+        setState(() {
+          _bound = bound;
+          _boundLoaded = true;
+        });
+      }
+    });
+  }
+
+  /// Binds the local device's primary screen the first time the picker
+  /// opens, so the user's own phone can be invoked directly afterwards.
+  void _maybeAutoBindLocal(
+    RuntimeDeviceSpaceTopology topology,
+    List<RuntimeDeviceSpaceDevice> devices,
+  ) {
+    if (!_boundLoaded || _bound != null || _autoBindAttempted) return;
+    _autoBindAttempted = true;
+    for (final device in devices) {
+      if (device.deviceId == topology.currentDeviceId) {
+        final selection = WorkspaceDeviceSurfaceSelection.desktop(
+          WorkspaceArtifactOwner.fromDevice(device, topology.currentDeviceId),
+        );
+        BoundDeviceSurfaceStore.save(selection);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) setState(() => _bound = selection);
+        });
+        return;
+      }
+    }
+  }
+
+  void _openBound() {
+    final bound = _bound;
+    if (bound != null) Navigator.pop(context, bound);
+  }
+
+  Future<void> _unbind() async {
+    await BoundDeviceSurfaceStore.clear();
+    if (mounted) {
+      setState(() {
+        _bound = null;
+        _autoBindAttempted = true;
+      });
+    }
   }
 
   /// Keeps each device visible while its own targets are loading.
@@ -133,10 +194,37 @@ class _DeviceSurfacePickerState extends State<_DeviceSurfacePicker> {
         if (devices.isEmpty) {
           return const WorkspaceArtifactPickerStatus('设备空间暂无在线设备');
         }
+        _maybeAutoBindLocal(topology, devices);
+        final bound = _bound;
 
         return Column(
           spacing: 6,
           children: [
+            if (bound != null)
+              Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: const Icon(Icons.phone_android_outlined),
+                  title: Text(
+                    '已绑定：${bound.owner.deviceName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    bound.surface.windowId == null
+                        ? '主屏幕 · 点按直接打开'
+                        : '${bound.surface.title} · 点按直接打开',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.link_off_outlined),
+                    tooltip: '解除绑定',
+                    onPressed: _unbind,
+                  ),
+                  onTap: _openBound,
+                ),
+              ),
             for (final device in devices)
               _DeviceGroup(
                 key: ValueKey(device.deviceId),
@@ -164,9 +252,13 @@ class _DeviceGroup extends StatelessWidget {
   final WorkspaceArtifactOwner owner;
   final Future<List<RuntimeDeviceSurface>> Function() loadSurfaces;
 
-  /// Returns the exact target and its owner to the workspace.
-  void _select(BuildContext context, RuntimeDeviceSurface surface) =>
-      Navigator.pop(context, WorkspaceDeviceSurfaceSelection(owner, surface));
+  /// Returns the exact target and its owner to the workspace, remembering
+  /// it as the bound device surface for direct invocation next time.
+  void _select(BuildContext context, RuntimeDeviceSurface surface) {
+    final selection = WorkspaceDeviceSurfaceSelection(owner, surface);
+    BoundDeviceSurfaceStore.save(selection);
+    Navigator.pop(context, selection);
+  }
 
   /// Keeps the primary shortcut visible while screen and window inventories load on demand.
   @override
@@ -178,7 +270,10 @@ class _DeviceGroup extends StatelessWidget {
         WorkspaceArtifactPrimaryAction(
           icon: Icons.desktop_windows_outlined,
           label: desktop.surface.title,
-          onTap: () => Navigator.pop(context, desktop),
+          onTap: () {
+            BoundDeviceSurfaceStore.save(desktop);
+            Navigator.pop(context, desktop);
+          },
         ),
         ExpansionTile(
           shape: const Border(),

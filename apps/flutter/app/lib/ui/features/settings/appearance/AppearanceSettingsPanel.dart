@@ -3388,6 +3388,7 @@ String _themeColorPresetLabel(BuildContext context, String id) {
   final l10n = AppLocalizations.of(context)!;
   return switch (id) {
     'default' => l10n.settingsAppearanceColorDefault,
+    'teal' => '青蓝',
     'sky' => l10n.settingsAppearanceColorSky,
     'matcha' => l10n.settingsAppearanceColorMatcha,
     'ember' => l10n.settingsAppearanceColorEmber,
