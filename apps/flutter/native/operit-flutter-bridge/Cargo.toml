@@ -131,3 +131,5 @@ opt-level = 2
 opt-level = "s"
 lto = "fat"
 codegen-units = 1
+# Strip symbol tables too: same cold-start budget, smaller ELF to page in.
+strip = "symbols"
