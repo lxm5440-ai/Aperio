@@ -49,6 +49,11 @@ def build(source: Path | None = None) -> None:
     else:
         managed_compiler = ROOT / '.ci-tools/emsdk/upstream/emscripten/em++.py'
         if not managed_compiler.is_file():
+            # Clean checkouts (for example CI runners) have no .ci-tools
+            # directory, and not every workflow installs Emscripten first.
+            # Install the pinned SDK on demand so a clean tree can build.
+            _install_emsdk()
+        if not managed_compiler.is_file():
             raise FileNotFoundError('USearch requires Emscripten: install .ci-tools/emsdk or set EMXX to em++.')
         command = [sys.executable, str(managed_compiler)]
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -58,6 +63,21 @@ def build(source: Path | None = None) -> None:
     _publish_example(output)
     print('Built', output.stat().st_size, 'bytes from', REVISION)
 
+
+
+# Installs the pinned Emscripten SDK into .ci-tools/emsdk when missing.
+def _install_emsdk() -> None:
+    emsdk_dir = ROOT / '.ci-tools/emsdk'
+    if not (emsdk_dir / 'emsdk.py').is_file():
+        emsdk_dir.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ['git', 'clone', '--depth', '1',
+             'https://github.com/emscripten-core/emsdk.git', str(emsdk_dir)],
+            check=True,
+        )
+    emsdk_py = str(emsdk_dir / 'emsdk.py')
+    subprocess.run([sys.executable, emsdk_py, 'install', '4.0.10'], check=True)
+    subprocess.run([sys.executable, emsdk_py, 'activate', '4.0.10'], check=True)
 
 # Refreshes the example's module from the same owner-built binary.
 def _publish_example(output: Path) -> None:
