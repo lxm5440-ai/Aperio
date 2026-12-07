@@ -11,6 +11,8 @@
     <string name="operit_documents_workspaces">Operit2 Workspaces</string>
     <string name="data_rescue_shortcut_short">数据救援</string>
     <string name="data_rescue_shortcut_long">打开独立数据救援</string>
+    <string name="voice_assistant_shortcut_short">语音助手</string>
+    <string name="voice_assistant_shortcut_long">打开语音助手直接说话</string>
     <string name="operit_core_service_name">Operit Core</string>
     <string name="operit_core_service_status">Core runtime is available in the background</string>
     <string name="background_task_settings">Background tasks</string>

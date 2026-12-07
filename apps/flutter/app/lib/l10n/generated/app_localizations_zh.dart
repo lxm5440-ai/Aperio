@@ -988,6 +988,21 @@ class AppLocalizationsZh extends AppLocalizations {
       '请先在设置 > 模型与 AI 中添加并选中一个语音识别配置。';
 
   @override
+  String get chatSpeechInputAuthFailed =>
+      '语音识别还没配好：Key 无效或未填写。点下方按钮去设置，选本地模型下载（离线可用），或填入 API Key。';
+
+  @override
+  String get chatSpeechInputNetworkFailed =>
+      '语音识别连不上网络，检查网络或代理后再试一次。';
+
+  @override
+  String get chatSpeechInputGenericFailed =>
+      '语音识别失败了，再试一次；一直失败就点下方按钮检查语音识别配置。';
+
+  @override
+  String get chatSpeechOpenSettings => '去设置语音识别';
+
+  @override
   String get chatSpeechNoTextRecognized => '未识别到文本';
 
   @override

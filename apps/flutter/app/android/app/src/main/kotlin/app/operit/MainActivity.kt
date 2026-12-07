@@ -7,6 +7,7 @@ import android.util.Log
 import android.view.Display
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 import dev.floating_windows.FloatingWindowsPlugin
 
 class MainActivity : FlutterActivity() {
@@ -15,6 +16,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val TAG = "OperitMainActivity"
         const val NOTIFICATION_ACTIVATION_EXTRA = "app.operit.notificationActivation"
+        const val ASSISTANT_LAUNCH_EXTRA = "app.operit.assistantLaunch"
         @Volatile private var activeActivity: MainActivity? = null
 
         fun currentActivity(): MainActivity? = activeActivity
@@ -28,12 +30,15 @@ class MainActivity : FlutterActivity() {
     internal val documentPickerRequest = DocumentPickerRequest()
     private var pendingNotificationActivation: Map<String, String>? = null
     private var notificationActivationReceiverReady = false
+    private var assistantChannel: MethodChannel? = null
+    private var pendingAssistantLaunch = false
 
     /** Initializes the runtime host while Flutter owns the system bar layout. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         activeActivity = this
         recordNotificationActivation(intent)
+        recordAssistantLaunch(intent)
         incomingFileChannel.receive(intent)
         requestHighestRefreshRate()
     }
@@ -70,6 +75,21 @@ class MainActivity : FlutterActivity() {
         nativeCrashChannel = NativeCrashChannel(this)
         nativeCrashChannel.configure(flutterEngine.dartExecutor.binaryMessenger)
         incomingFileChannel = IncomingFileChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        assistantChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.operit/assistant",
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "takeAssistantLaunch" -> {
+                        val pending = pendingAssistantLaunch
+                        pendingAssistantLaunch = false
+                        result.success(pending)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -113,7 +133,28 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         recordNotificationActivation(intent)
+        recordAssistantLaunch(intent)
         incomingFileChannel.receive(intent)
+    }
+
+    /**
+     * Records a Siri-style assistant launch (system assist gesture,
+     * voice-assist intent, or the voice home-screen shortcut) so Flutter
+     * can open straight into listening, now or once its handler is ready.
+     */
+    private fun recordAssistantLaunch(intent: Intent?) {
+        val action = intent?.action ?: return
+        val isAssistantLaunch = action == Intent.ACTION_ASSIST ||
+            action == Intent.ACTION_VOICE_ASSIST ||
+            intent.getBooleanExtra(ASSISTANT_LAUNCH_EXTRA, false) ||
+            intent.getStringExtra(ASSISTANT_LAUNCH_EXTRA) == "true"
+        if (!isAssistantLaunch) return
+        val channel = assistantChannel
+        if (channel != null) {
+            channel.invokeMethod("assistantLaunch", null)
+        } else {
+            pendingAssistantLaunch = true
+        }
     }
 
     /** Rejects accidental local runtime creation from a module client process. */

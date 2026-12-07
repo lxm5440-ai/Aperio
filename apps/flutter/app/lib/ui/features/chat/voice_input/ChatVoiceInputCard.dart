@@ -9,7 +9,11 @@ import 'package:flutter/scheduler.dart';
 import 'package:operit_ui/operit_ui.dart';
 
 import '../../../../l10n/generated/app_localizations.dart';
+import '../../../main/navigation/AppNavigationModels.dart';
+import '../../../main/screens/OperitScreens.dart';
+import '../../../main/screens/ScreenRouteRegistry.dart';
 import '../../../theme/OperitTheme.dart';
+import '../../settings/models/SettingsModels.dart';
 import 'ChatVoiceInputSession.dart';
 import 'ChatVoiceWave.dart';
 
@@ -637,6 +641,26 @@ class _ChatVoiceInputCardState extends State<ChatVoiceInputCard>
                   _buildStatusPill(scheme),
                 ],
               ),
+              if (widget.session.phase == ChatVoiceInputPhase.error &&
+                  _problemNeedsSettings)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton.icon(
+                    onPressed: _openSpeechSettings,
+                    icon: const Icon(Icons.settings_outlined, size: 16),
+                    label: Text(
+                      AppLocalizations.of(context)!.chatSpeechOpenSettings,
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 2),
               Align(
                 alignment: AlignmentDirectional.centerEnd,
@@ -682,14 +706,8 @@ class _ChatVoiceInputCardState extends State<ChatVoiceInputCard>
       );
     }
     final l10n = AppLocalizations.of(context)!;
-    final problem = session.problem;
     final (String message, Color color) = switch (session.phase) {
-      ChatVoiceInputPhase.error => (
-        problem!.isMissingConfiguration
-            ? l10n.chatSpeechInputConfigurationRequired
-            : l10n.chatSpeechInputFailed('${problem.error}'),
-        scheme.error,
-      ),
+      ChatVoiceInputPhase.error => (_problemMessage(l10n), scheme.error),
       ChatVoiceInputPhase.empty => (
         l10n.chatSpeechNoTextRecognized,
         scheme.onSurfaceVariant,
@@ -701,6 +719,67 @@ class _ChatVoiceInputCardState extends State<ChatVoiceInputCard>
       style: baseStyle.copyWith(color: color),
       maxLines: _maxTextLines,
       overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  /// Raw failure text, only used to classify the problem for display.
+  String get _problemText =>
+      '${widget.session.problem?.error ?? ''}'.toLowerCase();
+
+  /// Whether the failure is a missing or rejected speech configuration,
+  /// e.g. an STT service answering 401 for a missing or invalid API key.
+  bool get _problemIsConfiguration {
+    final problem = widget.session.problem;
+    if (problem == null) return false;
+    if (problem.isMissingConfiguration) return true;
+    final text = _problemText;
+    return text.contains('401') ||
+        text.contains('403') ||
+        text.contains('unauthorized') ||
+        text.contains('authentication') ||
+        text.contains('api key') ||
+        text.contains('api_key') ||
+        text.contains('invalid key');
+  }
+
+  /// Whether the failure looks like a network problem.
+  bool get _problemIsNetwork {
+    final text = _problemText;
+    return text.contains('timeout') ||
+        text.contains('timed out') ||
+        text.contains('connection') ||
+        text.contains('network') ||
+        text.contains('socket') ||
+        text.contains('dns') ||
+        text.contains('unreachable');
+  }
+
+  /// Whether offering a jump to speech settings can fix this failure.
+  bool get _problemNeedsSettings =>
+      _problemIsConfiguration || !_problemIsNetwork;
+
+  /// Friendly, actionable description of the failure. The raw exception
+  /// (often an English COMMAND_ERROR dump) is logged, never shown.
+  String _problemMessage(AppLocalizations l10n) {
+    final problem = widget.session.problem;
+    if (problem != null && problem.isMissingConfiguration) {
+      return l10n.chatSpeechInputConfigurationRequired;
+    }
+    if (_problemIsConfiguration) return l10n.chatSpeechInputAuthFailed;
+    if (_problemIsNetwork) return l10n.chatSpeechInputNetworkFailed;
+    return l10n.chatSpeechInputGenericFailed;
+  }
+
+  /// Dismisses the card and opens speech recognition settings.
+  void _openSpeechSettings() {
+    widget.session.advance();
+    final entry = ScreenRouteRegistry.toEntry(
+      screen: const SettingsScreenRoute(category: SettingsCategory.tts),
+    );
+    AppRouterGateway.navigate(
+      routeId: entry.routeId,
+      args: entry.args,
+      source: entry.source,
     );
   }
 

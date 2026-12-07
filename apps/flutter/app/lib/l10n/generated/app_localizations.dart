@@ -1918,6 +1918,30 @@ abstract class AppLocalizations {
   /// **'Select a speech recognition configuration in Settings > Models & AI before using speech input.'**
   String get chatSpeechInputConfigurationRequired;
 
+  /// No description provided for @chatSpeechInputAuthFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音识别还没配好：Key 无效或未填写。点下方按钮去设置，选本地模型下载（离线可用），或填入 API Key。'**
+  String get chatSpeechInputAuthFailed;
+
+  /// No description provided for @chatSpeechInputNetworkFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音识别连不上网络，检查网络或代理后再试一次。'**
+  String get chatSpeechInputNetworkFailed;
+
+  /// No description provided for @chatSpeechInputGenericFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'语音识别失败了，再试一次；一直失败就点下方按钮检查语音识别配置。'**
+  String get chatSpeechInputGenericFailed;
+
+  /// No description provided for @chatSpeechOpenSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'去设置语音识别'**
+  String get chatSpeechOpenSettings;
+
   /// No description provided for @chatSpeechNoTextRecognized.
   ///
   /// In en, this message translates to:

@@ -484,6 +484,10 @@
     }
   },
   "chatSpeechInputConfigurationRequired": "Sélectionnez une configuration de reconnaissance vocale dans Paramètres > Modèles et IA avant d'utiliser la saisie vocale.",
+  "chatSpeechInputAuthFailed": "La reconnaissance vocale n'est pas encore configurée : la clé API est manquante ou invalide. Touchez le bouton ci-dessous pour télécharger un modèle local (hors ligne) ou saisir une clé API.",
+  "chatSpeechInputNetworkFailed": "La reconnaissance vocale n'a pas pu joindre le réseau. Vérifiez la connexion ou le proxy, puis réessayez.",
+  "chatSpeechInputGenericFailed": "Échec de la reconnaissance vocale. Réessayez, ou touchez le bouton ci-dessous pour vérifier les réglages.",
+  "chatSpeechOpenSettings": "Ouvrir les réglages vocaux",
   "chatSpeechNoTextRecognized": "Aucune parole reconnue.",
   "chatVoiceListening": "Écoute en cours…",
   "chatVoiceStopListening": "Arrêter la saisie vocale",

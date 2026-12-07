@@ -53,6 +53,8 @@ import '../components/workspace/ChatContextStatsTopBarButton.dart';
 import '../components/workspace/WorkspaceLayoutMetrics.dart';
 import '../components/workspace/WorkspaceSession.dart';
 import '../components/workspace/WorkspaceTopBarButton.dart';
+import '../components/MessageContextMenu.dart' show cleanMessageContent;
+import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
 import '../voice_input/CoreChatVoiceInput.dart';
 import '../viewmodel/ChatSelectionTransition.dart';
@@ -300,6 +302,18 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
   final _messageNavigation = ChatMessageNavigationController();
+  /// Host channel reporting Siri-style assistant launches (ASSIST intent,
+  /// voice-assist intent, or the home-screen voice shortcut).
+  static const MethodChannel _assistantChannel = MethodChannel(
+    'app.operit/assistant',
+  );
+
+  /// Whether the current turn started by voice and its reply should be spoken.
+  bool _voiceReplyPending = false;
+
+  /// Only AI messages newer than this timestamp may be spoken as the reply.
+  int _voiceReplyAfterTimestamp = 0;
+
   late final ChatVoiceInputSession _voiceInput = ChatVoiceInputSession(
     core: CoreChatVoiceInput(_viewModel.clients.servicesSttRecognitionService),
     selectedConfigId: () =>
@@ -402,6 +416,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _autoScrollToBottomNotifier = ValueNotifier<bool>(_autoScrollToBottom);
     _toastMessageNotifier = ValueNotifier<String?>(_toastMessage);
     _workspaceSession = WorkspaceShell.session;
+    _bindAssistantLaunch();
     _workspaceOpen = _workspaceSession.isOpen;
     if (!widget.embedded) {
       _workspaceSession.onOpenRequested = _openWorkspace;
@@ -2467,6 +2482,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     _publishChatContentData();
     _scheduleScrollToBottom();
+    _maybeSpeakVoiceReply();
   }
 
   /// Applies a locally requested visual transition before routed Core state arrives.
@@ -2569,6 +2585,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     _syncPendingQueueAfterSnapshot();
     _updateIncomingAttachmentReceiver();
+    _maybeSpeakVoiceReply();
   }
 
   /// Clears the terminal error owned by the active chat-flow binding.
@@ -2769,16 +2786,109 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _startSendMessageText(submittedText, chatId);
   }
 
-  /// Replaces the draft with a finished voice transcript and refocuses it.
+  /// Sends a finished voice transcript immediately, Siri-style, and marks
+  /// the reply to be spoken aloud when it completes.
   void _commitVoiceTranscript(String text) {
-    if (!mounted) {
+    if (!mounted || text.trim().isEmpty) {
       return;
     }
+    _voiceReplyPending = true;
+    _voiceReplyAfterTimestamp = _messages.isEmpty
+        ? 0
+        : _messages.last.timestamp;
     _messageController.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
-    _inputFocusNode.requestFocus();
+    _inputFocusNode.unfocus();
+    unawaited(_sendMessageWithHooks(_BusyDraftSendMode.queue));
+  }
+
+  /// Speaks the finished AI reply once, when the turn started by voice.
+  void _maybeSpeakVoiceReply() {
+    if (!_voiceReplyPending || !mounted || widget.embedded) {
+      return;
+    }
+    if (_loading || _inputProcessingState.isProcessing) {
+      return;
+    }
+    ChatUiMessage? reply;
+    for (final message in _messages.reversed) {
+      if (message.sender == 'ai' &&
+          message.timestamp > _voiceReplyAfterTimestamp) {
+        reply = message;
+        break;
+      }
+      if (message.sender == 'user' &&
+          message.timestamp > _voiceReplyAfterTimestamp) {
+        // The reply has not landed yet; wait for the next update.
+        return;
+      }
+    }
+    if (reply == null) {
+      return;
+    }
+    _voiceReplyPending = false;
+    final chatId = _currentChatId;
+    final text = cleanMessageContent(reply.displayText).trim();
+    if (chatId == null || chatId.trim().isEmpty || text.isEmpty) {
+      return;
+    }
+    unawaited(
+      TtsPlaybackController.instance
+          .speakForMessage(
+            bridge: _viewModel.bridge,
+            chatId: chatId,
+            messageTimestamp: reply.timestamp,
+            variantIndex: reply.selectedVariantIndex,
+            text: text,
+          )
+          .catchError((Object error, StackTrace stackTrace) {
+            ClientLogger.e(
+              'voice reply speech failed',
+              tag: 'AIChatScreen',
+              error: error,
+              stackTrace: stackTrace,
+            );
+          }),
+    );
+  }
+
+  /// Starts listening when the app was opened as the device assistant:
+  /// system assist gesture, voice-assist intent, or the voice shortcut.
+  void _bindAssistantLaunch() {
+    if (widget.embedded) {
+      return;
+    }
+    _assistantChannel.setMethodCallHandler((call) async {
+      if (call.method == 'assistantLaunch') {
+        _startVoiceFromAssistantLaunch();
+      }
+      return null;
+    });
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('takeAssistantLaunch')
+          .then((pending) {
+            if (pending == true) {
+              _startVoiceFromAssistantLaunch();
+            }
+          })
+          .catchError((Object _) {
+            // Host without the assistant channel (desktop, tests): ignore.
+          }),
+    );
+  }
+
+  /// Opens the voice card shortly after an assistant launch, once the
+  /// composer exists. Speech settings errors surface on the card itself.
+  void _startVoiceFromAssistantLaunch() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.embedded) {
+        return;
+      }
+      unawaited(_voiceInput.start());
+    });
   }
 
   /// Starts one send while retaining the chat id that accepted the submit hook.

@@ -11,4 +11,19 @@
             android:targetPackage="app.operit"
             android:targetClass="app.operit.DataRescueActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="voice_assistant"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/voice_assistant_shortcut_short"
+        android:shortcutLongLabel="@string/voice_assistant_shortcut_long">
+        <intent
+            android:action="android.intent.action.VOICE_ASSIST"
+            android:targetPackage="app.operit"
+            android:targetClass="app.operit.MainActivity">
+            <extra
+                android:name="app.operit.assistantLaunch"
+                android:value="true" />
+        </intent>
+    </shortcut>
 </shortcuts>

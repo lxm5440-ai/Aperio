@@ -1023,6 +1023,21 @@ class AppLocalizationsEn extends AppLocalizations {
       'Select a speech recognition configuration in Settings > Models & AI before using speech input.';
 
   @override
+  String get chatSpeechInputAuthFailed =>
+      'Speech recognition is not set up yet: the API key is missing or invalid. Tap the button below to download a local model (works offline) or enter an API key.';
+
+  @override
+  String get chatSpeechInputNetworkFailed =>
+      'Speech recognition could not reach the network. Check your connection or proxy and try again.';
+
+  @override
+  String get chatSpeechInputGenericFailed =>
+      'Speech recognition failed. Try again, or tap the button below to check the speech recognition settings.';
+
+  @override
+  String get chatSpeechOpenSettings => 'Open speech settings';
+
+  @override
   String get chatSpeechNoTextRecognized => 'No speech recognized.';
 
   @override

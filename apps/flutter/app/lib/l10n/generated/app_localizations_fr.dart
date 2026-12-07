@@ -1037,6 +1037,21 @@ class AppLocalizationsFr extends AppLocalizations {
       'Sélectionnez une configuration de reconnaissance vocale dans Paramètres > Modèles et IA avant d\'utiliser la saisie vocale.';
 
   @override
+  String get chatSpeechInputAuthFailed =>
+      "La reconnaissance vocale n'est pas encore configurée : la clé API est manquante ou invalide. Touchez le bouton ci-dessous pour télécharger un modèle local (hors ligne) ou saisir une clé API.";
+
+  @override
+  String get chatSpeechInputNetworkFailed =>
+      "La reconnaissance vocale n'a pas pu joindre le réseau. Vérifiez la connexion ou le proxy, puis réessayez.";
+
+  @override
+  String get chatSpeechInputGenericFailed =>
+      'Échec de la reconnaissance vocale. Réessayez, ou touchez le bouton ci-dessous pour vérifier les réglages.';
+
+  @override
+  String get chatSpeechOpenSettings => 'Ouvrir les réglages vocaux';
+
+  @override
   String get chatSpeechNoTextRecognized => 'Aucune parole reconnue.';
 
   @override
