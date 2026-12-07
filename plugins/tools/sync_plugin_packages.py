@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import zipfile
 import urllib.parse
 import urllib.request
@@ -374,6 +375,9 @@ def _platform_command(executable: str) -> str:
     )
 
 
+_TYPESCRIPT_INSTALL_LOCK = threading.Lock()
+
+
 def _typescript_command(repo_root: Path, *, dry_run: bool) -> str:
     """Resolves the repository-managed TypeScript compiler before PATH."""
     executable = "tsc.cmd" if os.name == "nt" else "tsc"
@@ -389,6 +393,29 @@ def _typescript_command(repo_root: Path, *, dry_run: bool) -> str:
 
     if dry_run:
         return executable
+
+    # Clean checkouts (for example CI runners) have no .ci-tools directory,
+    # and not every workflow runs the BUILDING.md TypeScript install step.
+    # Install the pinned compiler on demand so a clean tree can build.
+    with _TYPESCRIPT_INSTALL_LOCK:
+        if repository_executable.is_file():
+            return str(repository_executable)
+        npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+        if npm is not None:
+            subprocess.run(
+                [
+                    npm,
+                    "install",
+                    "--prefix",
+                    str(repo_root / ".ci-tools" / "typescript"),
+                    "--no-audit",
+                    "--no-fund",
+                    "typescript@5.9.3",
+                ],
+                check=True,
+            )
+            if repository_executable.is_file():
+                return str(repository_executable)
 
     raise FileNotFoundError(
         "TypeScript compiler not found. Expected the repository-managed compiler at "
