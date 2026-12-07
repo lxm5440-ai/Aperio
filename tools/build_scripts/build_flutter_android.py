@@ -150,11 +150,18 @@ def verify_android_release_signatures(apk_path: Path, expected_signer: str) -> N
             )
             if result.returncode:
                 raise RuntimeError(f"Invalid Android APK signature in {apk.name}: {result.stderr.strip()}")
-            certificates = re.findall(
-                r"^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$", result.stdout, re.M,
-            )
+            # apksigner output varies by build-tools version: older releases
+            # print "Signer #1 certificate SHA-256 digest:", newer ones print
+            # "V3.0 Signer: certificate ..." or "Signer (minSdkVersion=...)".
+            certificates = list(dict.fromkeys(re.findall(
+                r"certificate SHA-256 digest: ([a-f0-9]{64})", result.stdout,
+            )))
             if certificates != [expected_signer]:
-                raise RuntimeError(f"Android APK signing certificate does not match the configured release key: {apk.name}")
+                raise RuntimeError(
+                    "Android APK signing certificate does not match the configured "
+                    f"release key: {apk.name} (expected {expected_signer}, "
+                    f"found {certificates or 'none'})"
+                )
 
 
 # Publishes the APK with the shared full release version in its filename.
