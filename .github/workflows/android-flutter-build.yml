@@ -19,7 +19,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Cache the finished runtime outputs. They only depend on the runtime
+      # build scripts/sources, so a hit lets us skip apt, downloads and the
+      # whole native compile. Any script change produces a new key.
+      - name: Cache Android terminal runtime outputs
+        id: runtime-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
+
       - name: Install Android runtime build tools
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -39,13 +56,26 @@ jobs:
             xz-utils
 
       - name: Fetch Android runtime sources
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
 
+      # Cache the NDK separately so a runtime-script change does not force
+      # re-downloading it.
+      - name: Cache Android NDK
+        id: ndk-cache
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
+          key: ${{ runner.os }}-android-ndk-r29-beta4
+
       - name: Fetch Android NDK
+        if: steps.runtime-cache.outputs.cache-hit != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
         run: bash tools/runtime/android/fetch_ndk_wsl.sh
 
       - name: Build Android terminal runtime
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
           bash tools/runtime/android/build_android_tools_wsl.sh
@@ -83,6 +113,67 @@ jobs:
         with:
           name: operit2-android-runtime-${{ github.sha }}
           path: apps/flutter/app/android/app/src/main
+
+      # Repo-managed tools installed on demand by the build scripts:
+      # Emscripten (.ci-tools/emsdk), TypeScript (.ci-tools/typescript),
+      # Corepack/pnpm (.ci-tools/corepack) and the plugin build cache.
+      # The scripts already skip installation when these exist.
+      - name: Cache repo-managed build tools
+        uses: actions/cache@v4
+        with:
+          path: .ci-tools
+          key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-tools-
+
+      # Flutter SDK managed by FVM plus the pub package cache.
+      - name: Cache Flutter SDK and pub cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/fvm
+            ~/AppData/Local/Pub/Cache
+            ~/AppData/Roaming/Pub/Cache
+          key: ${{ runner.os }}-flutter-${{ hashFiles('apps/flutter/app/.fvmrc', 'apps/flutter/app/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-
+
+      # Cargo registry/git checkouts (dependency downloads).
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      # Rust build outputs. Candidate target dirs are listed because the
+      # bridge build may place them at the repo root or next to the crate;
+      # non-existent paths are ignored by the cache action. This is the
+      # single biggest saving when only Dart/UI code changed.
+      - name: Cache Rust build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            target
+            apps/flutter/native/operit-flutter-bridge/target
+            core/target
+          key: ${{ runner.os }}-rust-target-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-target-${{ env.RUST_TOOLCHAIN_VERSION }}-
+
+      # Gradle dependency and build caches.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
       - name: Install bootstrap Dart
         uses: dart-lang/setup-dart@v1
@@ -125,10 +216,14 @@ jobs:
           $toolsDir = "target/operit-build-tools"
           $packageDir = Join-Path $toolsDir $packageName
           $archive = Join-Path $toolsDir "$packageName.nupkg"
+          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
+          if (Test-Path -LiteralPath $libclang) {
+            Write-Host "libclang already present (restored from cache), skipping download"
+            exit 0
+          }
           New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
           Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/$version" -OutFile $archive
           Expand-Archive -Path $archive -DestinationPath $packageDir -Force
-          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
           if (-not (Test-Path -LiteralPath $libclang)) {
             throw "Android bindgen libclang was not prepared at $libclang"
           }
