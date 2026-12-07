@@ -8,6 +8,7 @@ import '../../../../data/preferences/UserPreferencesManager.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../main/layout/NavigationLayoutMetrics.dart';
 import '../../../theme/OperitGlassSurface.dart';
+import '../assistant_identity/AssistantIdentitySettingsCard.dart';
 import '../components/SettingsControlStyles.dart';
 import 'AppLanguageControl.dart';
 
@@ -21,6 +22,10 @@ class GlobalBehaviorSettingsPanel extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
+        const _GlobalBehaviorSectionCard(
+          title: '专属助手',
+          children: <Widget>[AssistantIdentitySettingsCard()],
+        ),
         _GlobalBehaviorSectionCard(
           title: l10n.settingsAppLanguageTitle,
           children: const <Widget>[AppLanguageControl()],

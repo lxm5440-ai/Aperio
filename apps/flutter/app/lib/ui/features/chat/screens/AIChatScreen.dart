@@ -56,6 +56,7 @@ import '../components/workspace/WorkspaceTopBarButton.dart';
 import '../components/MessageContextMenu.dart' show cleanMessageContent;
 import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
+import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../voice_input/CoreChatVoiceInput.dart';
 import '../viewmodel/ChatSelectionTransition.dart';
 import '../viewmodel/ChatViewModel.dart';
@@ -2789,6 +2790,37 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Sends a finished voice transcript immediately, Siri-style, and marks
   /// the reply to be spoken aloud when it completes.
   void _commitVoiceTranscript(String text) {
+    unawaited(_commitVoiceTranscriptWithWakeWord(text));
+  }
+
+  /// Applies the user's own wake word (Settings > 全局行为设置 > 专属助手)
+  /// before sending: a leading wake word is stripped, and speaking only
+  /// the wake word keeps listening for the actual command. Manual mic use
+  /// without the wake word still sends normally.
+  Future<void> _commitVoiceTranscriptWithWakeWord(String rawText) async {
+    var text = rawText;
+    try {
+      final identity = await AssistantIdentityStore.load();
+      if (identity.wakeEnabled && identity.wakeWords.isNotEmpty) {
+        final stripped = identity.stripWakeWord(text);
+        if (stripped != null && stripped.isEmpty) {
+          if (mounted) {
+            _showLocalToast(
+              identity.assistantName.isEmpty
+                  ? '在听，请说指令'
+                  : '${identity.assistantName}在听，请说指令',
+            );
+            unawaited(_voiceInput.start());
+          }
+          return;
+        }
+        if (stripped != null) {
+          text = stripped;
+        }
+      }
+    } catch (_) {
+      // Identity config must never block sending a voice message.
+    }
     if (!mounted || text.trim().isEmpty) {
       return;
     }

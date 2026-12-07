@@ -1,0 +1,154 @@
+// ignore_for_file: file_names
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// User-customizable assistant identity, edited manually in Settings.
+///
+/// Holds the assistant's name, how it should address the user, the wake
+/// word(s) the user chose, and whether wake-word handling is enabled.
+/// Persisted as a small JSON file in the app documents directory (mirrored
+/// to the support directory so the Rust core can find it for the system
+/// prompt). No personal data is hardcoded; everything defaults to empty.
+class AssistantIdentity {
+  const AssistantIdentity({
+    this.assistantName = '',
+    this.userAddressName = '',
+    this.wakeWords = const <String>[],
+    this.wakeEnabled = false,
+  });
+
+  /// Name the assistant calls itself, e.g. what the user typed in Settings.
+  final String assistantName;
+
+  /// How the assistant should address the user.
+  final String userAddressName;
+
+  /// Wake word plus optional aliases, in the user's own wording.
+  final List<String> wakeWords;
+
+  /// Whether wake-word handling is on. Default off.
+  final bool wakeEnabled;
+
+  AssistantIdentity copyWith({
+    String? assistantName,
+    String? userAddressName,
+    List<String>? wakeWords,
+    bool? wakeEnabled,
+  }) {
+    return AssistantIdentity(
+      assistantName: assistantName ?? this.assistantName,
+      userAddressName: userAddressName ?? this.userAddressName,
+      wakeWords: wakeWords ?? this.wakeWords,
+      wakeEnabled: wakeEnabled ?? this.wakeEnabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'assistantName': assistantName,
+    'userAddressName': userAddressName,
+    'wakeWords': wakeWords,
+    'wakeEnabled': wakeEnabled,
+  };
+
+  static AssistantIdentity fromJson(Map<String, dynamic> json) {
+    final rawWords = json['wakeWords'];
+    return AssistantIdentity(
+      assistantName: (json['assistantName'] as String? ?? '').trim(),
+      userAddressName: (json['userAddressName'] as String? ?? '').trim(),
+      wakeWords: rawWords is List
+          ? rawWords
+                .map((word) => word.toString().trim())
+                .where((word) => word.isNotEmpty)
+                .toList(growable: false)
+          : const <String>[],
+      wakeEnabled: json['wakeEnabled'] as bool? ?? false,
+    );
+  }
+
+  /// If [transcript] starts with a configured wake word, returns the rest
+  /// of the sentence (possibly empty when only the wake word was spoken).
+  /// Returns null when no wake word matches.
+  String? stripWakeWord(String transcript) {
+    final text = transcript.trim();
+    if (text.isEmpty) return null;
+    for (final word in wakeWords) {
+      if (word.isEmpty) continue;
+      if (text.startsWith(word)) {
+        return text
+            .substring(word.length)
+            .replaceFirst(RegExp(r'^[\s，,。！!？?、:：;；]+'), '')
+            .trim();
+      }
+    }
+    return null;
+  }
+}
+
+/// Loads and saves [AssistantIdentity]; corrupt data never blocks the app.
+class AssistantIdentityStore {
+  AssistantIdentityStore._();
+
+  static const _fileName = 'assistant_identity.json';
+
+  /// Latest known identity, for surfaces that react to edits live.
+  static final ValueNotifier<AssistantIdentity> current =
+      ValueNotifier<AssistantIdentity>(const AssistantIdentity());
+
+  static bool _loaded = false;
+
+  static Future<List<File>> _files() async {
+    final files = <File>[];
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      files.add(File('${docs.path}/$_fileName'));
+    } catch (_) {
+      // Fall through to the support directory mirror.
+    }
+    try {
+      final support = await getApplicationSupportDirectory();
+      final mirror = File('${support.path}/$_fileName');
+      if (!files.any((file) => file.path == mirror.path)) {
+        files.add(mirror);
+      }
+    } catch (_) {
+      // Documents copy alone is enough for the Flutter side.
+    }
+    return files;
+  }
+
+  /// Loads the saved identity once; later calls return the cached value.
+  static Future<AssistantIdentity> load({bool force = false}) async {
+    if (_loaded && !force) return current.value;
+    try {
+      for (final file in await _files()) {
+        if (!await file.exists()) continue;
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is Map<String, dynamic>) {
+          current.value = AssistantIdentity.fromJson(decoded);
+          break;
+        }
+      }
+    } catch (_) {
+      // Keep defaults; the user can re-enter values in Settings.
+    }
+    _loaded = true;
+    return current.value;
+  }
+
+  /// Persists [identity] to every known location and updates [current].
+  static Future<void> save(AssistantIdentity identity) async {
+    current.value = identity;
+    _loaded = true;
+    final encoded = jsonEncode(identity.toJson());
+    for (final file in await _files()) {
+      try {
+        await file.writeAsString(encoded);
+      } catch (_) {
+        // One writable copy is enough; never surface storage errors here.
+      }
+    }
+  }
+}

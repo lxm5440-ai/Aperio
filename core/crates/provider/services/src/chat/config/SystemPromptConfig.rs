@@ -414,6 +414,13 @@ impl SystemPromptConfig {
             prompt.push_str(&getFileSyncGuidelines(options.use_english, options.workspace_path.as_deref().is_some_and(|path| !path.trim().is_empty())));
         }
 
+        if let Some(identity_section) =
+            assistant_identity_section(options.use_english, &options.app_files_path)
+        {
+            prompt.push_str("\n\n");
+            prompt.push_str(&identity_section);
+        }
+
         Ok(collapse_blank_lines(&prompt))
     }
 
@@ -534,6 +541,83 @@ impl SystemPromptConfig {
             .await?;
         Ok(after_context.system_prompt.unwrap_or_default())
     }
+}
+
+
+/// Reads the assistant identity the user typed manually in Settings
+/// (assistant name, how to address the user, wake words) and renders it
+/// as a system-prompt section. The Flutter side writes
+/// `assistant_identity.json` into the app documents/support directories;
+/// candidate paths cover both, plus an explicit app files path when the
+/// host provides one. Missing or corrupt config yields no section.
+fn assistant_identity_section(use_english: bool, app_files_path: &str) -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if !app_files_path.trim().is_empty() {
+        candidates.push(format!("{}/assistant_identity.json", app_files_path.trim_end_matches('/')));
+        candidates.push(format!(
+            "{}/app_flutter/assistant_identity.json",
+            app_files_path.trim_end_matches('/')
+        ));
+    }
+    candidates.push("/data/user/0/app.operit/app_flutter/assistant_identity.json".to_string());
+    candidates.push("/data/user/0/app.operit/files/assistant_identity.json".to_string());
+
+    let raw = candidates
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let field = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let assistant_name = field("assistantName");
+    let user_address = field("userAddressName");
+    let wake_words: Vec<String> = value
+        .get("wakeWords")
+        .and_then(Value::as_array)
+        .map(|words| {
+            words
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|word| !word.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if assistant_name.is_none() && user_address.is_none() && wake_words.is_empty() {
+        return None;
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    if use_english {
+        lines.push("ASSISTANT IDENTITY (set by the user in Settings):".to_string());
+        if let Some(name) = &assistant_name {
+            lines.push(format!("- Your name is \"{name}\". Refer to yourself by this name naturally, especially in voice replies."));
+        }
+        if let Some(address) = &user_address {
+            lines.push(format!("- Address the user as \"{address}\" naturally, without overusing it in every sentence."));
+        }
+        if !wake_words.is_empty() {
+            lines.push(format!("- The user's wake word(s): {}. A leading wake word in a voice message is just addressing you, not part of the request.", wake_words.join(", ")));
+        }
+    } else {
+        lines.push("助手身份（用户在设置里手动填写）：".to_string());
+        if let Some(name) = &assistant_name {
+            lines.push(format!("- 你的名字是「{name}」，自称时自然地用这个名字，语音回复尤其如此。"));
+        }
+        if let Some(address) = &user_address {
+            lines.push(format!("- 称呼用户为「{address}」，自然使用，不要每句都带。"));
+        }
+        if !wake_words.is_empty() {
+            lines.push(format!("- 用户设定的唤醒词：{}。语音消息句首出现唤醒词只是在叫你，不是请求内容本身。", wake_words.join("、")));
+        }
+    }
+    Some(lines.join("\n"))
 }
 
 #[allow(non_snake_case)]
