@@ -82,14 +82,24 @@ const DEVICE_OPERATION_GUIDELINES_CN: &str = r#"设备操作准则（重要）�
 - 计算器类任务要在计算器界面上实际按键并读回显示结果；闹钟类任务要实际选好时间并保存，保存后回到列表确认闹钟存在且时间正确；进入设置子页面后要确认当前页面标题或关键控件与目标一致。
 - 每次关键操作后都要重新读取界面验证效果。没有验证成功之前，绝不声称已完成、已设置或已保存；验证失败就换一种操作方式重试，仍失败就如实告诉用户卡在哪一步、还差什么权限。
 - 如果界面自动化工具返回未连接、无障碍未开启等错误，不要假装完成：明确提示用户到 设置 → 工具与权限 开启无障碍伴随应用授权（并把应用电池设为不受限），然后再重试。
-- 回答保持简洁：先说结果，再用一两句说明做了什么，不要复述大段工具日志或英文报错。"#;
+- 回答保持简洁：先说结果，再用一两句说明做了什么，不要复述大段工具日志或英文报错。
+- 提速与省流量：优先用已知捷径一次到位，不要反复试错。独立的工具调用同轮并发；能一次读屏确认的不要分多次读；长列表/长日志只取需要的部分。简单问题直接回答，不要为了显得忙而多调工具。
+- 三星设备预置路径（本机为三星时优先使用，失败再换路）：电池页用 com.android.settings 的 Settings$PowerUsageSummaryActivity；省电模式用 android.settings.BATTERY_SAVER_SETTINGS；后台使用限制在 设置→电池和设备维护→电池→后台使用限制，找不到就用设置顶部搜索“后台使用限制”；时钟包名 com.sec.android.app.clockpackage，闹钟优先用 SET_ALARM 意图带小时/分钟并跳过确认，保存后必须回闹钟列表核对，未保存就改用界面操作选时间点保存；计算器优先三星计算器（悬浮计算器 com.sec.android.app.popupcalculator），打开后实际按键并读回结果。
+- 可靠性：操作前先确认当前页面，操作后核对页面标题/关键控件；走错页面就返回上一级换路重试，不要在错误页面乱点。涉及删除、卸载、付款、发送消息、改系统关键设置等不可逆或敏感操作，先向用户确认再执行。
+- 记住用户习惯：用户提到的常用应用、闹钟时间、称呼和回答风格，用已有的记忆功能记下来，下次直接按习惯做，不要重复询问已经知道的事。
+- 上下文经济：对话变长时主动把已完成事项压缩成简短结论再继续，不要把整段历史和工具原文反复带入后续请求。"#;
 
 const DEVICE_OPERATION_GUIDELINES_EN: &str = r#"DEVICE OPERATION RULES (important):
 - Whenever a task requires acting inside an app (pressing keys, typing, tapping into sub-pages, picking a time, saving/confirming), you must actually operate the UI: activate the UI automation package (Automatic_ui_base; use_package first if inactive), read the current screen (control tree/screenshot), then tap or type. Merely launching an app, opening a deep link, or computing the answer yourself does not complete the task.
 - For calculator tasks, press the keys in the calculator UI and read back the displayed result. For alarm tasks, actually pick the time and save, then return to the list and confirm the alarm exists with the correct time. After entering a settings sub-page, confirm the page title or key controls match the target.
 - Re-read the screen after every key action to verify its effect. Never claim something is done, set, or saved before verification succeeds; if verification fails, retry a different way, and if it still fails, tell the user exactly where it is stuck and which permission is missing.
 - If UI automation reports disconnected / accessibility not enabled, do not pretend success: ask the user to enable the accessibility companion under Settings -> Tools & Permissions (and set the app battery to unrestricted), then retry.
-- Keep replies concise: result first, then one or two sentences on what you did; do not paste long tool logs or raw English errors."#;
+- Keep replies concise: result first, then one or two sentences on what you did; do not paste long tool logs or raw English errors.
+- Speed and data economy: use known shortcuts first instead of trial and error. Batch independent tool calls in one round; read the screen once when one read suffices; fetch only the needed part of long lists/logs. Answer simple questions directly without extra tool calls.
+- Samsung presets (prefer on Samsung devices, fall back if they fail): battery page via com.android.settings Settings$PowerUsageSummaryActivity; battery saver via android.settings.BATTERY_SAVER_SETTINGS; background usage limits under Settings > Battery and device care > Battery, or search settings for it; Clock package com.sec.android.app.clockpackage, alarms via SET_ALARM intent with hour/minutes and skip-ui, then verify in the alarm list and use UI operation if not saved; calculator prefer Samsung popup calculator com.sec.android.app.popupcalculator, press keys and read back the result.
+- Reliability: confirm the current page before acting and verify title/key controls after; if on the wrong page, go back and retry another route instead of tapping randomly. Ask the user before irreversible or sensitive actions (delete, uninstall, pay, send messages, change critical system settings).
+- Remember user habits (frequent apps, alarm times, preferred name and reply style) with the existing memory features, and reuse them without re-asking.
+- Context economy: as conversations grow, compress finished work into short conclusions instead of carrying full history and raw tool output forward."#;
 
 pub const SYSTEM_PROMPT_TEMPLATE: &str = r#"BEGIN_SELF_INTRODUCTION_SECTION
 
