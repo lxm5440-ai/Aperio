@@ -41,7 +41,21 @@ $items = @(
 foreach ($item in $items) {
     $archivePath = Join-Path $downloadsDir $item.Archive
     Write-Host "Downloading $($item.Name)"
-    Invoke-WebRequest -Uri $item.Url -OutFile $archivePath
+    $downloaded = $false
+    for ($attempt = 1; $attempt -le 5; $attempt++) {
+        try {
+            Invoke-WebRequest -Uri $item.Url -OutFile $archivePath -TimeoutSec 180
+            $downloaded = $true
+            break
+        } catch {
+            Write-Host "Download attempt $attempt for $($item.Name) failed: $($_.Exception.Message)"
+            if (Test-Path $archivePath) { Remove-Item -LiteralPath $archivePath -Force }
+            if ($attempt -lt 5) { Start-Sleep -Seconds (10 * $attempt) }
+        }
+    }
+    if (-not $downloaded) {
+        throw "Failed to download $($item.Name) from $($item.Url) after 5 attempts"
+    }
 
     $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $archivePath).Hash.ToUpperInvariant()
     if ($actualSha256 -ne $item.Sha256) {
