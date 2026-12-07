@@ -1,6 +1,7 @@
 package app.operit
 
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
@@ -75,6 +76,35 @@ class MainActivity : FlutterActivity() {
         nativeCrashChannel = NativeCrashChannel(this)
         nativeCrashChannel.configure(flutterEngine.dartExecutor.binaryMessenger)
         incomingFileChannel = IncomingFileChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.operit/app_access",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "listInstalledApps" -> {
+                    // Launchable apps only, so the settings list matches
+                    // what the user sees on the home screen. QUERY_ALL_PACKAGES
+                    // is already declared in the manifest.
+                    try {
+                        val pm = packageManager
+                        val apps = pm.getInstalledApplications(0)
+                            .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                            .map { info ->
+                                mapOf(
+                                    "packageName" to info.packageName,
+                                    "label" to pm.getApplicationLabel(info).toString(),
+                                    "isSystem" to ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0),
+                                )
+                            }
+                            .sortedBy { (it["label"] as String).lowercase() }
+                        result.success(apps)
+                    } catch (e: Exception) {
+                        result.error("APP_LIST_FAILED", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
         assistantChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "app.operit/assistant",

@@ -421,6 +421,15 @@ impl SystemPromptConfig {
             prompt.push_str(&identity_section);
         }
 
+        if options.enable_tools {
+            if let Some(app_access_section) =
+                app_access_section(options.use_english, &options.app_files_path)
+            {
+                prompt.push_str("\n\n");
+                prompt.push_str(&app_access_section);
+            }
+        }
+
         Ok(collapse_blank_lines(&prompt))
     }
 
@@ -615,6 +624,108 @@ fn assistant_identity_section(use_english: bool, app_files_path: &str) -> Option
         }
         if !wake_words.is_empty() {
             lines.push(format!("- 用户设定的唤醒词：{}。语音消息句首出现唤醒词只是在叫你，不是请求内容本身。", wake_words.join("、")));
+        }
+    }
+    Some(lines.join("\n"))
+}
+
+
+/// Reads the app-access choices the user made in Settings （应用接入） and
+/// renders them as a system-prompt section. The Flutter side writes
+/// `app_access.json` next to `assistant_identity.json`. Default (no file,
+/// restrict off, nothing denied) yields no section, preserving old
+/// behavior. Enforcement is prompt-level: the agent must refuse to open
+/// or operate apps the user switched off, and say where to re-enable.
+fn app_access_section(use_english: bool, app_files_path: &str) -> Option<String> {
+    let mut candidates: Vec<String> = Vec::new();
+    if !app_files_path.trim().is_empty() {
+        candidates.push(format!("{}/app_access.json", app_files_path.trim_end_matches('/')));
+        candidates.push(format!(
+            "{}/app_flutter/app_access.json",
+            app_files_path.trim_end_matches('/')
+        ));
+    }
+    candidates.push("/data/user/0/app.operit/app_flutter/app_access.json".to_string());
+    candidates.push("/data/user/0/app.operit/files/app_access.json".to_string());
+
+    let raw = candidates
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    let restrict = value
+        .get("restrictToSelected")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let parse_apps = |key: &str| -> Vec<String> {
+        value
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|apps| {
+                apps.iter()
+                    .filter_map(|app| {
+                        let package = app.get("packageName").and_then(Value::as_str)?.trim();
+                        if package.is_empty() {
+                            return None;
+                        }
+                        let label = app
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty() && *text != package);
+                        Some(match label {
+                            Some(label) => format!("{label} ({package})"),
+                            None => package.to_string(),
+                        })
+                    })
+                    .take(300)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let allowed = parse_apps("allowedApps");
+    let denied = parse_apps("deniedApps");
+    if !restrict && denied.is_empty() {
+        return None;
+    }
+
+    let mut lines: Vec<String> = Vec::new();
+    if use_english {
+        lines.push("APP ACCESS (chosen by the user in Settings):".to_string());
+        if restrict {
+            if allowed.is_empty() {
+                lines.push("- The user enabled \"only selected apps\" and selected none: do not open or operate any app; tell the user to allow apps in Settings > 全局行为设置 > 应用接入 first.".to_string());
+            } else {
+                lines.push(format!(
+                    "- Only these apps may be opened/operated: {}.",
+                    allowed.join(", ")
+                ));
+                lines.push("- Any app not listed must not be opened, read, or operated, even if asked; politely say it is not enabled in Settings > 全局行为设置 > 应用接入 and offer to continue once enabled.".to_string());
+            }
+        }
+        if !denied.is_empty() {
+            lines.push(format!(
+                "- Never open or operate these user-blocked apps: {}. If asked, explain they are switched off in Settings > 全局行为设置 > 应用接入.",
+                denied.join(", ")
+            ));
+        }
+    } else {
+        lines.push("应用接入（用户在设置「应用接入」里亲自选择）：".to_string());
+        if restrict {
+            if allowed.is_empty() {
+                lines.push("- 用户开启了「仅允许已选应用」但一个都没选：不要打开或操作任何应用，提醒用户先去设置 → 全局行为设置 → 应用接入里勾选允许的应用。".to_string());
+            } else {
+                lines.push(format!(
+                    "- 只允许打开、操作这些应用：{}。",
+                    allowed.join("、")
+                ));
+                lines.push("- 没列出的应用一律不要打开、读取或操作，哪怕用户当场要求；礼貌说明该应用还没在设置 → 全局行为设置 → 应用接入里开启，开启后可以继续。".to_string());
+            }
+        }
+        if !denied.is_empty() {
+            lines.push(format!(
+                "- 这些应用被用户关掉了，绝不要打开或操作：{}。被要求时说明可在设置 → 全局行为设置 → 应用接入里重新开启。",
+                denied.join("、")
+            ));
         }
     }
     Some(lines.join("\n"))
