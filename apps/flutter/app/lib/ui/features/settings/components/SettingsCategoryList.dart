@@ -23,18 +23,18 @@ class SettingsCategoryList extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final groups = <_SettingsCategoryGroup>[
       _SettingsCategoryGroup(
+        title: l10n.settingsCategoryGroupWorkspace,
+        categories: const <SettingsCategory>[
+          SettingsCategory.tools,
+          SettingsCategory.workspace,
+        ],
+      ),
+      _SettingsCategoryGroup(
         title: l10n.settingsCategoryGroupAssistant,
         categories: const <SettingsCategory>[
           SettingsCategory.model,
           SettingsCategory.localModels,
           SettingsCategory.usage,
-        ],
-      ),
-      _SettingsCategoryGroup(
-        title: l10n.settingsCategoryGroupWorkspace,
-        categories: const <SettingsCategory>[
-          SettingsCategory.tools,
-          SettingsCategory.workspace,
         ],
       ),
       _SettingsCategoryGroup(
@@ -126,11 +126,11 @@ class SettingsCategoryTile extends StatelessWidget {
         ? colorScheme.onSecondaryContainer
         : colorScheme.onSurface;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: 8),
       child: OperitGlassSurface(
         color: background,
         layer: OperitGlassSurfaceLayer.control,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: selected
               ? colorScheme.secondary.withValues(alpha: 0.24)
@@ -138,7 +138,7 @@ class SettingsCategoryTile extends StatelessWidget {
         ),
         material: true,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(18),
           onTap: onTap,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
@@ -149,15 +149,26 @@ class SettingsCategoryTile extends StatelessWidget {
             ),
             child: Row(
               children: <Widget>[
-                CircleAvatar(
-                  radius: prominent ? 20 : 16,
-                  backgroundColor: selected
-                      ? colorScheme.secondary.withValues(alpha: 0.16)
-                      : colorScheme.surface,
+                Container(
+                  width: prominent ? 44 : 38,
+                  height: prominent ? 44 : 38,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(13),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        colorScheme.primary.withValues(alpha: 0.20),
+                        colorScheme.secondary.withValues(alpha: 0.12),
+                      ],
+                    ),
+                  ),
                   child: Icon(
                     spec.icon,
-                    size: prominent ? 22 : 18,
-                    color: foreground,
+                    size: prominent ? 22 : 19,
+                    color: selected
+                        ? foreground
+                        : colorScheme.primary,
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -188,12 +199,11 @@ class SettingsCategoryTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (prominent)
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 22,
-                    color: foreground,
-                  ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 20,
+                  color: foreground.withValues(alpha: 0.45),
+                ),
               ],
             ),
           ),

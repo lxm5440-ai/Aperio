@@ -99,13 +99,18 @@ class _BubbleUserMessageComposableState
     );
     final effectiveBubbleImageStyle = widget.bubbleImageStyle;
     final bubbleShape = widget.bubbleRoundedCornersEnabled
-        ? const BorderRadius.all(Radius.circular(16))
+        ? const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(20),
+            bottomRight: Radius.circular(6),
+          )
         : BorderRadius.zero;
     final contentPadding = EdgeInsets.fromLTRB(
-      widget.bubbleContentPaddingLeft,
-      12,
-      widget.bubbleContentPaddingRight,
-      12,
+      widget.bubbleContentPaddingLeft + 6,
+      10,
+      widget.bubbleContentPaddingRight + 6,
+      10,
     );
 
     return Theme(
@@ -586,9 +591,10 @@ class _UserBubbleBody extends StatelessWidget {
         padding: contentPadding,
         child: SelectableText(
           textContent,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: textColor),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: textColor,
+            height: 1.45,
+          ),
         ),
       ),
     );

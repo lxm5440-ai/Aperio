@@ -228,10 +228,34 @@ class WorkspaceArtifactPickerStatus extends StatelessWidget {
               ),
             ),
           ),
-          if (failure != null)
-            SelectableText('$failure', style: theme.textTheme.bodySmall),
+          if (failure != null) ...[
+            const SizedBox(height: 4),
+            SelectableText(
+              _friendlyPickerError(failure),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.45,
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
+}
+
+/// Turns raw platform failures into guidance the user can act on.
+String _friendlyPickerError(Object failure) {
+  final raw = '$failure';
+  if (raw.contains('UI server disconnected') ||
+      raw.contains('ui_automation failed')) {
+    return '界面自动化服务还没连上，所以暂时读不到屏幕。'
+        '请到 设置 → 工具与权限 里开启无障碍伴随应用授权，'
+        '并把 Operit2 的电池设为不受限，然后回来点右上角刷新。';
+  }
+  if (raw.contains('INTERNAL_ERROR') || raw.contains('PlatformException')) {
+    return '读取时出了点问题，请点右上角刷新重试；'
+        '如果反复出现，重启 Operit2 后再试。';
+  }
+  return raw;
 }

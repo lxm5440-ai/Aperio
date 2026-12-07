@@ -160,13 +160,18 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
     );
     final effectiveBubbleImageStyle = widget.bubbleImageStyle;
     final bubbleShape = widget.bubbleRoundedCornersEnabled
-        ? const BorderRadius.all(Radius.circular(16))
+        ? const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
+            bottomLeft: Radius.circular(6),
+            bottomRight: Radius.circular(20),
+          )
         : BorderRadius.zero;
     final contentPadding = EdgeInsets.fromLTRB(
-      widget.bubbleContentPaddingLeft,
-      12,
-      widget.bubbleContentPaddingRight,
-      12,
+      widget.bubbleContentPaddingLeft + 6,
+      10,
+      widget.bubbleContentPaddingRight + 6,
+      10,
     );
     final imageMarkdown = _singleMarkdownImage(widget.message);
     final renderIdentity = _messageRenderIdentity(widget.message);

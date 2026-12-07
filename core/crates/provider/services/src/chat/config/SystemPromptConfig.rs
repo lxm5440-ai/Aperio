@@ -77,6 +77,20 @@ const PACKAGE_SYSTEM_GUIDELINES_TOOL_CALL_CN: &str = r#"包系统：
 - 已明确的耗时操作在前置条件满足后就启动。将 package_proxy 顶层 timeout_ms 设短，尽早拿到 execution_id，再推进独立工作。完成时直接返回结果，running 可能表示排队或已启动。
 - 同一轮的工具调用并发执行。独立调用可同轮提交，依赖其他工具结果的调用在拿到结果后再提交。用 package_wait 领取后台结果，按需读取后续输出分页。"#;
 
+const DEVICE_OPERATION_GUIDELINES_CN: &str = r#"设备操作准则（重要）：
+- 只要任务需要在某个应用内部继续操作（按键、输入、点选子页面、选时间、保存/确认等），就必须真正操作界面：先激活 UI 自动化包（Automatic_ui_base，未激活时先 use_package 激活），用它的工具读取当前界面（控件树/截图），再点击或输入。只打开应用、只跳转链接、只在心里算出结果，都不算完成任务。
+- 计算器类任务要在计算器界面上实际按键并读回显示结果；闹钟类任务要实际选好时间并保存，保存后回到列表确认闹钟存在且时间正确；进入设置子页面后要确认当前页面标题或关键控件与目标一致。
+- 每次关键操作后都要重新读取界面验证效果。没有验证成功之前，绝不声称已完成、已设置或已保存；验证失败就换一种操作方式重试，仍失败就如实告诉用户卡在哪一步、还差什么权限。
+- 如果界面自动化工具返回未连接、无障碍未开启等错误，不要假装完成：明确提示用户到 设置 → 工具与权限 开启无障碍伴随应用授权（并把应用电池设为不受限），然后再重试。
+- 回答保持简洁：先说结果，再用一两句说明做了什么，不要复述大段工具日志或英文报错。"#;
+
+const DEVICE_OPERATION_GUIDELINES_EN: &str = r#"DEVICE OPERATION RULES (important):
+- Whenever a task requires acting inside an app (pressing keys, typing, tapping into sub-pages, picking a time, saving/confirming), you must actually operate the UI: activate the UI automation package (Automatic_ui_base; use_package first if inactive), read the current screen (control tree/screenshot), then tap or type. Merely launching an app, opening a deep link, or computing the answer yourself does not complete the task.
+- For calculator tasks, press the keys in the calculator UI and read back the displayed result. For alarm tasks, actually pick the time and save, then return to the list and confirm the alarm exists with the correct time. After entering a settings sub-page, confirm the page title or key controls match the target.
+- Re-read the screen after every key action to verify its effect. Never claim something is done, set, or saved before verification succeeds; if verification fails, retry a different way, and if it still fails, tell the user exactly where it is stuck and which permission is missing.
+- If UI automation reports disconnected / accessibility not enabled, do not pretend success: ask the user to enable the accessibility companion under Settings -> Tools & Permissions (and set the app battery to unrestricted), then retry.
+- Keep replies concise: result first, then one or two sentences on what you did; do not paste long tool logs or raw English errors."#;
+
 pub const SYSTEM_PROMPT_TEMPLATE: &str = r#"BEGIN_SELF_INTRODUCTION_SECTION
 
 WORKSPACE_GUIDELINES_SECTION
@@ -376,6 +390,12 @@ impl SystemPromptConfig {
                 .replace(&workspace_guidelines, "");
         }
         if options.enable_tools {
+            prompt.push_str("\n\n");
+            prompt.push_str(if options.use_english {
+                DEVICE_OPERATION_GUIDELINES_EN
+            } else {
+                DEVICE_OPERATION_GUIDELINES_CN
+            });
             prompt.push_str("\n\n");
             prompt.push_str(getAttachmentGuidelines(options.use_english));
             prompt.push_str("\n\n");
