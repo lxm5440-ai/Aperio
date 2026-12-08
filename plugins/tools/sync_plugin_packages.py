@@ -90,14 +90,35 @@ def _is_script_packed_toolpkg(folder: Path) -> bool:
     return True
 
 
+# Slim build (xlm fork): only core plugins are packaged into the APK.
+# Everything else stays in the repo but is neither prebuilt nor bundled,
+# so the app keeps chat/voice/UI-automation/Shizuku/wake/avatar plus daily
+# tools, and drops character cards, workflow, coding, office, pets, demos,
+# social bots and other non-core packages. Remove a name here to restore it.
+SLIM_KEEP = {
+    "buildin": {
+        "automatic_ui_base", "daily_life", "super_admin",
+        "browser.ts", "system_tools.ts", "time.ts", "extended_file_tools.ts",
+    },
+    "external": {"duckduckgo.ts", "zhipu_search.ts"},
+}
+
+
 # Collects the output operations required for one plugin source directory.
 def _collect_sync_plan(source_dir: Path) -> list[SyncPlanItem]:
     plans: list[SyncPlanItem] = []
     if not source_dir.is_dir():
         return plans
 
+    keep = SLIM_KEEP.get(source_dir.name)
     for child in sorted(source_dir.iterdir(), key=lambda path: path.name.lower()):
         if child.name in {"types", "node_modules"}:
+            continue
+        if keep is not None and child.name not in keep and (
+            child.is_dir() or child.suffix.lower() in SYNCABLE_SUFFIXES
+            or child.suffix.lower() == ".ts"
+        ):
+            print(f"SLIM-SKIP: {child}")
             continue
         if child.is_file() and child.suffix.lower() in SYNCABLE_SUFFIXES:
             plans.append(
