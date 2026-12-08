@@ -23,6 +23,7 @@ import '../../part/StructuredMessagePartRenderer.dart';
 import '../../part/ThinkToolsXmlNodeGrouper.dart';
 import '../../part/ToolCallResultMergeRender.dart';
 import '../../../viewmodel/ChatViewModel.dart';
+import '../../../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../MessageHeaderMetadata.dart';
 import 'BubbleSurface.dart';
 
@@ -209,7 +210,9 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
     final isInteracting = _isMessageHovered || _isMessageTouched;
     final layoutChild = snapshot.bubbleWideLayoutEnabled
         ? _WideAiBubbleLayout(
-            bubbleShowAvatar: snapshot.bubbleShowAvatar,
+            bubbleShowAvatar:
+                snapshot.bubbleShowAvatar ||
+                AssistantIdentityStore.current.value.showAvatars,
             avatarImagePath: avatarImagePath,
             avatarShape: snapshot.avatarShape,
             avatarCornerRadius: snapshot.avatarCornerRadius,
@@ -232,7 +235,9 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
             messageBody: messageBody,
           )
         : _NormalAiBubbleLayout(
-            bubbleShowAvatar: snapshot.bubbleShowAvatar,
+            bubbleShowAvatar:
+                snapshot.bubbleShowAvatar ||
+                AssistantIdentityStore.current.value.showAvatars,
             avatarImagePath: avatarImagePath,
             avatarShape: snapshot.avatarShape,
             avatarCornerRadius: snapshot.avatarCornerRadius,
@@ -686,18 +691,53 @@ class _MessageAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final square = avatarShape == UserPreferencesManager.AVATAR_SHAPE_SQUARE;
+    final identity = AssistantIdentityStore.current.value;
+    const styles = <List<Color>>[
+      <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
+      <Color>[Color(0xFF8B5CF6), Color(0xFFEC4899)],
+      <Color>[Color(0xFFF59E0B), Color(0xFFEF4444)],
+    ];
+    final hasImage = imagePath != null && imagePath!.trim().isNotEmpty;
+    final name = identity.assistantName.trim();
     return GestureDetector(
       onLongPress: onLongPress,
-      onTap: onTap,
+      // Tap the AI avatar to start/stop voice input (WeChat-style);
+      // fall back to the identity action when no chat page is mounted.
+      onTap: () {
+        final toggle = AssistantIdentityStore.voiceToggleHandler;
+        if (toggle != null) {
+          toggle();
+        } else {
+          onTap?.call();
+        }
+      },
       child: Container(
         width: themeBubbleAvatarSize,
         height: themeBubbleAvatarSize,
         decoration: BoxDecoration(
           shape: square ? BoxShape.rectangle : BoxShape.circle,
           borderRadius: square ? BorderRadius.circular(cornerRadius) : null,
+          gradient: hasImage
+              ? null
+              : LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: styles[identity.aiAvatarStyle.clamp(0, 2)],
+                ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: ChatAvatarImage(avatarUri: imagePath, fit: BoxFit.cover),
+        child: hasImage
+            ? ChatAvatarImage(avatarUri: imagePath, fit: BoxFit.cover)
+            : Center(
+                child: Text(
+                  name.isEmpty ? '欧' : name.characters.first,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
       ),
     );
   }

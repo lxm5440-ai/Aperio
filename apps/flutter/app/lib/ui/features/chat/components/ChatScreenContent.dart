@@ -4,7 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/application/OperitBuildIdentity.dart';
 import '../../../../core/host/AppToastController.dart';
+import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import 'ChatToolPermissionPanel.dart';
 import '../../../../data/preferences/UserPreferencesManager.dart';
@@ -242,7 +244,9 @@ class ChatScreenContent extends StatelessWidget {
       hasVisibleStatus: hasVisibleStatus,
     );
     final showProcessingStatus = statusLaneInset > 0 && hasVisibleStatus;
-    return CallbackShortcuts(
+    return ValueListenableBuilder<AssistantIdentity>(
+      valueListenable: AssistantIdentityStore.current,
+      builder: (context, identity, _) => CallbackShortcuts(
       bindings: {
         if (messageNavigation != null) ...{
           const SingleActivator(LogicalKeyboardKey.keyF, control: true):
@@ -259,7 +263,7 @@ class ChatScreenContent extends StatelessWidget {
               child: IgnorePointer(
                 child: Opacity(
                   opacity: themePreferenceSnapshot.backgroundImageOpacity
-                      .clamp(0.1, 1.0),
+                      .clamp(0.1, 0.9),
                   child: ImageFiltered(
                     // Lighter than a full wallpaper blur: half the radius,
                     // capped, so the picture stays recognizable.
@@ -278,6 +282,19 @@ class ChatScreenContent extends StatelessWidget {
                       fit: BoxFit.cover,
                     ),
                   ),
+                ),
+              ),
+            ),
+          if (backgroundUri != null)
+            // Auto contrast scrim: darkens bright wallpapers in dark
+            // theme and lightens them in light theme so chat text stays
+            // readable without manual opacity/blur tuning.
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: theme.brightness == Brightness.dark
+                      ? Colors.black.withValues(alpha: 0.38)
+                      : Colors.white.withValues(alpha: 0.42),
                 ),
               ),
             ),
@@ -437,8 +454,23 @@ class ChatScreenContent extends StatelessWidget {
               onDismiss: onDismissToast,
             ),
           ),
+          // Acceptance marker: confirms the new build at a glance.
+          Positioned(
+            left: 8,
+            top: 2,
+            child: IgnorePointer(
+              child: Text(
+                operitBuildMarker,
+                style: TextStyle(
+                  fontSize: 10,
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
+    ),
     );
   }
 

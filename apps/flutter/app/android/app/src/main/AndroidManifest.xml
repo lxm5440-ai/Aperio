@@ -202,6 +202,15 @@
             android:exported="false"
             android:foregroundServiceType="microphone"
             android:stopWithTask="false" />
+        <service
+            android:name=".OperationOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Translucent floating mini-window while the assistant operates another app at the user's request" />
+        </service>
         <receiver
             android:name=".HostEventScheduleReceiver"
             android:exported="false" />

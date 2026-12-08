@@ -4643,7 +4643,7 @@ class _SectionCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: OperitGlassSurface(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.36),
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.94),
         borderRadius: radius,
         border: Border.all(
           color: colorScheme.onSurface.withValues(alpha: 0.08),

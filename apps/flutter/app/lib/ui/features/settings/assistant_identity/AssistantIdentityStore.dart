@@ -20,6 +20,10 @@ class AssistantIdentity {
     this.wakeEnabled = false,
     this.backgroundWakeEnabled = false,
     this.wakeSensitivity = 1,
+    this.showAvatars = true,
+    this.aiAvatarStyle = 0,
+    this.userAvatarStyle = 0,
+    this.floatingWindowEnabled = true,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -41,6 +45,20 @@ class AssistantIdentity {
   /// Wake sensitivity: 0 灵敏 / 1 均衡 / 2 防误触. Default 均衡.
   final int wakeSensitivity;
 
+  /// WeChat-style dual avatars in chat (AI left, user right). Default on;
+  /// turning it off hides both message avatars and the floating face.
+  final bool showAvatars;
+
+  /// AI avatar preset: 0 青蓝 / 1 紫罗兰 / 2 暖橙.
+  final int aiAvatarStyle;
+
+  /// User avatar preset: 0 青蓝 / 1 紫罗兰 / 2 暖橙.
+  final int userAvatarStyle;
+
+  /// Translucent floating mini-window while the assistant operates
+  /// another app. Default on; needs the overlay permission on Android.
+  final bool floatingWindowEnabled;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
@@ -48,6 +66,10 @@ class AssistantIdentity {
     bool? wakeEnabled,
     bool? backgroundWakeEnabled,
     int? wakeSensitivity,
+    bool? showAvatars,
+    int? aiAvatarStyle,
+    int? userAvatarStyle,
+    bool? floatingWindowEnabled,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -57,6 +79,11 @@ class AssistantIdentity {
       backgroundWakeEnabled:
           backgroundWakeEnabled ?? this.backgroundWakeEnabled,
       wakeSensitivity: wakeSensitivity ?? this.wakeSensitivity,
+      showAvatars: showAvatars ?? this.showAvatars,
+      aiAvatarStyle: aiAvatarStyle ?? this.aiAvatarStyle,
+      userAvatarStyle: userAvatarStyle ?? this.userAvatarStyle,
+      floatingWindowEnabled:
+          floatingWindowEnabled ?? this.floatingWindowEnabled,
     );
   }
 
@@ -67,6 +94,10 @@ class AssistantIdentity {
     'wakeEnabled': wakeEnabled,
     'backgroundWakeEnabled': backgroundWakeEnabled,
     'wakeSensitivity': wakeSensitivity,
+    'showAvatars': showAvatars,
+    'aiAvatarStyle': aiAvatarStyle,
+    'userAvatarStyle': userAvatarStyle,
+    'floatingWindowEnabled': floatingWindowEnabled,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -83,6 +114,11 @@ class AssistantIdentity {
       wakeEnabled: json['wakeEnabled'] as bool? ?? false,
       backgroundWakeEnabled: json['backgroundWakeEnabled'] as bool? ?? false,
       wakeSensitivity: (json['wakeSensitivity'] as num? ?? 1).toInt().clamp(0, 2),
+      showAvatars: json['showAvatars'] as bool? ?? true,
+      aiAvatarStyle: (json['aiAvatarStyle'] as num? ?? 0).toInt().clamp(0, 2),
+      userAvatarStyle:
+          (json['userAvatarStyle'] as num? ?? 0).toInt().clamp(0, 2),
+      floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
     );
   }
 
@@ -116,6 +152,11 @@ class AssistantIdentityStore {
       ValueNotifier<AssistantIdentity>(const AssistantIdentity());
 
   static bool _loaded = false;
+
+  /// Toggle-voice handler registered by the chat page's virtual avatar,
+  /// so tapping the AI message avatar starts/stops voice input too.
+  /// Null when no chat page is mounted.
+  static void Function()? voiceToggleHandler;
 
   static Future<List<File>> _files() async {
     final files = <File>[];

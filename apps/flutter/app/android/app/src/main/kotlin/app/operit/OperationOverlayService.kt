@@ -1,0 +1,321 @@
+package app.operit
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.IBinder
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.io.File
+import org.json.JSONObject
+
+/**
+ * Translucent floating mini-window shown while the assistant operates
+ * another app, so the user can watch it work instead of staring at a
+ * full-screen chat. Tap the pill (or 回对话) to expand back into the
+ * conversation; 停止 cancels the current turn and returns to the chat.
+ * The window is draggable and hides automatically when operation ends.
+ *
+ * Honest fallback: without the overlay permission, or when the user
+ * switched 操作悬浮小窗 off in Settings, [show] is a no-op and operation
+ * continues with in-app status only. It never blocks automation.
+ */
+class OperationOverlayService : Service() {
+    private var windowManager: WindowManager? = null
+    private var rootView: View? = null
+    private var statusView: TextView? = null
+    private var layoutParams: WindowManager.LayoutParams? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_HIDE -> {
+                removeOverlay()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            else -> {
+                startForegroundWithNotification(
+                    intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
+                )
+                ensureOverlay()
+                statusView?.text =
+                    intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        removeOverlay()
+        super.onDestroy()
+    }
+
+    private fun startForegroundWithNotification(status: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_ID,
+                    "操作悬浮小窗",
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
+            )
+        }
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification: Notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("小欧正在操作")
+            .setContentText(status)
+            .setContentIntent(openIntent)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun ensureOverlay() {
+        if (rootView != null) return
+        if (!Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(WindowManager::class.java) ?: return
+        windowManager = wm
+
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        val status = TextView(this).apply {
+            text = DEFAULT_STATUS
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            maxWidth = dp(180)
+            setPadding(dp(12), dp(8), dp(4), dp(8))
+        }
+        statusView = status
+
+        fun pillButton(label: String, action: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                setBackgroundColor(Color.TRANSPARENT)
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setOnClickListener { action() }
+            }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                // Translucent teal: the operated app stays visible around
+                // and partly through the pill.
+                setColor(0xCC0A4D68.toInt())
+            }
+            alpha = 0.92f
+            addView(status)
+            addView(pillButton("停止") {
+                MainActivity.currentActivity()?.requestOverlayStop()
+                bringChatToFront()
+                hide(this@OperationOverlayService, bringFront = false)
+            })
+            addView(pillButton("回对话") {
+                bringChatToFront()
+                hide(this@OperationOverlayService, bringFront = false)
+            })
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = dp(12)
+            y = dp(120)
+        }
+        layoutParams = params
+
+        // Drag to move; a plain tap expands back into the conversation.
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var moved = false
+        container.setOnTouchListener { view, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    moved = false
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - downX).toInt()
+                    val dy = (event.rawY - downY).toInt()
+                    if (kotlin.math.abs(dx) > dp(8) || kotlin.math.abs(dy) > dp(8)) {
+                        moved = true
+                    }
+                    params.x = startX + dx
+                    params.y = startY + dy
+                    try {
+                        wm.updateViewLayout(view, params)
+                    } catch (_: Exception) {
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!moved) {
+                        bringChatToFront()
+                        hide(this@OperationOverlayService, bringFront = false)
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+
+        try {
+            wm.addView(container, params)
+            rootView = container
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Overlay add failed; in-app status only", error)
+            rootView = null
+        }
+    }
+
+    private fun removeOverlay() {
+        val view = rootView ?: return
+        rootView = null
+        statusView = null
+        try {
+            windowManager?.removeView(view)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun bringChatToFront() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                ),
+            )
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Bring chat to front failed", error)
+        }
+    }
+
+    companion object {
+        private const val TAG = "OperitOverlay"
+        private const val CHANNEL_ID = "operit_operation_overlay"
+        private const val NOTIFICATION_ID = 4201
+        private const val ACTION_SHOW = "app.operit.OVERLAY_SHOW"
+        private const val ACTION_HIDE = "app.operit.OVERLAY_HIDE"
+        private const val EXTRA_STATUS = "status"
+        private const val DEFAULT_STATUS = "正在操作…"
+
+        /** True when the user left 操作悬浮小窗 on (default) in Settings. */
+        fun enabledInSettings(context: Context): Boolean {
+            val candidates = listOf(
+                File(context.filesDir, "assistant_identity.json"),
+                File(context.filesDir, "app_flutter/assistant_identity.json"),
+            )
+            for (file in candidates) {
+                try {
+                    if (!file.exists()) continue
+                    return JSONObject(file.readText())
+                        .optBoolean("floatingWindowEnabled", true)
+                } catch (_: Exception) {
+                    // Try the next candidate; default stays on.
+                }
+            }
+            return true
+        }
+
+        /**
+         * Shows or updates the mini-window. Returns false (honest
+         * fallback to in-app status) when permission is missing or the
+         * user disabled it; never throws into the automation path.
+         */
+        fun show(context: Context, status: String): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
+            if (!enabledInSettings(context)) return false
+            return try {
+                val intent = Intent(context, OperationOverlayService::class.java)
+                    .setAction(ACTION_SHOW)
+                    .putExtra(EXTRA_STATUS, status)
+                if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Overlay show failed", error)
+                false
+            }
+        }
+
+        /** Hides the mini-window, optionally returning to the chat. */
+        fun hide(context: Context, bringFront: Boolean) {
+            try {
+                context.startService(
+                    Intent(context, OperationOverlayService::class.java)
+                        .setAction(ACTION_HIDE),
+                )
+            } catch (_: Exception) {
+                // Service may not be running; nothing to hide.
+            }
+            if (bringFront) {
+                try {
+                    context.startActivity(
+                        Intent(context, MainActivity::class.java).addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                        ),
+                    )
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+}

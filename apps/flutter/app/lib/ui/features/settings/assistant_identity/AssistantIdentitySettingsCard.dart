@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../../../core/application/OperitBuildIdentity.dart';
 import 'AssistantIdentityStore.dart';
 
 /// Manual in-app editor for the assistant's name, how it addresses the
@@ -27,6 +28,10 @@ class _AssistantIdentitySettingsCardState
   bool _wakeEnabled = false;
   bool _backgroundWakeEnabled = false;
   int _wakeSensitivity = 1;
+  bool _showAvatars = true;
+  int _aiAvatarStyle = 0;
+  int _userAvatarStyle = 0;
+  bool _floatingWindowEnabled = true;
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
@@ -55,6 +60,10 @@ class _AssistantIdentitySettingsCardState
       _wakeEnabled = identity.wakeEnabled;
       _backgroundWakeEnabled = identity.backgroundWakeEnabled;
       _wakeSensitivity = identity.wakeSensitivity;
+      _showAvatars = identity.showAvatars;
+      _aiAvatarStyle = identity.aiAvatarStyle;
+      _userAvatarStyle = identity.userAvatarStyle;
+      _floatingWindowEnabled = identity.floatingWindowEnabled;
       _loaded = true;
     });
   }
@@ -73,6 +82,10 @@ class _AssistantIdentitySettingsCardState
         wakeEnabled: _wakeEnabled,
         backgroundWakeEnabled: _backgroundWakeEnabled,
         wakeSensitivity: _wakeSensitivity,
+        showAvatars: _showAvatars,
+        aiAvatarStyle: _aiAvatarStyle,
+        userAvatarStyle: _userAvatarStyle,
+        floatingWindowEnabled: _floatingWindowEnabled,
       ),
     );
     if (!mounted) return;
@@ -117,6 +130,14 @@ class _AssistantIdentitySettingsCardState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        Text(
+          '当前版本 $operitBuildMarker',
+          style: TextStyle(
+            color: scheme.primary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 4),
         Text(
           '在这里手动填写，保存后它就按你定的名字和称呼来。',
           style: TextStyle(color: scheme.onSurfaceVariant),
@@ -221,6 +242,101 @@ class _AssistantIdentitySettingsCardState
                 : null,
             icon: const Icon(Icons.battery_saver_outlined),
             label: const Text('电池不受限制设置'),
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: const Text('微信式双头像'),
+          subtitle: const Text(
+            'AI 头像在左、你的头像在右，像微信聊天一样；点 AI 头像开始/结束语音。关掉则隐藏头像和悬浮虚拟形象。',
+          ),
+          value: _showAvatars,
+          onChanged: _loaded
+              ? (value) {
+                  setState(() => _showAvatars = value);
+                  unawaited(_save());
+                }
+              : null,
+        ),
+        if (_showAvatars) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              children: <Widget>[
+                const Text('AI 头像'),
+                const SizedBox(width: 12),
+                SegmentedButton<int>(
+                  segments: const <ButtonSegment<int>>[
+                    ButtonSegment<int>(value: 0, label: Text('青蓝')),
+                    ButtonSegment<int>(value: 1, label: Text('紫罗兰')),
+                    ButtonSegment<int>(value: 2, label: Text('暖橙')),
+                  ],
+                  selected: <int>{_aiAvatarStyle},
+                  onSelectionChanged: _loaded
+                      ? (selection) {
+                          setState(() => _aiAvatarStyle = selection.first);
+                          unawaited(_save());
+                        }
+                      : null,
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              children: <Widget>[
+                const Text('我的头像'),
+                const SizedBox(width: 12),
+                SegmentedButton<int>(
+                  segments: const <ButtonSegment<int>>[
+                    ButtonSegment<int>(value: 0, label: Text('青蓝')),
+                    ButtonSegment<int>(value: 1, label: Text('紫罗兰')),
+                    ButtonSegment<int>(value: 2, label: Text('暖橙')),
+                  ],
+                  selected: <int>{_userAvatarStyle},
+                  onSelectionChanged: _loaded
+                      ? (selection) {
+                          setState(() => _userAvatarStyle = selection.first);
+                          unawaited(_save());
+                        }
+                      : null,
+                ),
+              ],
+            ),
+          ),
+        ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: const Text('操作悬浮小窗'),
+          subtitle: const Text(
+            '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
+            '需要先给悬浮窗权限；三星还要把电池设为不受限制，否则小窗可能被杀。没权限时降级为只在应用内显示状态，不会卡死。',
+          ),
+          value: _floatingWindowEnabled,
+          onChanged: _loaded
+              ? (value) {
+                  setState(() => _floatingWindowEnabled = value);
+                  unawaited(_save());
+                }
+              : null,
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _loaded
+                ? () => unawaited(
+                      _assistantChannel
+                          .invokeMethod<bool>('openOverlaySettings')
+                          .catchError((Object _) => false),
+                    )
+                : null,
+            icon: const Icon(Icons.picture_in_picture_alt_outlined),
+            label: const Text('悬浮窗权限设置'),
           ),
         ),
         const SizedBox(height: 4),

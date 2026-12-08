@@ -25,6 +25,17 @@ internal class AndroidUiServer(private val context: Context) {
     @Volatile private var server: IUiServer? = null
     @Volatile private var released = false
 
+    // Anti-repeat state: same app opens once, same failing step stops
+    // after two failures, and one operation burst has a step cap.
+    private var lastLaunchComponent: String? = null
+    private var lastLaunchAtMs = 0L
+    private var lastLaunchResult: JSONObject? = null
+    private var failedSignature: String? = null
+    private var failedCount = 0
+    private var stepWindowStartMs = 0L
+    private var stepCount = 0
+    private var lastOverlayUpdateMs = 0L
+
     /** Selects the already-authorized platform capability without requesting permissions. */
     fun isAuthorized(): Boolean = Build.VERSION.SDK_INT >= 30 && (liveServer() != null ||
         AndroidPrivilegeAuthorization.isShizukuAuthorized() || AndroidPrivilegeAuthorization.hasRootConsent(context))
@@ -46,7 +57,33 @@ internal class AndroidUiServer(private val context: Context) {
     fun launch(component: String): JSONObject {
         enforceAppAccess(component.substringBefore('/'))
         check(android.provider.Settings.canDrawOverlays(context)) { "Enable the existing Android overlay permission for native windows" }
-        return call(requireServer(), JSONObject().put("operation", "launch").put("component", component))
+        // Anti-repeat: the same app opens once. A repeat launch of the
+        // same component within 15s returns the first result instead of
+        // spawning another window/task in the background.
+        val now = System.currentTimeMillis()
+        val cached = lastLaunchResult
+        if (component == lastLaunchComponent && cached != null &&
+            now - lastLaunchAtMs < 15_000
+        ) {
+            android.util.Log.w(
+                "OperitUiServer",
+                "Anti-repeat: duplicate launch of $component ignored",
+            )
+            OperationOverlayService.show(context, "已打开，正在操作…")
+            return JSONObject(cached.toString())
+        }
+        val result = call(
+            requireServer(),
+            JSONObject().put("operation", "launch").put("component", component),
+        )
+        lastLaunchComponent = component
+        lastLaunchAtMs = now
+        lastLaunchResult = result
+        OperationOverlayService.show(
+            context,
+            "正在操作 ${component.substringBefore('/').substringAfterLast('.')}…",
+        )
+        return result
     }
 
 
@@ -118,13 +155,54 @@ internal class AndroidUiServer(private val context: Context) {
     /** Streams full native UI responses without requiring an installed accessibility service. */
     fun executeAutomation(request: JSONObject): JSONObject {
         enforceAppAccessInRequest(request)
-        val endpoint = synchronized(this) { requireServer() }
-        check(endpoint.asBinder().isBinderAlive) { "Android UI server disconnected" }
-        val descriptor = checkNotNull(endpoint.executeAutomation(request.toString())) { "Android UI server returned no response" }
-        val response = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader(Charsets.UTF_8)
-            .use { JSONObject(it.readText()) }
-        check(response.getBoolean("success")) { response.getString("error") }
-        return response.getJSONObject("data")
+        // Anti-loop guard: identical step failing twice stops the third
+        // attempt with a clear report instead of spinning; a burst cap
+        // stops runaway automation (80 steps / 10 minutes).
+        val signature = request.optString("operation") + ":" +
+            (request.optJSONObject("parameters")?.toString()?.hashCode() ?: 0)
+        val step = synchronized(this) {
+            check(!(signature == failedSignature && failedCount >= 2)) {
+                "防打转：同一步已失败2次，已停止操作。请向用户汇报卡在哪一步和失败原因，不要再重试同一步。"
+            }
+            val now = System.currentTimeMillis()
+            if (now - stepWindowStartMs > 600_000) {
+                stepWindowStartMs = now
+                stepCount = 0
+            }
+            stepCount += 1
+            check(stepCount <= 80) {
+                "防打转：操作步数已达上限（80步/10分钟），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
+            }
+            stepCount
+        }
+        try {
+            val endpoint = synchronized(this) { requireServer() }
+            check(endpoint.asBinder().isBinderAlive) { "Android UI server disconnected" }
+            val descriptor = checkNotNull(endpoint.executeAutomation(request.toString())) { "Android UI server returned no response" }
+            val response = ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader(Charsets.UTF_8)
+                .use { JSONObject(it.readText()) }
+            check(response.getBoolean("success")) { response.getString("error") }
+            synchronized(this) {
+                failedSignature = null
+                failedCount = 0
+                val now = System.currentTimeMillis()
+                if (now - lastOverlayUpdateMs > 2_000) {
+                    lastOverlayUpdateMs = now
+                    OperationOverlayService.show(context, "正在操作…第${step}步")
+                }
+            }
+            return response.getJSONObject("data")
+        } catch (error: Exception) {
+            synchronized(this) {
+                if (signature == failedSignature) {
+                    failedCount += 1
+                } else {
+                    failedSignature = signature
+                    failedCount = 1
+                }
+            }
+            throw error
+        }
     }
 
     /** Queries live overlay geometry; a dead server never silently becomes a new session. */
@@ -175,6 +253,11 @@ internal class AndroidUiServer(private val context: Context) {
     fun closePackage(packageName: String) {
         check(!released) { "Android window owner has been released" }
         liveServer()?.let { call(it, JSONObject().put("operation", "close_package").put("packageName", packageName)) }
+        if (packageName == lastLaunchComponent?.substringBefore('/')) {
+            lastLaunchComponent = null
+            lastLaunchResult = null
+        }
+        OperationOverlayService.hide(context, bringFront = false)
     }
 
     /** Releases hosted screens after automation completes without terminating the reusable window server. */
@@ -182,6 +265,10 @@ internal class AndroidUiServer(private val context: Context) {
     fun closeWindows() {
         check(!released) { "Android window owner has been released" }
         liveServer()?.let { call(it, JSONObject().put("operation", "close_windows")) }
+        lastLaunchComponent = null
+        lastLaunchResult = null
+        // Operation finished: hide the mini-window and return to chat.
+        OperationOverlayService.hide(context, bringFront = true)
     }
 
     /** Disposes windows through Host scheduling without blocking Android's lifecycle thread. */

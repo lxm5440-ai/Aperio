@@ -62,7 +62,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
+    // Wallpaper is for the chat page; settings stay on a solid surface
+    // so cards and text never fight a high-contrast background image.
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surface,
+      child: LayoutBuilder(
       builder: (context, constraints) {
         // Navigation consumes part of the window width. Using MediaQuery here
         // can squeeze the detail pane (including offstage cached pages) to
@@ -89,6 +93,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onOpenProfile: () => _openPhoneCategory(SettingsCategory.profile),
         );
       },
+    ),
     );
   }
 
@@ -104,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         (themeSnapshot.surfaceStyleFor(ThemeSurfaceRegion.panel) !=
         ThemeSurfaceStyle.normal);
     final sidebarColor = backgroundVisible
-        ? colorScheme.surface.withValues(alpha: 0.72)
+        ? colorScheme.surface
         : transparentSurface
         ? colorScheme.surface.withValues(alpha: 0.04)
         : colorScheme.surface;

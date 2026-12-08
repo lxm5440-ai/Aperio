@@ -18,6 +18,7 @@ import '../../../../../theme/OperitThemeAssets.dart';
 import '../../attachments/ChatMessageImageAttachments.dart';
 import '../../../viewmodel/ChatViewModel.dart';
 import 'BubbleSurface.dart';
+import '../../../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../common/HiddenUserMessagePlaceholder.dart';
 
 export '../../attachments/ChatMessageImageAttachments.dart'
@@ -85,7 +86,9 @@ class _BubbleUserMessageComposableState
         parseResult.proxySenderName!.isNotEmpty;
     final backgroundColor = widget.backgroundColor;
     final textColor = widget.textColor;
-    final shouldShowAvatar = snapshot.bubbleShowAvatar;
+    final shouldShowAvatar =
+        snapshot.bubbleShowAvatar ||
+        AssistantIdentityStore.current.value.showAvatars;
     final resolvedDisplayName = isProxySender
         ? parseResult.proxySenderName!
         : RuntimeBootstrapManager.instance.activeIdentity.name.trim();
@@ -620,27 +623,50 @@ class _MessageAvatar extends StatelessWidget {
     final colorScheme = Theme.of(context).colorScheme;
     final square = avatarShape == UserPreferencesManager.AVATAR_SHAPE_SQUARE;
     final avatarImagePath = imagePath;
-    final icon = isProxySender ? Icons.assistant : Icons.person;
     final backgroundColor = isProxySender
         ? colorScheme.secondaryContainer
         : colorScheme.primaryContainer;
-    final tint = isProxySender
-        ? colorScheme.onSecondaryContainer
-        : colorScheme.onPrimaryContainer;
+    final identity = AssistantIdentityStore.current.value;
+    const styles = <List<Color>>[
+      <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
+      <Color>[Color(0xFF8B5CF6), Color(0xFFEC4899)],
+      <Color>[Color(0xFFF59E0B), Color(0xFFEF4444)],
+    ];
+    final hasOwnImage =
+        !isProxySender &&
+        avatarImagePath != null &&
+        avatarImagePath.isNotEmpty;
+    final userName = identity.userAddressName.trim();
     return Container(
       width: themeBubbleAvatarSize,
       height: themeBubbleAvatarSize,
       decoration: BoxDecoration(
-        color: backgroundColor,
+        color: isProxySender || hasOwnImage ? backgroundColor : null,
+        gradient: isProxySender || hasOwnImage
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: styles[identity.userAvatarStyle.clamp(0, 2)],
+              ),
         shape: square ? BoxShape.rectangle : BoxShape.circle,
         borderRadius: square ? BorderRadius.circular(cornerRadius) : null,
       ),
       clipBehavior: Clip.antiAlias,
       child: isProxySender
           ? ChatAvatarImage(avatarUri: avatarImagePath, fit: BoxFit.cover)
-          : avatarImagePath != null && avatarImagePath.isNotEmpty
+          : hasOwnImage
           ? ThemeAssetImage(storagePath: avatarImagePath, fit: BoxFit.cover)
-          : Icon(icon, color: tint, size: 22),
+          : Center(
+              child: Text(
+                userName.isEmpty ? '我' : userName.characters.first,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 16,
+                ),
+              ),
+            ),
     );
   }
 }

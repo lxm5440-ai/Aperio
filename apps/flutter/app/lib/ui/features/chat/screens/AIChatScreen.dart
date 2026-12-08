@@ -2896,6 +2896,10 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       if (call.method == 'assistantLaunch') {
         _startVoiceFromAssistantLaunch();
       }
+      if (call.method == 'overlayStop') {
+        // 停止 on the floating operation mini-window.
+        _cancelMessage();
+      }
       return null;
     });
     unawaited(

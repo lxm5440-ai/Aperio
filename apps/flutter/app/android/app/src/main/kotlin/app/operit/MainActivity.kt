@@ -124,6 +124,18 @@ class MainActivity : FlutterActivity() {
                         try { WakeWordService.stop(this); result.success(true) }
                         catch (e: Exception) { result.error("WAKE_STOP_FAILED", e.message, null) }
                     }
+                    "openOverlaySettings" -> {
+                        try {
+                            val intent = Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:$packageName"),
+                            )
+                            startActivity(intent); result.success(true)
+                        } catch (e: Exception) { result.error("OVERLAY_SETTINGS_FAILED", e.message, null) }
+                    }
+                    "overlayPermissionGranted" -> {
+                        result.success(android.provider.Settings.canDrawOverlays(this))
+                    }
                     "openBatterySettings" -> {
                         try {
                             val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
@@ -133,6 +145,16 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        }
+    }
+
+    /** Floating mini-window 停止: cancel the current turn in Flutter. */
+    fun requestOverlayStop() {
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod("overlayStop", null)
+            } catch (_: Exception) {
             }
         }
     }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
 
@@ -64,7 +65,22 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
     super.initState();
     widget.voiceInput.addListener(_onStateChanged);
     TtsPlaybackController.instance.addListener(_onStateChanged);
+    AssistantIdentityStore.current.addListener(_onStateChanged);
+    AssistantIdentityStore.voiceToggleHandler = _toggleVoice;
+    // ignore: discarded_futures
+    AssistantIdentityStore.load();
     _syncAnimation();
+  }
+
+  /// Tap the face to start voice input; tap again while listening to stop.
+  void _toggleVoice() {
+    if (widget.voiceInput.phase == ChatVoiceInputPhase.listening) {
+      // ignore: discarded_futures
+      widget.voiceInput.stop();
+    } else {
+      // ignore: discarded_futures
+      widget.voiceInput.start();
+    }
   }
 
   @override
@@ -86,6 +102,10 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
   void dispose() {
     widget.voiceInput.removeListener(_onStateChanged);
     TtsPlaybackController.instance.removeListener(_onStateChanged);
+    AssistantIdentityStore.current.removeListener(_onStateChanged);
+    if (AssistantIdentityStore.voiceToggleHandler == _toggleVoice) {
+      AssistantIdentityStore.voiceToggleHandler = null;
+    }
     _controller.dispose();
     super.dispose();
   }
@@ -99,8 +119,13 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
 
   @override
   Widget build(BuildContext context) {
+    final identity = AssistantIdentityStore.current.value;
+    if (!identity.showAvatars) {
+      return const SizedBox.shrink();
+    }
     final mood = _mood;
-    return IgnorePointer(
+    return GestureDetector(
+      onTap: _toggleVoice,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -112,6 +137,7 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
                 mood: mood,
                 t: _controller.value,
                 level: widget.voiceInput.level,
+                styleIndex: identity.aiAvatarStyle,
               ),
             ),
           ),
@@ -139,11 +165,19 @@ class _AvatarFacePainter extends CustomPainter {
     required this.mood,
     required this.t,
     required this.level,
+    this.styleIndex = 0,
   });
 
   final _AvatarMood mood;
   final double t;
   final double level;
+  final int styleIndex;
+
+  static const _styles = <List<Color>>[
+    <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
+    <Color>[Color(0xFF8B5CF6), Color(0xFFEC4899)],
+    <Color>[Color(0xFFF59E0B), Color(0xFFEF4444)],
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -162,10 +196,10 @@ class _AvatarFacePainter extends CustomPainter {
     }
 
     final face = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
+        colors: _styles[styleIndex.clamp(0, _styles.length - 1)],
       ).createShader(Rect.fromCircle(center: c, radius: radius));
     canvas.drawCircle(c, radius, face);
 
@@ -222,5 +256,8 @@ class _AvatarFacePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_AvatarFacePainter old) =>
-      old.mood != mood || old.t != t || old.level != level;
+      old.mood != mood ||
+      old.t != t ||
+      old.level != level ||
+      old.styleIndex != styleIndex;
 }
