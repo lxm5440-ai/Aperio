@@ -12,4 +12,4 @@ const operitAppDisplayName = operitDebugVariant ? 'Operit2 Debug' : 'Operit2';
 /// top-left of the chat page and in Settings so the user can confirm the
 /// new build is installed: WeChat-style dual avatars, anti-repeat device
 /// operation, floating operation mini-window, wallpaper contrast fix.
-const operitBuildMarker = 'v2.1.0+66 双头像·悬浮小窗·防打转';
+const operitBuildMarker = 'v2.1.1+67 双头像·悬浮小窗·防打转';

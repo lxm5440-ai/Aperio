@@ -1,11 +1,5 @@
 package com.k2fsa.sherpa.onnx
 
-data class FeatureConfig(
-    var sampleRate: Int = 16000,
-    var featureDim: Int = 80,
-    var dither: Float = 0.0f
-)
-
-fun getFeatureConfig(sampleRate: Int, featureDim: Int): FeatureConfig {
-    return FeatureConfig(sampleRate = sampleRate, featureDim = featureDim)
-}
+// Intentionally empty: these config/stream classes are declared once in
+// SherpaOnnxApi.kt (same package). Duplicate declarations here caused
+// Build #5 compileReleaseKotlin redeclaration errors.
