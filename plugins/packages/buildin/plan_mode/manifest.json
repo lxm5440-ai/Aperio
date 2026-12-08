@@ -13,7 +13,7 @@
     "en": "When on, the AI plans with you first, changing no files until you approve and start it."
   },
   "logo": "package_logo",
-  "enabled_by_default": true,
+  "enabled_by_default": false,
   "subpackages": [
     {
       "id": "plan_mode_tools",

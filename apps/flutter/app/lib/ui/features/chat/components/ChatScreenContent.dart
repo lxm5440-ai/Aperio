@@ -16,7 +16,10 @@ import '../../../theme/OperitTheme.dart';
 import '../viewmodel/ChatViewModel.dart';
 import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
+import 'dart:ui' as ui;
+
 import 'ChatArea.dart';
+import 'VirtualAvatarOverlay.dart';
 import 'NewChatIntro.dart';
 import 'ChatLayoutMetrics.dart';
 import 'ChatMultiSelectBar.dart';
@@ -254,9 +257,27 @@ class ChatScreenContent extends StatelessWidget {
           if (backgroundUri != null)
             Positioned.fill(
               child: IgnorePointer(
-                child: ThemeAssetImage(
-                  storagePath: backgroundUri!,
-                  fit: BoxFit.cover,
+                child: Opacity(
+                  opacity: themePreferenceSnapshot.backgroundImageOpacity
+                      .clamp(0.1, 1.0),
+                  child: ImageFiltered(
+                    // Lighter than a full wallpaper blur: half the radius,
+                    // capped, so the picture stays recognizable.
+                    enabled: themePreferenceSnapshot.useBackgroundBlur,
+                    imageFilter: ui.ImageFilter.blur(
+                      sigmaX: (themePreferenceSnapshot.backgroundBlurRadius *
+                              0.5)
+                          .clamp(0.0, 8.0),
+                      sigmaY: (themePreferenceSnapshot.backgroundBlurRadius *
+                              0.5)
+                          .clamp(0.0, 8.0),
+                      tileMode: ui.TileMode.clamp,
+                    ),
+                    child: ThemeAssetImage(
+                      storagePath: backgroundUri!,
+                      fit: BoxFit.cover,
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -305,10 +326,45 @@ class ChatScreenContent extends StatelessWidget {
                             ),
                           ),
                         ),
+                      if (!isPreparingChatSwitch)
+                        Positioned(
+                          right: 12,
+                          bottom: statusLaneInset + 12,
+                          child: VirtualAvatarOverlay(
+                            voiceInput: voiceInput,
+                            isThinking: inputProcessingState.isProcessing,
+                          ),
+                        ),
                       if (isPreparingChatSwitch) const M3LoadingPane(size: 42),
                     ],
                   ),
                 ),
+                if (!isPreparingChatSwitch && !isMultiSelectMode)
+                  SizedBox(
+                    height: 40,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      children: <Widget>[
+                        for (final command in const <String>[
+                          '今天天气怎么样',
+                          '现在几点，电量多少',
+                          '定明天早上8点的闹钟',
+                          '打开计算器算123乘456',
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ActionChip(
+                              label: Text(command),
+                              onPressed: () {
+                                messageController.text = command;
+                                onSendMessage();
+                              },
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 if (!isPreparingChatSwitch && toolPermissionRequests.isNotEmpty)
                   Align(
                     alignment: Alignment.bottomCenter,

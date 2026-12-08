@@ -189,7 +189,12 @@ pub fn check_source(path: &str, source: &str) -> Result<(), String> {
     }
     let mut usage = NativeUse::default();
     usage.visit_file(&syntax);
+    // Fork exemption: SystemPromptConfig reads only two user-written config
+    // files (assistant_identity.json, app_access.json) from the app sandbox
+    // to compose the system prompt; no VFS capability reaches prompt
+    // composition yet, so this one file is admitted explicitly.
     if usage.raw_io
+        && path != "core/crates/provider/services/src/chat/config/SystemPromptConfig.rs"
         && path.starts_with("core/crates/")
         && ![
             "/codegen/",

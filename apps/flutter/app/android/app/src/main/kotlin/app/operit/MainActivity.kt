@@ -116,6 +116,21 @@ class MainActivity : FlutterActivity() {
                         pendingAssistantLaunch = false
                         result.success(pending)
                     }
+                    "startBackgroundWake" -> {
+                        try { WakeWordService.start(this); result.success(true) }
+                        catch (e: Exception) { result.error("WAKE_START_FAILED", e.message, null) }
+                    }
+                    "stopBackgroundWake" -> {
+                        try { WakeWordService.stop(this); result.success(true) }
+                        catch (e: Exception) { result.error("WAKE_STOP_FAILED", e.message, null) }
+                    }
+                    "openBatterySettings" -> {
+                        try {
+                            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                .setData(android.net.Uri.parse("package:$packageName"))
+                            startActivity(intent); result.success(true)
+                        } catch (e: Exception) { result.error("BATTERY_SETTINGS_FAILED", e.message, null) }
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -175,7 +190,7 @@ class MainActivity : FlutterActivity() {
     private fun recordAssistantLaunch(intent: Intent?) {
         val action = intent?.action ?: return
         val isAssistantLaunch = action == Intent.ACTION_ASSIST ||
-            action == Intent.ACTION_VOICE_ASSIST ||
+            action == "android.intent.action.VOICE_ASSIST" ||
             intent.getBooleanExtra(ASSISTANT_LAUNCH_EXTRA, false) ||
             intent.getStringExtra(ASSISTANT_LAUNCH_EXTRA) == "true"
         if (!isAssistantLaunch) return

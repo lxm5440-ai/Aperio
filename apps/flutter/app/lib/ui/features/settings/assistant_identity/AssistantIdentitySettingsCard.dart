@@ -2,6 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'AssistantIdentityStore.dart';
 
@@ -24,6 +25,8 @@ class _AssistantIdentitySettingsCardState
   final _userAddressController = TextEditingController();
   final _wakeWordsController = TextEditingController();
   bool _wakeEnabled = false;
+  bool _backgroundWakeEnabled = false;
+  static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
 
@@ -49,6 +52,7 @@ class _AssistantIdentitySettingsCardState
       _userAddressController.text = identity.userAddressName;
       _wakeWordsController.text = identity.wakeWords.join('，');
       _wakeEnabled = identity.wakeEnabled;
+      _backgroundWakeEnabled = identity.backgroundWakeEnabled;
       _loaded = true;
     });
   }
@@ -65,6 +69,7 @@ class _AssistantIdentitySettingsCardState
         userAddressName: _userAddressController.text.trim(),
         wakeWords: wakeWords,
         wakeEnabled: _wakeEnabled,
+        backgroundWakeEnabled: _backgroundWakeEnabled,
       ),
     );
     if (!mounted) return;
@@ -139,7 +144,7 @@ class _AssistantIdentitySettingsCardState
           title: const Text('语音唤醒'),
           subtitle: const Text(
             '打开后，在应用内点麦克风说话时，句首的唤醒词会被识别并去掉；'
-            '只说唤醒词会继续聆听等你说指令。后台常驻喊醒暂未支持。',
+            '只说唤醒词会继续聆听等你说指令。',
           ),
           value: _wakeEnabled,
           onChanged: _loaded
@@ -148,6 +153,48 @@ class _AssistantIdentitySettingsCardState
                   unawaited(_save());
                 }
               : null,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: const Text('后台常驻唤醒（实验）'),
+          subtitle: const Text(
+            '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
+            '需要唤醒小模型，未安装时会明确提示未生效，不会假装在听。'
+            '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
+            '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
+          ),
+          value: _backgroundWakeEnabled,
+          onChanged: _loaded
+              ? (value) {
+                  setState(() => _backgroundWakeEnabled = value);
+                  unawaited(_save());
+                  unawaited(
+                    _assistantChannel
+                        .invokeMethod<bool>(
+                          value
+                              ? 'startBackgroundWake'
+                              : 'stopBackgroundWake',
+                        )
+                        .catchError((Object _) => false),
+                  );
+                }
+              : null,
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _loaded
+                ? () => unawaited(
+                      _assistantChannel
+                          .invokeMethod<bool>('openBatterySettings')
+                          .catchError((Object _) => false),
+                    )
+                : null,
+            icon: const Icon(Icons.battery_saver_outlined),
+            label: const Text('电池不受限制设置'),
+          ),
         ),
         const SizedBox(height: 4),
         FilledButton.icon(

@@ -13,7 +13,7 @@
     "en": "Give a chat a goal; the AI keeps at it until it is truly done, with status above the input."
   },
   "logo": "package_logo",
-  "enabled_by_default": true,
+  "enabled_by_default": false,
   "resources": [
     {
       "key": "package_logo",

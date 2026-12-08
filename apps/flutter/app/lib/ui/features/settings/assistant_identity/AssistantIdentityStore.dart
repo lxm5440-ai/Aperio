@@ -18,6 +18,7 @@ class AssistantIdentity {
     this.userAddressName = '',
     this.wakeWords = const <String>[],
     this.wakeEnabled = false,
+    this.backgroundWakeEnabled = false,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -32,17 +33,24 @@ class AssistantIdentity {
   /// Whether wake-word handling is on. Default off.
   final bool wakeEnabled;
 
+  /// Whether background (lock-screen) wake listening is on. Default off;
+  /// separate from the in-app [wakeEnabled] handling.
+  final bool backgroundWakeEnabled;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
     List<String>? wakeWords,
     bool? wakeEnabled,
+    bool? backgroundWakeEnabled,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
       userAddressName: userAddressName ?? this.userAddressName,
       wakeWords: wakeWords ?? this.wakeWords,
       wakeEnabled: wakeEnabled ?? this.wakeEnabled,
+      backgroundWakeEnabled:
+          backgroundWakeEnabled ?? this.backgroundWakeEnabled,
     );
   }
 
@@ -51,6 +59,7 @@ class AssistantIdentity {
     'userAddressName': userAddressName,
     'wakeWords': wakeWords,
     'wakeEnabled': wakeEnabled,
+    'backgroundWakeEnabled': backgroundWakeEnabled,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -65,6 +74,7 @@ class AssistantIdentity {
                 .toList(growable: false)
           : const <String>[],
       wakeEnabled: json['wakeEnabled'] as bool? ?? false,
+      backgroundWakeEnabled: json['backgroundWakeEnabled'] as bool? ?? false,
     );
   }
 

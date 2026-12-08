@@ -26,8 +26,20 @@ internal class AndroidUiServer(private val context: Context) {
     @Volatile private var released = false
 
     /** Selects the already-authorized platform capability without requesting permissions. */
-    fun isAuthorized(): Boolean = Build.VERSION.SDK_INT >= 30 && (server != null ||
+    fun isAuthorized(): Boolean = Build.VERSION.SDK_INT >= 30 && (liveServer() != null ||
         AndroidPrivilegeAuthorization.isShizukuAuthorized() || AndroidPrivilegeAuthorization.hasRootConsent(context))
+
+    /** Returns the cached server only while its Binder is alive; a dead
+     * endpoint (e.g. killed after an overlay install) is dropped so the
+     * next call redeploys a fresh server instead of failing forever. */
+    @Synchronized
+    private fun liveServer(): IUiServer? {
+        val endpoint = server ?: return null
+        if (endpoint.asBinder().isBinderAlive) return endpoint
+        android.util.Log.w("OperitUiServer", "Android UI server died; will redeploy on next use")
+        server = null
+        return null
+    }
 
     /** Launches an ordinary application in the Host's independently rendered native window. */
     @Synchronized
@@ -51,7 +63,7 @@ internal class AndroidUiServer(private val context: Context) {
     @Synchronized
     fun windows(): JSONArray {
         check(!released) { "Android window owner has been released" }
-        val endpoint = server ?: return JSONArray()
+        val endpoint = liveServer() ?: return JSONArray()
         return call(endpoint, JSONObject().put("operation", "windows")).getJSONArray("windows")
     }
 
@@ -61,13 +73,13 @@ internal class AndroidUiServer(private val context: Context) {
         check(!released) { "Android window owner has been released" }
         val request = JSONObject().put("operation", operation).put("windowId", windowId)
         if (key != null) request.put("key", key)
-        return call(checkNotNull(server) { "Android window server has not started" }, request)
+        return call(checkNotNull(liveServer()) { "Android window server has not started" }, request)
     }
 
     /** Shares a native virtual display directly with the hardware video capture Surface. */
     @Synchronized fun attachVideoSurface(windowId: String, surface: android.view.Surface) {
         check(!released) { "Android window owner has been released" }
-        checkNotNull(server) { "Android window server has not started" }.attachVideoSurface(windowId, surface)
+        checkNotNull(liveServer()) { "Android window server has not started" }.attachVideoSurface(windowId, surface)
     }
 
     /** Resolves privileged full-display or window capture without requesting MediaProjection. */
@@ -87,21 +99,21 @@ internal class AndroidUiServer(private val context: Context) {
     /** Releases a display's video mirror without disturbing its existing native window. */
     @Synchronized fun detachVideoSurface(windowId: String) {
         check(!released) { "Android window owner has been released" }
-        checkNotNull(server) { "Android window server has not started" }.detachVideoSurface(windowId)
+        checkNotNull(liveServer()) { "Android window server has not started" }.detachVideoSurface(windowId)
     }
 
     /** Releases only this package's native windows after an explicit stop-app request. */
     @Synchronized
     fun closePackage(packageName: String) {
         check(!released) { "Android window owner has been released" }
-        server?.let { call(it, JSONObject().put("operation", "close_package").put("packageName", packageName)) }
+        liveServer()?.let { call(it, JSONObject().put("operation", "close_package").put("packageName", packageName)) }
     }
 
     /** Releases hosted screens after automation completes without terminating the reusable window server. */
     @Synchronized
     fun closeWindows() {
         check(!released) { "Android window owner has been released" }
-        server?.let { call(it, JSONObject().put("operation", "close_windows")) }
+        liveServer()?.let { call(it, JSONObject().put("operation", "close_windows")) }
     }
 
     /** Disposes windows through Host scheduling without blocking Android's lifecycle thread. */
@@ -129,7 +141,7 @@ internal class AndroidUiServer(private val context: Context) {
     /** Stages a dedicated DEX archive in shell-owned tmp and receives its nonce-bound Binder. */
     private fun requireServer(): IUiServer {
         check(!released) { "Android window owner has been released" }
-        server?.let { return it }
+        liveServer()?.let { return it }
         check(Build.VERSION.SDK_INT >= 30) { "Native Android windows require Android 11 or newer" }
         val target = when {
             AndroidPrivilegeAuthorization.isShizukuAuthorized() -> AndroidPrivilegedCommandTarget.Shizuku

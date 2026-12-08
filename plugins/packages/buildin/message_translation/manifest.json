@@ -13,7 +13,7 @@
     "en": "Long-press any chat message to translate it; the original and translation are shown together."
   },
   "logo": "package_logo",
-  "enabled_by_default": true,
+  "enabled_by_default": false,
   "subpackages": [],
   "resources": [
     {

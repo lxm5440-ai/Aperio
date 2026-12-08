@@ -1,0 +1,226 @@
+// ignore_for_file: file_names
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../tts/TtsPlaybackController.dart';
+import '../voice_input/ChatVoiceInputSession.dart';
+
+/// Lightweight virtual assistant face for voice conversation.
+///
+/// Pure CustomPainter (no assets, no extra package): a teal-blue orb face
+/// whose expression follows listening / thinking / speaking state, so a
+/// voice chat feels like talking face to face. Animation only runs while
+/// a state is active; idle is a static frame to save power.
+class VirtualAvatarOverlay extends StatefulWidget {
+  const VirtualAvatarOverlay({
+    super.key,
+    required this.voiceInput,
+    required this.isThinking,
+  });
+
+  final ChatVoiceInputSession voiceInput;
+  final bool isThinking;
+
+  @override
+  State<VirtualAvatarOverlay> createState() => _VirtualAvatarOverlayState();
+}
+
+enum _AvatarMood { idle, listening, thinking, speaking }
+
+class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
+
+  _AvatarMood get _mood {
+    if (widget.voiceInput.phase == ChatVoiceInputPhase.listening) {
+      return _AvatarMood.listening;
+    }
+    final tts = TtsPlaybackController.instance.state.phase;
+    if (tts == TtsPlaybackPhase.playing) return _AvatarMood.speaking;
+    if (widget.isThinking ||
+        widget.voiceInput.phase == ChatVoiceInputPhase.thinking ||
+        tts == TtsPlaybackPhase.preparing) {
+      return _AvatarMood.thinking;
+    }
+    return _AvatarMood.idle;
+  }
+
+  void _syncAnimation() {
+    final active = _mood != _AvatarMood.idle;
+    if (active && !_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    } else if (!active && _controller.isAnimating) {
+      _controller.stop();
+      _controller.value = 0;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.voiceInput.addListener(_onStateChanged);
+    TtsPlaybackController.instance.addListener(_onStateChanged);
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(VirtualAvatarOverlay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.voiceInput != widget.voiceInput) {
+      oldWidget.voiceInput.removeListener(_onStateChanged);
+      widget.voiceInput.addListener(_onStateChanged);
+    }
+    _syncAnimation();
+  }
+
+  void _onStateChanged() {
+    if (!mounted) return;
+    setState(_syncAnimation);
+  }
+
+  @override
+  void dispose() {
+    widget.voiceInput.removeListener(_onStateChanged);
+    TtsPlaybackController.instance.removeListener(_onStateChanged);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String get _label => switch (_mood) {
+    _AvatarMood.listening => '在听…',
+    _AvatarMood.thinking => '想一想…',
+    _AvatarMood.speaking => '说话中',
+    _AvatarMood.idle => '',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final mood = _mood;
+    return IgnorePointer(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) => CustomPaint(
+              size: const Size(72, 72),
+              painter: _AvatarFacePainter(
+                mood: mood,
+                t: _controller.value,
+                level: widget.voiceInput.level,
+              ),
+            ),
+          ),
+          if (_label.isNotEmpty)
+            Container(
+              margin: const EdgeInsets.only(top: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xCC0A4D68),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                _label,
+                style: const TextStyle(color: Colors.white, fontSize: 11),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AvatarFacePainter extends CustomPainter {
+  const _AvatarFacePainter({
+    required this.mood,
+    required this.t,
+    required this.level,
+  });
+
+  final _AvatarMood mood;
+  final double t;
+  final double level;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final bob = mood == _AvatarMood.idle ? 0.0 : math.sin(t * math.pi) * 2.0;
+    final c = center.translate(0, bob);
+    final radius = size.width * 0.42;
+
+    // Soft glow ring while listening, scaled by microphone level.
+    if (mood == _AvatarMood.listening) {
+      final glow = Paint()
+        ..color = const Color(0xFF0E9BB5).withValues(alpha: 0.25)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3;
+      canvas.drawCircle(c, radius + 4 + level.clamp(0, 1) * 6, glow);
+    }
+
+    final face = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
+      ).createShader(Rect.fromCircle(center: c, radius: radius));
+    canvas.drawCircle(c, radius, face);
+
+    final white = Paint()..color = Colors.white;
+    final eyeY = c.dy - radius * 0.18;
+    final eyeDx = radius * 0.36;
+    // Eyes: thinking looks up, listening wide, idle/speaking normal.
+    final eyeR = mood == _AvatarMood.listening ? radius * 0.13 : radius * 0.11;
+    final lookUp = mood == _AvatarMood.thinking ? -radius * 0.08 : 0.0;
+    canvas.drawCircle(Offset(c.dx - eyeDx, eyeY + lookUp), eyeR, white);
+    canvas.drawCircle(Offset(c.dx + eyeDx, eyeY + lookUp), eyeR, white);
+
+    // Mouth: speaking opens/closes, listening small o, thinking flat,
+    // idle a gentle smile.
+    final mouthPaint = Paint()
+      ..color = Colors.white
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    final mouthY = c.dy + radius * 0.34;
+    switch (mood) {
+      case _AvatarMood.speaking:
+        final open = 2.0 + (math.sin(t * math.pi * 4).abs()) * radius * 0.16;
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(c.dx, mouthY),
+            width: radius * 0.42,
+            height: open * 2,
+          ),
+          Paint()..color = Colors.white,
+        );
+      case _AvatarMood.listening:
+        canvas.drawCircle(Offset(c.dx, mouthY), radius * 0.1, white);
+      case _AvatarMood.thinking:
+        canvas.drawLine(
+          Offset(c.dx - radius * 0.22, mouthY),
+          Offset(c.dx + radius * 0.22, mouthY),
+          mouthPaint,
+        );
+      case _AvatarMood.idle:
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(c.dx, mouthY - radius * 0.12),
+            width: radius * 0.72,
+            height: radius * 0.5,
+          ),
+          0.15 * math.pi,
+          0.7 * math.pi,
+          false,
+          mouthPaint,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AvatarFacePainter old) =>
+      old.mood != mood || old.t != t || old.level != level;
+}
