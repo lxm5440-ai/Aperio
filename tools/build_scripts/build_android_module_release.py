@@ -85,6 +85,27 @@ def main() -> int:
     """Build the module variant separately and stage its ZIP beside ordinary App release assets."""
     args = parse_args()
     build_name, build_number = platform_metadata(args.build_name, args.build_number)
+    # Private fork: the Android module is a root/system-app variant the
+    # owner does not use. Building it runs a second full Flutter/Gradle
+    # build right after the app build; on the Windows CI runner that
+    # second compileReleaseKotlin died with "java.lang.OutOfMemoryError:
+    # Java heap space" (Build #7, run 48040198160), and because the APK
+    # upload step comes after this step, the finished APK was never
+    # uploaded. Skip the module build entirely and leave a clearly
+    # labelled placeholder ZIP so the module upload step (which errors
+    # when no file matches) still succeeds and the APK upload proceeds.
+    destination = args.dist_dir / release_asset_name("module", "android", "arm64-v8a", "zip")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(
+            "README.txt",
+            "Android module build skipped in this private fork.\n"
+            "The module is a root/system-app variant that is not used;\n"
+            "building it OOM-killed CI and blocked the APK upload.\n"
+            f"App version: {build_name}+{build_number}\n",
+        )
+    print(f"Android module build skipped (private fork); placeholder: {destination}", flush=True)
+    return 0
     version = release_version()
     work = MODULE_WORK_DIR.resolve()
     if MODULE_WORK_DIR.is_symlink() or not work.is_relative_to((RELEASE_DIR / "work").resolve()):
