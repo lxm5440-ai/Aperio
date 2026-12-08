@@ -635,11 +635,13 @@ class _MessageAvatar extends StatelessWidget {
     // Custom identity image wins over the theme avatar image.
     final customPath = identity.userAvatarImagePath;
     final hasCustomImage = !isProxySender && customPath.isNotEmpty;
-    final hasOwnImage =
-        hasCustomImage ||
-        (!isProxySender &&
-            avatarImagePath != null &&
-            avatarImagePath.isNotEmpty);
+    // Non-nullable local: ThemeAssetImage.storagePath is String, and the
+    // hasCustomImage || ... boolean no longer promotes avatarImagePath.
+    final themeAvatarPath =
+        !isProxySender && avatarImagePath != null && avatarImagePath.isNotEmpty
+        ? avatarImagePath
+        : '';
+    final hasOwnImage = hasCustomImage || themeAvatarPath.isNotEmpty;
     final userName = identity.userAddressName.trim();
     return Container(
       width: themeBubbleAvatarSize,
@@ -679,7 +681,7 @@ class _MessageAvatar extends StatelessWidget {
               ),
             )
           : hasOwnImage
-          ? ThemeAssetImage(storagePath: avatarImagePath, fit: BoxFit.cover)
+          ? ThemeAssetImage(storagePath: themeAvatarPath, fit: BoxFit.cover)
           : Center(
               child: Text(
                 userName.isEmpty ? '我' : userName.characters.first,

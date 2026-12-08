@@ -700,8 +700,12 @@ class _MessageAvatar extends StatelessWidget {
     // Custom identity image wins over the theme avatar image.
     final customPath = identity.aiAvatarImagePath;
     final hasCustomImage = customPath.isNotEmpty;
-    final hasImage =
-        hasCustomImage || (imagePath != null && imagePath!.trim().isNotEmpty);
+    // Non-nullable local, mirroring the user bubble: a hasCustomImage ||
+    // ... boolean does not promote the nullable field for later use.
+    final themeAvatarPath = imagePath != null && imagePath!.trim().isNotEmpty
+        ? imagePath!
+        : '';
+    final hasImage = hasCustomImage || themeAvatarPath.isNotEmpty;
     final name = identity.assistantName.trim();
     return GestureDetector(
       onLongPress: onLongPress,
@@ -750,7 +754,7 @@ class _MessageAvatar extends StatelessWidget {
                 ),
               )
             : hasImage
-            ? ChatAvatarImage(avatarUri: imagePath, fit: BoxFit.cover)
+            ? ChatAvatarImage(avatarUri: themeAvatarPath, fit: BoxFit.cover)
             : Center(
                 child: Text(
                   name.isEmpty ? '欧' : name.characters.first,

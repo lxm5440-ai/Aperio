@@ -17,7 +17,11 @@ used to surface an hour into the Windows build fail in about a minute:
 * every AndroidManifest.xml under the Flutter app is well-formed XML;
 * every plugin manifest.json parses as JSON;
 * no duplicate Android resource files (same res dir + name, different
-  extension) and no duplicate value-resource names in one values dir.
+  extension) and no duplicate value-resource names in one values dir;
+* ThemeAssetImage(storagePath:) never receives a String? variable without
+  a direct null guard next to it (Build #10: folding the guard into a
+  ``hasCustomImage || ...`` boolean lost Dart null promotion and only
+  failed an hour into the Windows compile).
 
 Warnings never fail the build; errors exit 1 with a Chinese summary line
 per problem so the log tail is readable without digging.
@@ -221,6 +225,46 @@ def check_build_scripts_compile(root: Path) -> None:
     ok("tools/build_scripts/*.py 语法检查完成")
 
 
+def check_dart_nullable_theme_asset(root: Path) -> None:
+    lib = root / "apps/flutter/app/lib"
+    if not lib.is_dir():
+        warn("找不到 Flutter lib 目录，跳过 Dart 可空检查")
+        return
+    errors_before = len(ERRORS)
+    usage = re.compile(r"ThemeAssetImage\(\s*storagePath:\s*([A-Za-z_][A-Za-z0-9_]*)\s*[,)]")
+    for source in sorted(lib.rglob("*.dart")):
+        text = source.read_text(encoding="utf-8", errors="replace")
+        nullable = set(
+            re.findall(r"\bString\?\s+([A-Za-z_][A-Za-z0-9_]*)\b", text)
+        )
+        # Locals aliased from a nullable field/expression are nullable too.
+        nullable |= set(
+            re.findall(
+                r"\bfinal\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_]*\?\.",
+                text,
+            )
+        )
+        if not nullable:
+            continue
+        lines = text.splitlines()
+        for match in usage.finditer(text):
+            name = match.group(1)
+            if name not in nullable:
+                continue
+            line_no = text.count("\n", 0, match.start()) + 1
+            window = "\n".join(lines[max(0, line_no - 7) : line_no])
+            if f"{name} != null" in window or f"{name} == null" in window:
+                continue  # direct guard next to the use promotes it
+            error(
+                f"{source.relative_to(root)}:{line_no} ThemeAssetImage 的 "
+                f"storagePath 传了可空变量 {name} 且旁边没有直接判空"
+                "（布尔变量里的判空在加了 || 后不能提升类型），"
+                "先转成非空本地变量再传"
+            )
+    if len(ERRORS) == errors_before:
+        ok("Dart ThemeAssetImage 可空传参检查通过")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -234,6 +278,7 @@ def main() -> int:
     check_plugin_manifests(root)
     check_resources(root)
     check_build_scripts_compile(root)
+    check_dart_nullable_theme_asset(root)
     if ERRORS:
         print(f"预检不通过，共 {len(ERRORS)} 个问题，先修好再触发全量构建。", flush=True)
         return 1
