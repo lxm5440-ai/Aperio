@@ -7,7 +7,20 @@ permissions:
   contents: read
 
 jobs:
+  # Fail fast (about a minute) on version mismatches, duplicate sherpa-onnx
+  # declarations, broken Manifest XML / plugin JSON, before the expensive
+  # runtime and Windows builds start. See tools/build_scripts/preflight_check.py.
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Preflight checks (versions, duplicates, XML/JSON)
+        run: python3 tools/build_scripts/preflight_check.py
+
   build-android-runtime:
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 60
 
@@ -102,6 +115,7 @@ jobs:
         if: always() && steps.ndk-cache.outcome == 'success' && steps.ndk-cache.outputs.cache-hit != 'true' && steps.fetch-ndk.outcome == 'success'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
           key: ${{ runner.os }}-android-ndk-r29-beta4
@@ -109,6 +123,7 @@ jobs:
         if: always() && steps.runtime-cache.outcome == 'success' && steps.runtime-cache.outputs.cache-hit != 'true' && steps.build-runtime.outcome == 'success'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
@@ -120,7 +135,7 @@ jobs:
           key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
 
   build-android:
-    needs: build-android-runtime
+    needs: [preflight, build-android-runtime]
     runs-on: windows-2025
     timeout-minutes: 360
     env:
@@ -303,10 +318,9 @@ jobs:
           }
           python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile
 
-      - name: Build and package Android module
-        shell: pwsh
-        run: python tools/build_scripts/build_android_module_release.py --enforce-lockfile
-
+      # Upload the APK first: the module step below must never block APK
+      # delivery again (Build #6 version check, Build #7 module OOM both
+      # stranded a finished APK because upload came after the module).
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -315,18 +329,68 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Build and package Android module
+        shell: pwsh
+        continue-on-error: true
+        run: python tools/build_scripts/build_android_module_release.py --enforce-lockfile
+
       - name: Upload Android module artifact
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: operit2-android-module-${{ github.sha }}
           path: tools/release/dist/operit2-module-android-arm64-v8a-*.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      # Flutter/Gradle cache saves warned (failed) in Build #8 while the
+      # other caches saved fine, which points at locked files (Gradle
+      # daemon, Flutter cache lockfile) rather than the repo-wide 10 GB
+      # quota. Stop the daemon, drop stale lock files, and print each
+      # cache path size so the next run's log shows whether size is the
+      # problem instead. Never fails the job: the APK is already uploaded.
+      - name: Prepare caches for saving (stop daemon, clear locks, report sizes)
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $gradlew = "apps/flutter/app/android/gradlew.bat"
+          if (Test-Path $gradlew) {
+            Push-Location "apps/flutter/app/android"
+            try { & .\gradlew.bat --stop } catch { Write-Host "gradlew --stop failed: $_" }
+            Pop-Location
+          }
+          $lockRoots = @("$env:USERPROFILE\.gradle\caches", "$env:USERPROFILE\fvm")
+          foreach ($lockRoot in $lockRoots) {
+            if (Test-Path $lockRoot) {
+              Get-ChildItem $lockRoot -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like "*.lock" -or $_.Name -eq "lockfile" } |
+                ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+            }
+          }
+          $reportPaths = @(
+            ".ci-tools",
+            "$env:USERPROFILE\fvm",
+            "$env:LOCALAPPDATA\Pub\Cache",
+            "$env:USERPROFILE\.cargo\registry",
+            "target",
+            "$env:USERPROFILE\.gradle\caches",
+            "tools/release/work/android-v8"
+          )
+          foreach ($reportPath in $reportPaths) {
+            if (Test-Path $reportPath) {
+              $bytes = (Get-ChildItem $reportPath -Recurse -File -ErrorAction SilentlyContinue |
+                Measure-Object Length -Sum).Sum
+              Write-Host ("cache path {0}: {1:N2} GB" -f $reportPath, ($bytes / 1GB))
+            } else {
+              Write-Host "cache path $reportPath : missing"
+            }
+          }
       - name: Save repo-managed build tools cache
         if: always() && steps.ci-tools-cache.outcome == 'success' && steps.ci-tools-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: .ci-tools
           key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
@@ -334,6 +398,7 @@ jobs:
         if: always() && steps.flutter-cache.outcome == 'success' && steps.flutter-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/fvm
@@ -344,6 +409,7 @@ jobs:
         if: always() && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/.cargo/registry
@@ -353,6 +419,7 @@ jobs:
         if: always() && steps.rust-target-cache.outcome == 'success' && steps.rust-target-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             target
@@ -363,6 +430,7 @@ jobs:
         if: always() && steps.gradle-cache.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/.gradle/caches
@@ -372,6 +440,7 @@ jobs:
         if: always() && steps.v8-cache.outcome == 'success' && steps.v8-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         continue-on-error: true
+        timeout-minutes: 15
         with:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
