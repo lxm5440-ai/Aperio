@@ -148,9 +148,14 @@ abstract class FetchWakeWordModel : DefaultTask() {
             }
             source.copyTo(File(wakeAssets, targetName), overwrite = true)
         }
+        // v1.12.29 or newer is required: older releases (e.g. v1.10.30) ship
+        // 4 KB-aligned LOAD segments and fail verifyOperitReleaseNativePages
+        // (Android 16 KB page compatibility). Verified locally that the
+        // v1.12.29 arm64-v8a libraries are 0x4000-aligned and export every
+        // KeywordSpotter/OnlineStream JNI symbol the vendored Kotlin API uses.
         val nativeArchive = download(
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.30/" +
-                "sherpa-onnx-v1.10.30-android.tar.bz2",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.29/" +
+                "sherpa-onnx-v1.12.29-android.tar.bz2",
             "sherpa-android.tar.bz2",
         )
         val nativeExtract = File(work, "native")
@@ -164,11 +169,15 @@ abstract class FetchWakeWordModel : DefaultTask() {
             ?: throw GradleException("sherpa-onnx arm64-v8a JNI libraries not found in archive")
         val jniTarget = jniOutputDirectory.dir("arm64-v8a").get().asFile
         jniTarget.mkdirs()
-        jniSource.listFiles()?.filter { it.name.endsWith(".so") }?.forEach { lib ->
-            lib.copyTo(File(jniTarget, lib.name), overwrite = true)
-        }
-        check(File(jniTarget, "libsherpa-onnx-jni.so").exists()) {
-            "libsherpa-onnx-jni.so missing after staging"
+        // Only the JNI library and its sole non-system dependency are needed;
+        // the archive also ships c-api/cxx-api libraries we do not use.
+        val wantedLibs = listOf("libsherpa-onnx-jni.so", "libonnxruntime.so")
+        for (libName in wantedLibs) {
+            val lib = File(jniSource, libName)
+            check(lib.exists() && lib.length() > 0) {
+                "$libName missing in sherpa-onnx android archive"
+            }
+            lib.copyTo(File(jniTarget, libName), overwrite = true)
         }
     }
 }
