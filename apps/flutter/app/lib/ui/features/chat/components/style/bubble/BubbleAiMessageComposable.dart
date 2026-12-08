@@ -1,6 +1,7 @@
 // ignore_for_file: file_names
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:operit2/core/proxy/generated/CoreProxyModels.g.dart'
@@ -692,12 +693,15 @@ class _MessageAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final square = avatarShape == UserPreferencesManager.AVATAR_SHAPE_SQUARE;
     final identity = AssistantIdentityStore.current.value;
-    const styles = <List<Color>>[
-      <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
-      <Color>[Color(0xFF8B5CF6), Color(0xFFEC4899)],
-      <Color>[Color(0xFFF59E0B), Color(0xFFEF4444)],
+    final styles = <List<Color>>[
+      for (final pair in assistantAvatarPresetColors)
+        <Color>[Color(pair[0]), Color(pair[1])],
     ];
-    final hasImage = imagePath != null && imagePath!.trim().isNotEmpty;
+    // Custom identity image wins over the theme avatar image.
+    final customPath = identity.aiAvatarImagePath;
+    final hasCustomImage = customPath.isNotEmpty;
+    final hasImage =
+        hasCustomImage || (imagePath != null && imagePath!.trim().isNotEmpty);
     final name = identity.assistantName.trim();
     return GestureDetector(
       onLongPress: onLongPress,
@@ -722,11 +726,30 @@ class _MessageAvatar extends StatelessWidget {
               : LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
-                  colors: styles[identity.aiAvatarStyle.clamp(0, 2)],
+                  colors:
+                      styles[identity.aiAvatarStyle.clamp(
+                        0,
+                        styles.length - 1,
+                      )],
                 ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: hasImage
+        child: hasCustomImage
+            ? Image.file(
+                File(customPath),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Center(
+                  child: Text(
+                    name.isEmpty ? '欧' : name.characters.first,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              )
+            : hasImage
             ? ChatAvatarImage(avatarUri: imagePath, fit: BoxFit.cover)
             : Center(
                 child: Text(

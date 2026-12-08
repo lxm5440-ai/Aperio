@@ -16,6 +16,7 @@ import android.util.DisplayMetrics
 import android.view.Display
 import app.operit.core.tools.system.MediaProjectionCaptureManager
 import android.util.Base64
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import app.operit.accessibility.IUiAutomationProvider
 import java.util.concurrent.CountDownLatch
@@ -303,14 +304,49 @@ internal class AndroidUiAutomation(
     /** Iterates Android's JSON arrays without leaking platform metadata into shared contracts. */
     private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
 
-    /** Selects one authorized provider before dispatch; a failed privileged call stays an error. */
+    /** Selects one authorized provider before dispatch. */
     private fun readProviderResponse(request: JSONObject): JSONObject =
         readSelectedProvider(request, manualPrivileged ?: uiServer.isAuthorized())
 
-    /** Keeps one manual lease on its selected backend and propagates its failures. */
-    private fun readSelectedProvider(request: JSONObject, privileged: Boolean): JSONObject =
-        if (privileged) uiServer.executeAutomation(request)
-        else readResponse(requireProvider(), request)
+    /**
+     * Dual backend: Shizuku/Root shell UiAutomation first (no
+     * AccessibilityService needed), accessibility companion as fallback.
+     * Fallback is deliberately narrow so it cannot break existing
+     * behavior: read-only operations only (input is never replayed on a
+     * second backend), never for hosted virtual-display targets the
+     * companion cannot see, and never inside a manual-control lease
+     * (that lease pins its backend). If both fail, the error names both
+     * causes plus the Shizuku re-pairing guidance.
+     */
+    private fun readSelectedProvider(request: JSONObject, privileged: Boolean): JSONObject {
+        if (!privileged) return readResponse(requireProvider(), request)
+        try {
+            return uiServer.executeAutomation(request)
+        } catch (error: Exception) {
+            val operation = request.optString("operation")
+            val parameters = request.optJSONObject("parameters")
+            val fallbackSafe = operation in setOf(
+                "get_page_info", "list_windows", "get_window_frame", "list_displays",
+            ) && parameters?.has("display_id") != true && manualPrivileged == null
+            if (!fallbackSafe) throw error
+            Log.w(
+                "OperitUiAutomation",
+                "Privileged $operation failed; falling back to accessibility companion",
+                error,
+            )
+            try {
+                return readResponse(requireProvider(), request)
+            } catch (fallbackError: Exception) {
+                throw IllegalStateException(
+                    "Shizuku 界面读取失败，自动改用无障碍也失败。" +
+                        "Shizuku：${error.message ?: error.javaClass.simpleName}；" +
+                        "无障碍：${fallbackError.message ?: fallbackError.javaClass.simpleName}。" +
+                        AndroidUiServer.shizukuGuidance(),
+                    fallbackError,
+                )
+            }
+        }
+    }
 
     /** Reads a response from a specific binding without reconnecting mid-operation. */
     private fun readResponse(provider: IUiAutomationProvider, request: JSONObject): JSONObject {

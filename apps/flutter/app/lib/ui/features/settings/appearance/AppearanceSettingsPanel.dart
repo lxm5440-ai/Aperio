@@ -159,6 +159,20 @@ class _AppearanceThemeEditor extends StatelessWidget {
         showInputPreview: true,
       ),
       children: <Widget>[
+        // v2.1.2 simplified appearance: one-tap presets first, the
+        // fine-grained controls below / in 高级设置 stay available.
+        _SectionCard(
+          title: '一键主题',
+          icon: Icons.auto_awesome_outlined,
+          children: <Widget>[
+            const _BodyText('点一下同时换配色、明暗和字号；想细调再展开下面的高级设置。'),
+            const SizedBox(height: 4),
+            _OneTapThemePresets(
+              themeController: themeController,
+              snapshot: snapshot,
+            ),
+          ],
+        ),
         _SectionCard(
           title: l10n.settingsAppearanceThemeSection,
           icon: Icons.palette_outlined,
@@ -219,6 +233,10 @@ class _AppearanceThemeEditor extends StatelessWidget {
             ),
           ],
         ),
+        _AdvancedSection(
+          title: '高级设置',
+          subtitle: '字体、界面缩放、字号与重置',
+          children: <Widget>[
         _SectionCard(
           title: l10n.settingsAppearanceFontsSection,
           icon: Icons.text_fields_outlined,
@@ -279,6 +297,8 @@ class _AppearanceThemeEditor extends StatelessWidget {
                 label: Text(l10n.settingsAppearanceResetTheme),
               ),
             ),
+          ],
+        ),
           ],
         ),
       ],
@@ -642,6 +662,10 @@ class _AppearanceThemeEditor extends StatelessWidget {
             ],
           ],
         ),
+        _AdvancedSection(
+          title: '高级设置',
+          subtitle: '消息配色、气泡字体与气泡图片',
+          children: <Widget>[
         _SectionCard(
           title: l10n.settingsAppearanceMessageColors,
           icon: Icons.format_color_fill_outlined,
@@ -818,6 +842,8 @@ class _AppearanceThemeEditor extends StatelessWidget {
                     )
                   : null,
             ),
+          ],
+        ),
           ],
         ),
       ],
@@ -4621,6 +4647,129 @@ String _themeModeLabel(AppLocalizations l10n, ThemeMode mode) {
     ThemeMode.light => l10n.settingsAppearanceThemeLight,
     ThemeMode.dark => l10n.settingsAppearanceThemeDark,
   };
+}
+
+/// One-tap appearance preset: color pair + light/dark + font scale,
+/// applied through the existing theme save path (no new storage).
+class _OneTapPreset {
+  const _OneTapPreset(
+    this.name,
+    this.mode,
+    this.primary,
+    this.secondary,
+    this.fontScale,
+  );
+
+  final String name;
+  final ThemeMode mode;
+  final int primary;
+  final int secondary;
+  final double fontScale;
+}
+
+const List<_OneTapPreset> _oneTapPresets = <_OneTapPreset>[
+  _OneTapPreset('青蓝清爽', ThemeMode.light, 0xFF4C9EEB, 0xFF32B8C6, 1.05),
+  _OneTapPreset('紫罗兰夜色', ThemeMode.dark, 0xFF8B5CF6, 0xFFEC4899, 1.05),
+  _OneTapPreset('抹茶护眼', ThemeMode.light, 0xFF5C8D48, 0xFFB08B42, 1.1),
+  _OneTapPreset('暖橙活力', ThemeMode.light, 0xFFE46F3D, 0xFF9C6A2F, 1.0),
+];
+
+class _OneTapThemePresets extends StatelessWidget {
+  const _OneTapThemePresets({
+    required this.themeController,
+    required this.snapshot,
+  });
+
+  final OperitThemeController themeController;
+  final ThemePreferenceSnapshot snapshot;
+
+  Future<void> _apply(_OneTapPreset preset) async {
+    await themeController.setThemeMode(preset.mode);
+    await themeController.saveThemeSettings(
+      useCustomColors: true,
+      customPrimaryColor: preset.primary,
+      customSecondaryColor: preset.secondary,
+      fontScale: preset.fontScale,
+    );
+  }
+
+  bool _isSelected(_OneTapPreset preset) =>
+      themeController.themeMode == preset.mode &&
+      snapshot.useCustomColors &&
+      snapshot.customPrimaryColor == preset.primary &&
+      snapshot.customSecondaryColor == preset.secondary;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: <Widget>[
+        for (final preset in _oneTapPresets)
+          ChoiceChip(
+            avatar: Container(
+              width: 16,
+              height: 16,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  colors: <Color>[
+                    Color(preset.primary),
+                    Color(preset.secondary),
+                  ],
+                ),
+              ),
+            ),
+            label: Text(preset.name),
+            selected: _isSelected(preset),
+            onSelected: (_) => unawaited(_apply(preset)),
+          ),
+      ],
+    );
+  }
+}
+
+/// Collapsed-by-default container for fine-grained appearance controls,
+/// so the common path stays one-tap presets + a few switches.
+class _AdvancedSection extends StatelessWidget {
+  const _AdvancedSection({
+    required this.title,
+    required this.subtitle,
+    required this.children,
+  });
+
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: OperitGlassSurface(
+        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colorScheme.onSurface.withValues(alpha: 0.08),
+        ),
+        material: true,
+        child: ExpansionTile(
+          initiallyExpanded: false,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          leading: Icon(Icons.tune_outlined, color: colorScheme.primary),
+          title: Text(
+            title,
+            style: SettingsControlStyles.sectionTitleTextStyle(context),
+          ),
+          subtitle: Text(subtitle),
+          childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
+          children: children,
+        ),
+      ),
+    );
+  }
 }
 
 class _SectionCard extends StatelessWidget {

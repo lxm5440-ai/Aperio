@@ -364,7 +364,7 @@ class _GroupSectionHeaderState extends State<_GroupSectionHeader> {
                                   color: appearance.titleColor.withValues(
                                     alpha: widget.compact ? 0.8 : 0.86,
                                   ),
-                                  fontSize: widget.compact ? 11.5 : null,
+                                  fontSize: widget.compact ? 13.5 : 14.5,
                                   fontWeight: FontWeight.w600,
                                 ),
                           ),

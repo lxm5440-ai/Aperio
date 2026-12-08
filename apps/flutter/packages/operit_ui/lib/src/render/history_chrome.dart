@@ -170,6 +170,7 @@ class ThemeHistorySectionHeader extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      fontSize: 16,
                       color: appearance.titleColor,
                       fontWeight: FontWeight.w700,
                     ),
@@ -222,6 +223,7 @@ class ThemeHistorySectionHeader extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  fontSize: 16,
                   color: appearance.titleColor,
                   fontWeight: FontWeight.w700,
                 ),
@@ -231,6 +233,7 @@ class ThemeHistorySectionHeader extends StatelessWidget {
             Text(
               count.toString(),
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                fontSize: 12.5,
                 color: appearance.itemColor.withValues(alpha: 0.64),
                 fontWeight: FontWeight.w700,
               ),
@@ -314,6 +317,7 @@ class ThemeHistoryGroupHeader extends StatelessWidget {
                           ? Theme.of(context).textTheme.bodySmall
                           : Theme.of(context).textTheme.labelLarge)
                       ?.copyWith(
+                        fontSize: workspaceStyle ? 14.5 : 16,
                         color: workspaceStyle
                             ? appearance.titleColor.withValues(alpha: 0.86)
                             : appearance.titleColor,
@@ -443,7 +447,7 @@ class ThemeConversationRow extends StatelessWidget {
         : active
         ? appearance.itemColor.withValues(alpha: 0.07)
         : Colors.transparent;
-    final rowHeight = workspaceStyle ? 30.0 : 34.0;
+    final rowHeight = workspaceStyle ? 34.0 : 38.0;
     final surface = SizedBox.expand(
       // Swipe wrappers may loosen constraints around their foreground.
       child: ThemeSidebarButtonSurface(
@@ -472,7 +476,7 @@ class ThemeConversationRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontSize: workspaceStyle ? 12.0 : 13.0,
+                      fontSize: workspaceStyle ? 14.0 : 15.0,
                       letterSpacing: -0.1,
                       color: titleColor,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
@@ -616,6 +620,7 @@ class _ThemeHistoryCountBadge extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          fontSize: 12.5,
           color: appearance.itemColor.withValues(alpha: 0.70),
           fontWeight: FontWeight.w700,
         ),

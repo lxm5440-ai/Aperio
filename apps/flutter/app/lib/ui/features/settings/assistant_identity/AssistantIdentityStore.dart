@@ -12,6 +12,28 @@ import 'package:path_provider/path_provider.dart';
 /// Persisted as a small JSON file in the app documents directory (mirrored
 /// to the support directory so the Rust core can find it for the system
 /// prompt). No personal data is hardcoded; everything defaults to empty.
+/// Built-in avatar presets shared by the virtual face, chat bubbles and
+/// the settings picker. Colors are ARGB ints so this store stays free of
+/// Flutter material imports; index is persisted, append-only.
+const List<String> assistantAvatarPresetNames = <String>[
+  '青蓝',
+  '紫罗兰',
+  '暖橙',
+  '翡翠',
+  '玫瑰',
+  '夜空',
+];
+
+/// Gradient color pairs (ARGB) matching [assistantAvatarPresetNames].
+const List<List<int>> assistantAvatarPresetColors = <List<int>>[
+  <int>[0xFF0E9BB5, 0xFF2563EB],
+  <int>[0xFF8B5CF6, 0xFFEC4899],
+  <int>[0xFFF59E0B, 0xFFEF4444],
+  <int>[0xFF10B981, 0xFF0E7490],
+  <int>[0xFFF43F5E, 0xFFA855F7],
+  <int>[0xFF1E3A8A, 0xFF0EA5E9],
+];
+
 class AssistantIdentity {
   const AssistantIdentity({
     this.assistantName = '',
@@ -23,6 +45,8 @@ class AssistantIdentity {
     this.showAvatars = true,
     this.aiAvatarStyle = 0,
     this.userAvatarStyle = 0,
+    this.aiAvatarImagePath = '',
+    this.userAvatarImagePath = '',
     this.floatingWindowEnabled = true,
   });
 
@@ -49,11 +73,18 @@ class AssistantIdentity {
   /// turning it off hides both message avatars and the floating face.
   final bool showAvatars;
 
-  /// AI avatar preset: 0 青蓝 / 1 紫罗兰 / 2 暖橙.
+  /// AI avatar preset index into [assistantAvatarPresetNames].
   final int aiAvatarStyle;
 
-  /// User avatar preset: 0 青蓝 / 1 紫罗兰 / 2 暖橙.
+  /// User avatar preset index into [assistantAvatarPresetNames].
   final int userAvatarStyle;
+
+  /// Custom AI avatar image copied into app documents; empty = preset.
+  /// Takes precedence over the preset and theme avatar when set.
+  final String aiAvatarImagePath;
+
+  /// Custom user avatar image copied into app documents; empty = preset.
+  final String userAvatarImagePath;
 
   /// Translucent floating mini-window while the assistant operates
   /// another app. Default on; needs the overlay permission on Android.
@@ -69,6 +100,8 @@ class AssistantIdentity {
     bool? showAvatars,
     int? aiAvatarStyle,
     int? userAvatarStyle,
+    String? aiAvatarImagePath,
+    String? userAvatarImagePath,
     bool? floatingWindowEnabled,
   }) {
     return AssistantIdentity(
@@ -82,6 +115,8 @@ class AssistantIdentity {
       showAvatars: showAvatars ?? this.showAvatars,
       aiAvatarStyle: aiAvatarStyle ?? this.aiAvatarStyle,
       userAvatarStyle: userAvatarStyle ?? this.userAvatarStyle,
+      aiAvatarImagePath: aiAvatarImagePath ?? this.aiAvatarImagePath,
+      userAvatarImagePath: userAvatarImagePath ?? this.userAvatarImagePath,
       floatingWindowEnabled:
           floatingWindowEnabled ?? this.floatingWindowEnabled,
     );
@@ -97,6 +132,8 @@ class AssistantIdentity {
     'showAvatars': showAvatars,
     'aiAvatarStyle': aiAvatarStyle,
     'userAvatarStyle': userAvatarStyle,
+    'aiAvatarImagePath': aiAvatarImagePath,
+    'userAvatarImagePath': userAvatarImagePath,
     'floatingWindowEnabled': floatingWindowEnabled,
   };
 
@@ -115,9 +152,17 @@ class AssistantIdentity {
       backgroundWakeEnabled: json['backgroundWakeEnabled'] as bool? ?? false,
       wakeSensitivity: (json['wakeSensitivity'] as num? ?? 1).toInt().clamp(0, 2),
       showAvatars: json['showAvatars'] as bool? ?? true,
-      aiAvatarStyle: (json['aiAvatarStyle'] as num? ?? 0).toInt().clamp(0, 2),
-      userAvatarStyle:
-          (json['userAvatarStyle'] as num? ?? 0).toInt().clamp(0, 2),
+      aiAvatarStyle: (json['aiAvatarStyle'] as num? ?? 0).toInt().clamp(
+        0,
+        assistantAvatarPresetNames.length - 1,
+      ),
+      userAvatarStyle: (json['userAvatarStyle'] as num? ?? 0).toInt().clamp(
+        0,
+        assistantAvatarPresetNames.length - 1,
+      ),
+      aiAvatarImagePath: (json['aiAvatarImagePath'] as String? ?? '').trim(),
+      userAvatarImagePath: (json['userAvatarImagePath'] as String? ?? '')
+          .trim(),
       floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
     );
   }

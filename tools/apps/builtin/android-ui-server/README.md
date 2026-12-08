@@ -94,8 +94,15 @@ display. Android's IME policy is local to the virtual display.
 
 The Android Host selects the already-authorized Shizuku/Root provider before
 dispatch. Without that authorization, the separate companion capability remains
-available. A privileged failure propagates; it never retries through the companion.
-A manual-control lease pins its provider through input release. Overlay permission
+available. On privileged failure, read-only operations (page info, window
+listing/frame, display listing) fall back to the companion; input operations,
+hosted virtual-display targets and manual-control leases never retry through
+the companion, so no action can land twice. A manual-control lease pins its
+provider through input release. Settings can run a no-accessibility probe
+(`probeUiNodeTree`) that reads the active window's node tree through this
+endpoint and reports counts plus a text/desc/id/clickable/bounds sample with
+Chinese Shizuku re-pairing guidance when Shizuku is not running or its
+pairing certificate has expired. Overlay permission
 is needed to create floating windows, not to start the automation endpoint.
 
 UI semantics connect lazily on a worker Looper using UiAutomation and
@@ -133,8 +140,9 @@ selection alone.
 With existing Shizuku or Root authorization, Android `start_app` / the UI package's
 `app_launch` starts the app in this native window. With ordinary app authorization,
 the existing Android activity launch remains its separate capability. A failed
-privileged launch is an error. Automation never prompts for permissions or tries
-another transport after a failed command.
+privileged launch is an error. Automation never prompts for permissions; only
+read-only operations retry through the companion after a failed privileged
+command (see Shell automation above).
 
 Privileged launch confirms that the application exposes a system UI window on
 the requested display through the shell-owned UiAutomation connection. No companion

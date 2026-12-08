@@ -36,9 +36,9 @@ def platform_metadata(build_name: str | None, build_number: str | None) -> tuple
     number = matches[0][1] if build_number is None else build_number
     if name != release_version().split("-", 1)[0]:
         # Private fork: pubspec carries the user-facing round version
-        # (e.g. 2.1.1+67) while Cargo keeps the upstream shared release
-        # version (2.0.0-preview.50). Do not block the APK upload that
-        # follows this step over the naming difference; module.prop is
+        # (e.g. 2.1.2+68) while Cargo keeps the upstream shared release
+        # version (2.0.0-preview.50). Do not fail this step over the
+        # naming difference (the APK is uploaded before it); module.prop is
         # still stamped with the shared release version + build number.
         print(f"warning: Flutter build name {name} differs from shared "
               f"module release version {release_version()}; continuing", flush=True)

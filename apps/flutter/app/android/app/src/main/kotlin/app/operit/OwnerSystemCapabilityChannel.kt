@@ -94,7 +94,7 @@ class OwnerSystemCapabilityChannel(
     }
 
     private var cachedMediaProjectionCaptureManager: MediaProjectionCaptureManager? = null
-    private val uiServer = AndroidUiServer(activity.applicationContext)
+    private val uiServer = AndroidUiServer.shared(activity.applicationContext)
     private val uiAutomation = AndroidUiAutomation(activity.applicationContext, uiServer, {
         checkNotNull(ensureMediaProjectionCaptureManager()) { "Grant screen recording permission before opening remote video" }
     }) {

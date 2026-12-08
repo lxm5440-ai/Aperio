@@ -59,8 +59,8 @@ class ThemeBottomThemeToggleButton extends StatelessWidget {
     return Tooltip(
       message: darkThemeActive ? '切换白天模式' : '切换黑夜模式',
       child: SizedBox(
-        width: 34,
-        height: 34,
+        width: 38,
+        height: 38,
         child: ThemeGlassSurface(
           surfaceStyle: appearance.buttonSurfaceStyle,
           color: appearance.buttonContainerColor.withValues(alpha: 0.55),
@@ -177,6 +177,7 @@ class ThemeSidebarInfoCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontSize: 24,
                 letterSpacing: 0,
                 color: appearance.titleColor,
                 fontWeight: FontWeight.bold,
@@ -220,7 +221,7 @@ class ThemeBottomSidebarAction extends StatelessWidget {
         : appearance.itemColor.withValues(alpha: 0.88);
 
     return SizedBox(
-      height: 34,
+      height: 38,
       child: ThemeGlassSurface(
         surfaceStyle: appearance.buttonSurfaceStyle,
         color: backgroundColor,
@@ -245,7 +246,7 @@ class ThemeBottomSidebarAction extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 14.5,
                         fontWeight: selected
                             ? FontWeight.w600
                             : FontWeight.w500,
@@ -286,7 +287,7 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final contentColor = scheme.onPrimaryContainer;
     return SizedBox(
-      height: 34,
+      height: 38,
       child: ThemeGlassSurface(
         color: scheme.primaryContainer,
         surfaceStyle: surfaceStyle,
@@ -314,7 +315,7 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
                       Text(
                         conversationLabel,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 15,
                           fontWeight: FontWeight.w600,
                           color: contentColor,
                           letterSpacing: -0.1,
@@ -334,7 +335,7 @@ class ThemeUnifiedCreateBar extends StatelessWidget {
               message: groupTooltip,
               child: SizedBox(
                 width: 38,
-                height: 34,
+                height: 38,
                 child: InkWell(
                   borderRadius: const BorderRadius.horizontal(
                     right: Radius.circular(17),
@@ -383,8 +384,8 @@ class ThemeDrawerToolbarIconButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: SizedBox(
-        width: 34,
-        height: 34,
+        width: 38,
+        height: 38,
         child: ThemeSidebarButtonSurface(
           appearance: appearance,
           color: active

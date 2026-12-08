@@ -300,6 +300,7 @@ class SidebarInfoCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontSize: 24,
                       color: appearance.titleColor,
                       fontWeight: FontWeight.bold,
                       letterSpacing: 0,
@@ -346,13 +347,15 @@ class ConversationSearchField extends StatelessWidget {
         controller: controller,
         minLines: 1,
         maxLines: 1,
-        style: Theme.of(
-          context,
-        ).textTheme.bodyMedium?.copyWith(color: appearance.titleColor),
+        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: 15.5,
+          color: appearance.titleColor,
+        ),
         decoration: InputDecoration(
           isDense: true,
           hintText: hintText,
           hintStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontSize: 15.5,
             color: appearance.itemColor.withValues(alpha: 0.62),
           ),
           prefixIcon: Icon(
@@ -717,6 +720,7 @@ class PluginNavigationDrawerItem extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 14.5,
                       color: contentColor,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     ),
@@ -844,6 +848,7 @@ class SidebarStatusText extends StatelessWidget {
         maxLines: 3,
         overflow: TextOverflow.ellipsis,
         style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          fontSize: 13.5,
           color: appearance.itemColor.withValues(alpha: 0.72),
         ),
       ),
@@ -1091,6 +1096,7 @@ class _DraggingConversationItem extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontSize: 14.5,
                   color: appearance.selectedContentColor,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1151,6 +1157,7 @@ class _SwipeActionBackground extends StatelessWidget {
               Text(
                 label,
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  fontSize: 14,
                   color: Colors.white,
                   fontWeight: FontWeight.w700,
                 ),

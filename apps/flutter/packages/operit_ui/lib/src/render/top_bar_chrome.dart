@@ -30,9 +30,11 @@ class ThemeTopBarTitle extends StatelessWidget {
               primaryText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.titleSmall?.copyWith(
+              // v2.1.2: larger, bolder top-bar title (was titleSmall).
+              style: theme.textTheme.titleMedium?.copyWith(
                 color: contentColor,
-                fontWeight: FontWeight.w600,
+                fontSize: 17.5,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -41,7 +43,8 @@ class ThemeTopBarTitle extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Text(
               '-',
-              style: theme.textTheme.bodySmall?.copyWith(
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontSize: 14.5,
                 color: contentColor.withValues(alpha: 0.6),
                 fontWeight: FontWeight.w400,
               ),
@@ -53,7 +56,8 @@ class ThemeTopBarTitle extends StatelessWidget {
               secondaryText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontSize: 14.5,
                 color: contentColor.withValues(alpha: 0.85),
               ),
             ),

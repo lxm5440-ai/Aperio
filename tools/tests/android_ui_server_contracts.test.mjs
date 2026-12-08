@@ -185,8 +185,15 @@ test('authorized shell automation uses a private streamed endpoint and never req
   assert.match(source(payload + 'contract/src/main/aidl/app/operit/windowserver/IUiServer.aidl'), /ParcelFileDescriptor executeAutomation\(String requestJson\)/);
   assert.match(client, /endpoint\.executeAutomation\(request\.toString\(\)\)/);
   assert.doesNotMatch(client.slice(client.indexOf('private fun requireServer()')), /canDrawOverlays/);
-  assert.match(host, /if \(privileged\) uiServer\.executeAutomation\(request\)\s+else readResponse\(requireProvider\(\), request\)/);
-  assert.doesNotMatch(host.slice(host.indexOf('private fun readSelectedProvider'), host.indexOf('private fun readResponse')), /catch|runCatching/);
+  // Dual backend: privileged shell UiAutomation first; only read-only
+  // operations may fall back to the accessibility companion, never
+  // hosted-display targets or a pinned manual-control lease.
+  const dispatch = host.slice(host.indexOf('private fun readSelectedProvider'), host.indexOf('private fun readResponse'));
+  assert.match(dispatch, /if \(!privileged\) return readResponse\(requireProvider\(\), request\)/);
+  assert.match(dispatch, /return uiServer\.executeAutomation\(request\)/);
+  assert.match(dispatch, /"get_page_info", "list_windows", "get_window_frame", "list_displays"/);
+  assert.match(dispatch, /parameters\?\.has\("display_id"\) != true && manualPrivileged == null/);
+  assert.match(dispatch, /if \(!fallbackSafe\) throw error/);
   assert.match(host, /manualPrivileged \?: uiServer\.isAuthorized\(\)/);
   assert.match(setup, /if \(hasPrivilegedAutomation\(\)\) return "Satisfied"/);
   assert.match(setup, /if \(hasPrivilegedAutomation\(\)\) \{ complete\(null\); return \}/);

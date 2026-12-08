@@ -1281,7 +1281,7 @@ class _WorkspaceCreateBar extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: contentColor,
                             letterSpacing: -0.1,
@@ -1404,7 +1404,7 @@ class _WorkspaceHeader extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: flat ? appearance.titleColor : appearance.itemColor,
-                    fontSize: flat ? 12.5 : null,
+                    fontSize: flat ? 14.5 : 15.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1519,7 +1519,7 @@ class _HistoryLimitButton extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             foregroundColor: appearance.itemColor.withValues(alpha: 0.6),
             textStyle: Theme.of(context).textTheme.labelSmall?.copyWith(
-              fontSize: 11,
+              fontSize: 12.5,
               fontWeight: FontWeight.w400,
             ),
           ),
@@ -1560,7 +1560,10 @@ class _HistoryLimitButton extends StatelessWidget {
           foregroundColor: appearance.itemColor.withValues(alpha: 0.72),
           textStyle: Theme.of(
             context,
-          ).textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+          ).textTheme.labelMedium?.copyWith(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
     );

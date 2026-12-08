@@ -1,4 +1,5 @@
 // ignore_for_file: file_names
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -131,15 +132,51 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
         children: <Widget>[
           AnimatedBuilder(
             animation: _controller,
-            builder: (context, _) => CustomPaint(
-              size: const Size(72, 72),
-              painter: _AvatarFacePainter(
-                mood: mood,
-                t: _controller.value,
-                level: widget.voiceInput.level,
-                styleIndex: identity.aiAvatarStyle,
-              ),
-            ),
+            builder: (context, _) {
+              // Custom image replaces the painted face; the mood ring
+              // and label below still show listening/speaking state.
+              if (identity.aiAvatarImagePath.isNotEmpty) {
+                final active = mood != _AvatarMood.idle;
+                return Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: active
+                          ? const Color(0xFF0E9BB5)
+                          : Colors.transparent,
+                      width: 3,
+                    ),
+                  ),
+                  child: ClipOval(
+                    child: Image.file(
+                      File(identity.aiAvatarImagePath),
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) =>
+                          CustomPaint(
+                            size: const Size(72, 72),
+                            painter: _AvatarFacePainter(
+                              mood: mood,
+                              t: _controller.value,
+                              level: widget.voiceInput.level,
+                              styleIndex: identity.aiAvatarStyle,
+                            ),
+                          ),
+                    ),
+                  ),
+                );
+              }
+              return CustomPaint(
+                size: const Size(72, 72),
+                painter: _AvatarFacePainter(
+                  mood: mood,
+                  t: _controller.value,
+                  level: widget.voiceInput.level,
+                  styleIndex: identity.aiAvatarStyle,
+                ),
+              );
+            },
           ),
           if (_label.isNotEmpty)
             Container(
@@ -173,10 +210,9 @@ class _AvatarFacePainter extends CustomPainter {
   final double level;
   final int styleIndex;
 
-  static const _styles = <List<Color>>[
-    <Color>[Color(0xFF0E9BB5), Color(0xFF2563EB)],
-    <Color>[Color(0xFF8B5CF6), Color(0xFFEC4899)],
-    <Color>[Color(0xFFF59E0B), Color(0xFFEF4444)],
+  static final _styles = <List<Color>>[
+    for (final pair in assistantAvatarPresetColors)
+      <Color>[Color(pair[0]), Color(pair[1])],
   ];
 
   @override
@@ -189,7 +225,8 @@ class _AvatarFacePainter extends CustomPainter {
     // Soft glow ring while listening, scaled by microphone level.
     if (mood == _AvatarMood.listening) {
       final glow = Paint()
-        ..color = const Color(0xFF0E9BB5).withValues(alpha: 0.25)
+        ..color = _styles[styleIndex.clamp(0, _styles.length - 1)][0]
+          .withValues(alpha: 0.25)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3;
       canvas.drawCircle(c, radius + 4 + level.clamp(0, 1) * 6, glow);

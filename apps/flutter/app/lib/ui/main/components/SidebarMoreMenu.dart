@@ -137,7 +137,7 @@ List<PopupMenuEntry<T>> buildSidebarMenuItems<T>(
       PopupMenuItem<T>(
         value: action.value,
         enabled: action.enabled,
-        height: 32,
+        height: 38,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Tooltip(
           message: action.tooltip ?? '',
@@ -160,7 +160,7 @@ List<PopupMenuEntry<T>> buildSidebarMenuItems<T>(
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 14.5,
                   fontWeight: FontWeight.w500,
                   color: !action.enabled
                       ? colorScheme.onSurface.withValues(alpha: 0.38)

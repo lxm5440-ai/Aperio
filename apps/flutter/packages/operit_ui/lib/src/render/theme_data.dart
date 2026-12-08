@@ -73,11 +73,13 @@ ThemeData buildOperitThemeData(
       scrolledUnderElevation: 0,
       centerTitle: false,
       toolbarHeight: 64,
-      titleTextStyle: textTheme.titleSmall?.copyWith(
+      // v2.1.2: larger AppBar title everywhere (was titleSmall).
+      titleTextStyle: textTheme.titleMedium?.copyWith(
         color: colorScheme.onSurface,
+        fontSize: 17.5,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback,
-        fontWeight: FontWeight.w600,
+        fontWeight: FontWeight.w700,
       ),
     ),
     fontFamily: fontFamily,

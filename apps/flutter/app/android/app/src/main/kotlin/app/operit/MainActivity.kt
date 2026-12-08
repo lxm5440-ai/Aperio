@@ -136,6 +136,39 @@ class MainActivity : FlutterActivity() {
                     "overlayPermissionGranted" -> {
                         result.success(android.provider.Settings.canDrawOverlays(this))
                     }
+                    "probeUiNodeTree" -> {
+                        // Deploying/reading through the shell UiAutomation
+                        // endpoint can take seconds; never block the UI
+                        // thread. Returns a JSON string (see
+                        // AndroidUiServer.probeNodeTree) with a Chinese
+                        // message, node counts and a node sample.
+                        Thread {
+                            val json = try {
+                                AndroidUiServer.shared(applicationContext).probeNodeTree()
+                                    .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
+                                    .toString()
+                            } catch (e: Exception) {
+                                org.json.JSONObject().put("ok", false)
+                                    .put("message", "检测失败：${e.message ?: e.javaClass.simpleName}")
+                                    .toString()
+                            }
+                            runOnUiThread { result.success(json) }
+                        }.start()
+                    }
+                    "uiBackendStatus" -> {
+                        Thread {
+                            val json = try {
+                                AndroidUiServer.shared(applicationContext).backendStatus()
+                                    .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
+                                    .toString()
+                            } catch (e: Exception) {
+                                org.json.JSONObject().put("ok", false)
+                                    .put("message", "状态读取失败：${e.message ?: e.javaClass.simpleName}")
+                                    .toString()
+                            }
+                            runOnUiThread { result.success(json) }
+                        }.start()
+                    }
                     "openBatterySettings" -> {
                         try {
                             val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
@@ -147,6 +180,20 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+    }
+
+    /** Whether the accessibility companion is currently enabled (fallback backend state). */
+    private fun accessibilityCompanionEnabled(): Boolean = try {
+        val manager = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+        manager.getEnabledAccessibilityServiceList(
+            android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK,
+        ).any {
+            val service = it.resolveInfo.serviceInfo
+            service.packageName == BuildConfig.OPERIT_ACCESSIBILITY_PACKAGE &&
+                service.name == "app.operit.accessibility.UiAccessibilityService"
+        }
+    } catch (_: Exception) {
+        false
     }
 
     /** Floating mini-window 停止: cancel the current turn in Flutter. */

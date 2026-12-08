@@ -1,11 +1,15 @@
 // ignore_for_file: file_names
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/application/OperitBuildIdentity.dart';
 import 'AssistantIdentityStore.dart';
+import '../global_behavior/UiNodeProbeCard.dart';
 
 /// Manual in-app editor for the assistant's name, how it addresses the
 /// user, and the wake word(s). Everything is typed by the user here and
@@ -31,6 +35,8 @@ class _AssistantIdentitySettingsCardState
   bool _showAvatars = true;
   int _aiAvatarStyle = 0;
   int _userAvatarStyle = 0;
+  String _aiAvatarImagePath = '';
+  String _userAvatarImagePath = '';
   bool _floatingWindowEnabled = true;
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
@@ -63,6 +69,8 @@ class _AssistantIdentitySettingsCardState
       _showAvatars = identity.showAvatars;
       _aiAvatarStyle = identity.aiAvatarStyle;
       _userAvatarStyle = identity.userAvatarStyle;
+      _aiAvatarImagePath = identity.aiAvatarImagePath;
+      _userAvatarImagePath = identity.userAvatarImagePath;
       _floatingWindowEnabled = identity.floatingWindowEnabled;
       _loaded = true;
     });
@@ -85,6 +93,8 @@ class _AssistantIdentitySettingsCardState
         showAvatars: _showAvatars,
         aiAvatarStyle: _aiAvatarStyle,
         userAvatarStyle: _userAvatarStyle,
+        aiAvatarImagePath: _aiAvatarImagePath,
+        userAvatarImagePath: _userAvatarImagePath,
         floatingWindowEnabled: _floatingWindowEnabled,
       ),
     );
@@ -94,6 +104,130 @@ class _AssistantIdentitySettingsCardState
       Future<void>.delayed(const Duration(seconds: 2)).then((_) {
         if (mounted) setState(() => _savedFlash = false);
       }),
+    );
+  }
+
+  /// Picks a gallery image, copies it into app documents (so it survives
+  /// gallery cleanup) and saves it as the AI or user custom avatar.
+  Future<void> _pickAvatarImage({required bool isAi}) async {
+    try {
+      final file = await ImagePickerPlatform.instance.getImageFromSource(
+        source: ImageSource.gallery,
+      );
+      if (file == null || !mounted) return;
+      final docs = await getApplicationDocumentsDirectory();
+      // Timestamped name so Image.file cache never shows the old pick.
+      final target = File(
+        '${docs.path}/${isAi ? 'avatar_ai_custom' : 'avatar_user_custom'}'
+        '_${DateTime.now().millisecondsSinceEpoch}.img',
+      );
+      await target.writeAsBytes(await file.readAsBytes(), flush: true);
+      if (!mounted) return;
+      setState(() {
+        if (isAi) {
+          _aiAvatarImagePath = target.path;
+        } else {
+          _userAvatarImagePath = target.path;
+        }
+      });
+      await _save();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('选图失败，请重试')));
+    }
+  }
+
+  void _clearAvatarImage({required bool isAi}) {
+    setState(() {
+      if (isAi) {
+        _aiAvatarImagePath = '';
+      } else {
+        _userAvatarImagePath = '';
+      }
+    });
+    unawaited(_save());
+  }
+
+  /// Preset chips (gradient dot + name) plus custom-image actions.
+  Widget _avatarPicker({
+    required String label,
+    required int style,
+    required String imagePath,
+    required bool isAi,
+    required ValueChanged<int> onStyleChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(label),
+              const SizedBox(width: 8),
+              if (imagePath.isNotEmpty)
+                ClipOval(
+                  child: Image.file(
+                    File(imagePath),
+                    width: 28,
+                    height: 28,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const SizedBox(width: 28, height: 28),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              for (var i = 0; i < assistantAvatarPresetNames.length; i++)
+                ChoiceChip(
+                  avatar: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        colors: <Color>[
+                          Color(assistantAvatarPresetColors[i][0]),
+                          Color(assistantAvatarPresetColors[i][1]),
+                        ],
+                      ),
+                    ),
+                  ),
+                  label: Text(assistantAvatarPresetNames[i]),
+                  selected: imagePath.isEmpty && style == i,
+                  onSelected: _loaded
+                      ? (_) {
+                          onStyleChanged(i);
+                          _clearAvatarImage(isAi: isAi);
+                        }
+                      : null,
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.photo_library_outlined, size: 16),
+                label: Text(imagePath.isEmpty ? '自定义图片' : '换一张图'),
+                onPressed: _loaded
+                    ? () => unawaited(_pickAvatarImage(isAi: isAi))
+                    : null,
+              ),
+              if (imagePath.isNotEmpty)
+                ActionChip(
+                  avatar: const Icon(Icons.clear_rounded, size: 16),
+                  label: const Text('用预设'),
+                  onPressed: _loaded
+                      ? () => _clearAvatarImage(isAi: isAi)
+                      : null,
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -261,51 +395,21 @@ class _AssistantIdentitySettingsCardState
               : null,
         ),
         if (_showAvatars) ...<Widget>[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Row(
-              children: <Widget>[
-                const Text('AI 头像'),
-                const SizedBox(width: 12),
-                SegmentedButton<int>(
-                  segments: const <ButtonSegment<int>>[
-                    ButtonSegment<int>(value: 0, label: Text('青蓝')),
-                    ButtonSegment<int>(value: 1, label: Text('紫罗兰')),
-                    ButtonSegment<int>(value: 2, label: Text('暖橙')),
-                  ],
-                  selected: <int>{_aiAvatarStyle},
-                  onSelectionChanged: _loaded
-                      ? (selection) {
-                          setState(() => _aiAvatarStyle = selection.first);
-                          unawaited(_save());
-                        }
-                      : null,
-                ),
-              ],
-            ),
+          _avatarPicker(
+            label: 'AI 头像 / 虚拟形象',
+            style: _aiAvatarStyle,
+            imagePath: _aiAvatarImagePath,
+            isAi: true,
+            onStyleChanged: (value) =>
+                setState(() => _aiAvatarStyle = value),
           ),
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Row(
-              children: <Widget>[
-                const Text('我的头像'),
-                const SizedBox(width: 12),
-                SegmentedButton<int>(
-                  segments: const <ButtonSegment<int>>[
-                    ButtonSegment<int>(value: 0, label: Text('青蓝')),
-                    ButtonSegment<int>(value: 1, label: Text('紫罗兰')),
-                    ButtonSegment<int>(value: 2, label: Text('暖橙')),
-                  ],
-                  selected: <int>{_userAvatarStyle},
-                  onSelectionChanged: _loaded
-                      ? (selection) {
-                          setState(() => _userAvatarStyle = selection.first);
-                          unawaited(_save());
-                        }
-                      : null,
-                ),
-              ],
-            ),
+          _avatarPicker(
+            label: '我的头像',
+            style: _userAvatarStyle,
+            imagePath: _userAvatarImagePath,
+            isAi: false,
+            onStyleChanged: (value) =>
+                setState(() => _userAvatarStyle = value),
           ),
         ],
         SwitchListTile(
@@ -346,6 +450,8 @@ class _AssistantIdentitySettingsCardState
           icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
           label: Text(_savedFlash ? '已保存' : '保存'),
         ),
+        const SizedBox(height: 12),
+        const UiNodeProbeCard(),
       ],
     );
   }
