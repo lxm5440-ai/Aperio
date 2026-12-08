@@ -52,10 +52,15 @@ class WakeWordService : Service() {
         }
         if (listening) return START_NOT_STICKY
         val identity = readIdentity()
-        val wakeWord = identity.first
-        val keywordLine = keywordLineFor(wakeWord, identity.second)
+        var wakeWord = identity.first
+        var keywordLine = keywordLineFor(wakeWord, identity.second)
         if (keywordLine == null) {
-            notifyAndStop("唤醒词「$wakeWord」含暂不支持的字，后台唤醒未生效；请在设置里换一个唤醒词")
+            // Migrate unsupported words (e.g. containing letters) to default.
+            wakeWord = DEFAULT_WAKE_WORD
+            keywordLine = keywordLineFor(wakeWord, identity.second)
+        }
+        if (keywordLine == null) {
+            notifyAndStop("唤醒词暂不支持，后台唤醒未生效")
             return START_NOT_STICKY
         }
         val modelDir = try {
@@ -151,7 +156,7 @@ class WakeWordService : Service() {
                 }
             }
             stream.release()
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             android.util.Log.w(TAG, "Wake word listening failed", error)
             if (listening) {
                 listening = false

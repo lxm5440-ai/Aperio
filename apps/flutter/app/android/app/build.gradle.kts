@@ -345,6 +345,10 @@ android {
             // real files in nativeLibraryDir. Compress and extract the libraries
             // during installation so those executable paths exist.
             useLegacyPackaging = true
+            // Wake sherpa-onnx needs its matching onnxruntime (OrtGetApiBase);
+            // prefer it over older copies from other dependencies.
+            pickFirsts += "**/libonnxruntime.so"
+            pickFirsts += "**/libsherpa-onnx-jni.so"
         }
     }
 

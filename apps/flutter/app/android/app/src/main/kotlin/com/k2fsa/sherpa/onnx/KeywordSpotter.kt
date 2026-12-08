@@ -83,6 +83,7 @@ class KeywordSpotter(
 
     companion object {
         init {
+            System.loadLibrary("onnxruntime")
             System.loadLibrary("sherpa-onnx-jni")
         }
     }
