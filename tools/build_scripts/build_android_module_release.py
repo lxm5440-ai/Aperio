@@ -35,7 +35,13 @@ def platform_metadata(build_name: str | None, build_number: str | None) -> tuple
     name = matches[0][0] if build_name is None else build_name
     number = matches[0][1] if build_number is None else build_number
     if name != release_version().split("-", 1)[0]:
-        raise ValueError("Flutter build name must match the shared module release version")
+        # Private fork: pubspec carries the user-facing round version
+        # (e.g. 2.1.1+67) while Cargo keeps the upstream shared release
+        # version (2.0.0-preview.50). Do not block the APK upload that
+        # follows this step over the naming difference; module.prop is
+        # still stamped with the shared release version + build number.
+        print(f"warning: Flutter build name {name} differs from shared "
+              f"module release version {release_version()}; continuing", flush=True)
     if re.fullmatch(r"[1-9][0-9]*", number) is None or int(number) > 2100000000:
         raise ValueError("Android module build number must be a positive Android versionCode")
     return name, number
