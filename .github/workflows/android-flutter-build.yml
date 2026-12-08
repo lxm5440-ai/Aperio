@@ -24,7 +24,7 @@ jobs:
       # whole native compile. Any script change produces a new key.
       - name: Cache Android terminal runtime outputs
         id: runtime-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
@@ -65,16 +65,20 @@ jobs:
       - name: Cache Android NDK
         id: ndk-cache
         if: steps.runtime-cache.outputs.cache-hit != 'true'
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
           key: ${{ runner.os }}-android-ndk-r29-beta4
 
       - name: Fetch Android NDK
+
+        id: fetch-ndk
         if: steps.runtime-cache.outputs.cache-hit != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
         run: bash tools/runtime/android/fetch_ndk_wsl.sh
 
       - name: Build Android terminal runtime
+
+        id: build-runtime
         if: steps.runtime-cache.outputs.cache-hit != 'true'
         run: |
           export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
@@ -94,6 +98,26 @@ jobs:
             apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
           if-no-files-found: error
           retention-days: 1
+      - name: Save Android NDK cache
+        if: always() && steps.ndk-cache.outcome == 'success' && steps.ndk-cache.outputs.cache-hit != 'true' && steps.fetch-ndk.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
+          key: ${{ runner.os }}-android-ndk-r29-beta4
+      - name: Save Android terminal runtime cache
+        if: always() && steps.runtime-cache.outcome == 'success' && steps.runtime-cache.outputs.cache-hit != 'true' && steps.build-runtime.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
 
   build-android:
     needs: build-android-runtime
@@ -119,7 +143,8 @@ jobs:
       # Corepack/pnpm (.ci-tools/corepack) and the plugin build cache.
       # The scripts already skip installation when these exist.
       - name: Cache repo-managed build tools
-        uses: actions/cache@v4
+        id: ci-tools-cache
+        uses: actions/cache/restore@v4
         with:
           path: .ci-tools
           key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
@@ -128,7 +153,8 @@ jobs:
 
       # Flutter SDK managed by FVM plus the pub package cache.
       - name: Cache Flutter SDK and pub cache
-        uses: actions/cache@v4
+        id: flutter-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/fvm
@@ -140,7 +166,8 @@ jobs:
 
       # Cargo registry/git checkouts (dependency downloads).
       - name: Cache Cargo registry
-        uses: actions/cache@v4
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -154,7 +181,8 @@ jobs:
       # non-existent paths are ignored by the cache action. This is the
       # single biggest saving when only Dart/UI code changed.
       - name: Cache Rust build outputs
-        uses: actions/cache@v4
+        id: rust-target-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             target
@@ -166,7 +194,8 @@ jobs:
 
       # Gradle dependency and build caches.
       - name: Cache Gradle
-        uses: actions/cache@v4
+        id: gradle-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.gradle/caches
@@ -258,7 +287,9 @@ jobs:
           "@ | Set-Content -Path (Join-Path $secretsDir "android-signing.properties") -Encoding utf8
 
       - name: Cache source-built Android V8
-        uses: actions/cache@v4
+
+        id: v8-cache
+        uses: actions/cache/restore@v4
         with:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
@@ -292,3 +323,55 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+      - name: Save repo-managed build tools cache
+        if: always() && steps.ci-tools-cache.outcome == 'success' && steps.ci-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .ci-tools
+          key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
+      - name: Save Flutter SDK and pub cache
+        if: always() && steps.flutter-cache.outcome == 'success' && steps.flutter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/fvm
+            ~/AppData/Local/Pub/Cache
+            ~/AppData/Roaming/Pub/Cache
+          key: ${{ runner.os }}-flutter-${{ hashFiles('apps/flutter/app/.fvmrc', 'apps/flutter/app/pubspec.lock') }}
+      - name: Save Cargo registry cache
+        if: always() && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+      - name: Save Rust build outputs cache
+        if: always() && steps.rust-target-cache.outcome == 'success' && steps.rust-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            target
+            apps/flutter/native/operit-flutter-bridge/target
+            core/target
+          key: ${{ runner.os }}-rust-target-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+      - name: Save Gradle cache
+        if: always() && steps.gradle-cache.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Save source-built Android V8 cache
+        if: always() && steps.v8-cache.outcome == 'success' && steps.v8-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
