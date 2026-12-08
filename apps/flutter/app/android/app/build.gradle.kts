@@ -1,4 +1,6 @@
+import java.io.File
 import java.io.FileInputStream
+import java.net.URL
 import java.util.Properties
 import javax.inject.Inject
 import org.gradle.api.DefaultTask
@@ -95,13 +97,13 @@ abstract class FetchWakeWordModel : DefaultTask() {
     fun fetch() {
         val work = temporaryDir
         work.mkdirs()
-        fun download(url: String, name: String): java.io.File {
-            val target = java.io.File(work, name)
+        fun download(url: String, name: String): File {
+            val target = File(work, name)
             if (target.exists() && target.length() > 0) return target
             var lastError: Exception? = null
             repeat(3) { attempt ->
                 try {
-                    java.net.URL(url).openStream().use { input ->
+                    URL(url).openStream().use { input ->
                         target.outputStream().use { output -> input.copyTo(output) }
                     }
                     if (target.length() > 0) return target
@@ -113,11 +115,11 @@ abstract class FetchWakeWordModel : DefaultTask() {
             }
             throw GradleException("Wake word download failed: $url", lastError)
         }
-        fun extract(archive: java.io.File, into: java.io.File) {
+        fun extract(archive: File, into: File) {
             into.mkdirs()
             val process = ProcessBuilder(
-                "tar", "-xjf", archive.absolutePath, "-C", into.absolutePath,
-            ).redirectErrorStream(true).start()
+                "tar", "-xjf", archive.name, "-C", into.name,
+            ).directory(work).redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().readText()
             check(process.waitFor() == 0) { "tar extract failed for ${archive.name}: $output" }
         }
@@ -126,7 +128,7 @@ abstract class FetchWakeWordModel : DefaultTask() {
                 "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2",
             "kws-model.tar.bz2",
         )
-        val modelExtract = java.io.File(work, "model")
+        val modelExtract = File(work, "model")
         extract(modelArchive, modelExtract)
         val modelDir = modelExtract.walkTopDown()
             .firstOrNull { it.isDirectory && it.name.startsWith("sherpa-onnx-kws-") }
@@ -140,44 +142,32 @@ abstract class FetchWakeWordModel : DefaultTask() {
             "tokens.txt" to "tokens.txt",
         )
         for ((sourceName, targetName) in wanted) {
-            val source = java.io.File(modelDir, sourceName)
+            val source = File(modelDir, sourceName)
             check(source.exists() && source.length() > 0) {
                 "Wake word model file missing: $sourceName"
             }
-            source.copyTo(java.io.File(wakeAssets, targetName), overwrite = true)
+            source.copyTo(File(wakeAssets, targetName), overwrite = true)
         }
-        val aarArchive = download(
+        val nativeArchive = download(
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.30/" +
                 "sherpa-onnx-v1.10.30-android.tar.bz2",
             "sherpa-android.tar.bz2",
         )
-        val aarExtract = java.io.File(work, "aar")
-        extract(aarArchive, aarExtract)
-        val aar = aarExtract.walkTopDown()
-            .firstOrNull { it.isFile && it.name.contains("arm64-v8a") && it.name.endsWith(".aar") }
-            ?: throw GradleException("sherpa-onnx arm64-v8a AAR not found in archive")
-        val aarUnzip = java.io.File(work, "aar-unzip")
-        aarUnzip.mkdirs()
-        java.util.zip.ZipFile(aar).use { zip ->
-            val entries = zip.entries()
-            while (entries.hasMoreElements()) {
-                val entry = entries.nextElement()
-                if (entry.isDirectory || !entry.name.startsWith("jni/")) continue
-                val out = java.io.File(aarUnzip, entry.name)
-                out.parentFile.mkdirs()
-                zip.getInputStream(entry).use { input ->
-                    out.outputStream().use { output -> input.copyTo(output) }
-                }
+        val nativeExtract = File(work, "native")
+        extract(nativeArchive, nativeExtract)
+        // The android archive ships jniLibs/<abi>/*.so directly (no AAR).
+        val jniSource = nativeExtract.walkTopDown()
+            .firstOrNull {
+                it.isDirectory && it.name == "arm64-v8a" &&
+                    File(it, "libsherpa-onnx-jni.so").exists()
             }
-        }
-        val jniSource = java.io.File(aarUnzip, "jni/arm64-v8a")
-        check(jniSource.isDirectory) { "sherpa-onnx JNI libraries missing in AAR" }
+            ?: throw GradleException("sherpa-onnx arm64-v8a JNI libraries not found in archive")
         val jniTarget = jniOutputDirectory.dir("arm64-v8a").get().asFile
         jniTarget.mkdirs()
         jniSource.listFiles()?.filter { it.name.endsWith(".so") }?.forEach { lib ->
-            lib.copyTo(java.io.File(jniTarget, lib.name), overwrite = true)
+            lib.copyTo(File(jniTarget, lib.name), overwrite = true)
         }
-        check(java.io.File(jniTarget, "libsherpa-onnx-jni.so").exists()) {
+        check(File(jniTarget, "libsherpa-onnx-jni.so").exists()) {
             "libsherpa-onnx-jni.so missing after staging"
         }
     }
