@@ -26,6 +26,7 @@ class _AssistantIdentitySettingsCardState
   final _wakeWordsController = TextEditingController();
   bool _wakeEnabled = false;
   bool _backgroundWakeEnabled = false;
+  int _wakeSensitivity = 1;
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
@@ -53,6 +54,7 @@ class _AssistantIdentitySettingsCardState
       _wakeWordsController.text = identity.wakeWords.join('，');
       _wakeEnabled = identity.wakeEnabled;
       _backgroundWakeEnabled = identity.backgroundWakeEnabled;
+      _wakeSensitivity = identity.wakeSensitivity;
       _loaded = true;
     });
   }
@@ -70,6 +72,7 @@ class _AssistantIdentitySettingsCardState
         wakeWords: wakeWords,
         wakeEnabled: _wakeEnabled,
         backgroundWakeEnabled: _backgroundWakeEnabled,
+        wakeSensitivity: _wakeSensitivity,
       ),
     );
     if (!mounted) return;
@@ -134,7 +137,7 @@ class _AssistantIdentitySettingsCardState
         _field(
           controller: _wakeWordsController,
           label: '唤醒词',
-          hint: '比如：小蓝小蓝（多个用逗号隔开）',
+          hint: '比如：小欧小欧（留空默认小欧小欧，多个用逗号隔开）',
           icon: Icons.record_voice_over_outlined,
         ),
         SwitchListTile(
@@ -161,7 +164,7 @@ class _AssistantIdentitySettingsCardState
           title: const Text('后台常驻唤醒（实验）'),
           subtitle: const Text(
             '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
-            '需要唤醒小模型，未安装时会明确提示未生效，不会假装在听。'
+            '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后重新打开开关生效。'
             '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
             '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
           ),
@@ -181,6 +184,30 @@ class _AssistantIdentitySettingsCardState
                   );
                 }
               : null,
+        ),
+
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            children: <Widget>[
+              const Text('唤醒灵敏度'),
+              const SizedBox(width: 12),
+              SegmentedButton<int>(
+                segments: const <ButtonSegment<int>>[
+                  ButtonSegment<int>(value: 0, label: Text('灵敏')),
+                  ButtonSegment<int>(value: 1, label: Text('均衡')),
+                  ButtonSegment<int>(value: 2, label: Text('防误触')),
+                ],
+                selected: <int>{_wakeSensitivity},
+                onSelectionChanged: _loaded
+                    ? (selection) {
+                        setState(() => _wakeSensitivity = selection.first);
+                        unawaited(_save());
+                      }
+                    : null,
+              ),
+            ],
+          ),
         ),
         Align(
           alignment: Alignment.centerLeft,

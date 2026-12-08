@@ -44,12 +44,80 @@ internal class AndroidUiServer(private val context: Context) {
     /** Launches an ordinary application in the Host's independently rendered native window. */
     @Synchronized
     fun launch(component: String): JSONObject {
+        enforceAppAccess(component.substringBefore('/'))
         check(android.provider.Settings.canDrawOverlays(context)) { "Enable the existing Android overlay permission for native windows" }
         return call(requireServer(), JSONObject().put("operation", "launch").put("component", component))
     }
 
+
+    /**
+     * Hard app-access block (Settings 应用接入): reads app_access.json
+     * from the app sandbox and refuses to launch/operate packages the
+     * user switched off, or any non-selected package when
+     * restrictToSelected is on. Own package always allowed; unreadable
+     * config keeps previous behavior (prompt-level rule still applies).
+     */
+    private fun enforceAppAccess(packageName: String?) {
+        val pkg = packageName?.trim().orEmpty()
+        if (pkg.isEmpty() || pkg == context.packageName) return
+        val candidates = listOf(
+            java.io.File(context.filesDir, "app_access.json"),
+            java.io.File(context.filesDir, "app_flutter/app_access.json"),
+        )
+        for (file in candidates) {
+            try {
+                if (!file.exists()) continue
+                val json = JSONObject(file.readText())
+                fun packages(key: String): Set<String> {
+                    val array = json.optJSONArray(key) ?: return emptySet()
+                    return (0 until array.length()).mapNotNull { index ->
+                        array.optJSONObject(index)?.optString("packageName")
+                            ?.takeIf { it.isNotEmpty() }
+                    }.toSet()
+                }
+                val allowed = if (json.optBoolean("restrictToSelected", false)) {
+                    pkg in packages("allowedApps")
+                } else {
+                    pkg !in packages("deniedApps")
+                }
+                check(allowed) {
+                    "应用接入已拦截：$pkg 未被允许操作，请在设置的应用接入里打开"
+                }
+                return
+            } catch (error: IllegalStateException) {
+                throw error
+            } catch (_: Exception) {
+                // Try next candidate / fall back to prompt-level rule.
+            }
+        }
+    }
+
+    /** Finds package references anywhere in an automation request. */
+    private fun enforceAppAccessInRequest(node: Any?) {
+        when (node) {
+            is JSONObject -> {
+                val keys = node.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = node.opt(key)
+                    if (value is String && key in setOf("packageName", "package", "targetPackage")) {
+                        enforceAppAccess(value)
+                    } else if (value is String && key == "component") {
+                        enforceAppAccess(value.substringBefore('/'))
+                    } else {
+                        enforceAppAccessInRequest(value)
+                    }
+                }
+            }
+            is JSONArray -> for (index in 0 until node.length()) {
+                enforceAppAccessInRequest(node.opt(index))
+            }
+        }
+    }
+
     /** Streams full native UI responses without requiring an installed accessibility service. */
     fun executeAutomation(request: JSONObject): JSONObject {
+        enforceAppAccessInRequest(request)
         val endpoint = synchronized(this) { requireServer() }
         check(endpoint.asBinder().isBinderAlive) { "Android UI server disconnected" }
         val descriptor = checkNotNull(endpoint.executeAutomation(request.toString())) { "Android UI server returned no response" }

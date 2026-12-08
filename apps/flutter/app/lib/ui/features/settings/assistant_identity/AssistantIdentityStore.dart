@@ -19,6 +19,7 @@ class AssistantIdentity {
     this.wakeWords = const <String>[],
     this.wakeEnabled = false,
     this.backgroundWakeEnabled = false,
+    this.wakeSensitivity = 1,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -37,12 +38,16 @@ class AssistantIdentity {
   /// separate from the in-app [wakeEnabled] handling.
   final bool backgroundWakeEnabled;
 
+  /// Wake sensitivity: 0 灵敏 / 1 均衡 / 2 防误触. Default 均衡.
+  final int wakeSensitivity;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
     List<String>? wakeWords,
     bool? wakeEnabled,
     bool? backgroundWakeEnabled,
+    int? wakeSensitivity,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -51,6 +56,7 @@ class AssistantIdentity {
       wakeEnabled: wakeEnabled ?? this.wakeEnabled,
       backgroundWakeEnabled:
           backgroundWakeEnabled ?? this.backgroundWakeEnabled,
+      wakeSensitivity: wakeSensitivity ?? this.wakeSensitivity,
     );
   }
 
@@ -60,6 +66,7 @@ class AssistantIdentity {
     'wakeWords': wakeWords,
     'wakeEnabled': wakeEnabled,
     'backgroundWakeEnabled': backgroundWakeEnabled,
+    'wakeSensitivity': wakeSensitivity,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -75,6 +82,7 @@ class AssistantIdentity {
           : const <String>[],
       wakeEnabled: json['wakeEnabled'] as bool? ?? false,
       backgroundWakeEnabled: json['backgroundWakeEnabled'] as bool? ?? false,
+      wakeSensitivity: (json['wakeSensitivity'] as num? ?? 1).toInt().clamp(0, 2),
     );
   }
 

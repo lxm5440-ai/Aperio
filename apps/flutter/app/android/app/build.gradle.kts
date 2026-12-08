@@ -76,6 +76,113 @@ abstract class StageOperitAndroidAssets : DefaultTask() {
     }
 }
 
+
+/**
+ * Downloads the sherpa-onnx Chinese KWS wake-word model (int8) and the
+ * sherpa-onnx Android native libraries at build time and stages them as
+ * generated assets (wake/) and JNI libraries. Binaries never enter git;
+ * a failed download fails the build loudly instead of shipping an APK
+ * whose wake word silently does not work.
+ */
+abstract class FetchWakeWordModel : DefaultTask() {
+    @get:OutputDirectory
+    abstract val assetsOutputDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val jniOutputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun fetch() {
+        val work = temporaryDir
+        work.mkdirs()
+        fun download(url: String, name: String): java.io.File {
+            val target = java.io.File(work, name)
+            if (target.exists() && target.length() > 0) return target
+            var lastError: Exception? = null
+            repeat(3) { attempt ->
+                try {
+                    java.net.URL(url).openStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (target.length() > 0) return target
+                } catch (error: Exception) {
+                    lastError = error
+                    target.delete()
+                    Thread.sleep(5000L * (attempt + 1))
+                }
+            }
+            throw GradleException("Wake word download failed: $url", lastError)
+        }
+        fun extract(archive: java.io.File, into: java.io.File) {
+            into.mkdirs()
+            val process = ProcessBuilder(
+                "tar", "-xjf", archive.absolutePath, "-C", into.absolutePath,
+            ).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { "tar extract failed for ${archive.name}: $output" }
+        }
+        val modelArchive = download(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/" +
+                "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01.tar.bz2",
+            "kws-model.tar.bz2",
+        )
+        val modelExtract = java.io.File(work, "model")
+        extract(modelArchive, modelExtract)
+        val modelDir = modelExtract.walkTopDown()
+            .firstOrNull { it.isDirectory && it.name.startsWith("sherpa-onnx-kws-") }
+            ?: throw GradleException("Wake word model directory not found in archive")
+        val wakeAssets = assetsOutputDirectory.dir("wake").get().asFile
+        wakeAssets.mkdirs()
+        val wanted = mapOf(
+            "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" to "encoder.onnx",
+            "decoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx" to "decoder.onnx",
+            "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx" to "joiner.onnx",
+            "tokens.txt" to "tokens.txt",
+        )
+        for ((sourceName, targetName) in wanted) {
+            val source = java.io.File(modelDir, sourceName)
+            check(source.exists() && source.length() > 0) {
+                "Wake word model file missing: $sourceName"
+            }
+            source.copyTo(java.io.File(wakeAssets, targetName), overwrite = true)
+        }
+        val aarArchive = download(
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.30/" +
+                "sherpa-onnx-v1.10.30-android.tar.bz2",
+            "sherpa-android.tar.bz2",
+        )
+        val aarExtract = java.io.File(work, "aar")
+        extract(aarArchive, aarExtract)
+        val aar = aarExtract.walkTopDown()
+            .firstOrNull { it.isFile && it.name.contains("arm64-v8a") && it.name.endsWith(".aar") }
+            ?: throw GradleException("sherpa-onnx arm64-v8a AAR not found in archive")
+        val aarUnzip = java.io.File(work, "aar-unzip")
+        aarUnzip.mkdirs()
+        java.util.zip.ZipFile(aar).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                if (entry.isDirectory || !entry.name.startsWith("jni/")) continue
+                val out = java.io.File(aarUnzip, entry.name)
+                out.parentFile.mkdirs()
+                zip.getInputStream(entry).use { input ->
+                    out.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+        val jniSource = java.io.File(aarUnzip, "jni/arm64-v8a")
+        check(jniSource.isDirectory) { "sherpa-onnx JNI libraries missing in AAR" }
+        val jniTarget = jniOutputDirectory.dir("arm64-v8a").get().asFile
+        jniTarget.mkdirs()
+        jniSource.listFiles()?.filter { it.name.endsWith(".so") }?.forEach { lib ->
+            lib.copyTo(java.io.File(jniTarget, lib.name), overwrite = true)
+        }
+        check(java.io.File(jniTarget, "libsherpa-onnx-jni.so").exists()) {
+            "libsherpa-onnx-jni.so missing after staging"
+        }
+    }
+}
+
 /** Publishes variant-isolated JNI libraries through Android's generated sources API. */
 abstract class StageOperitAndroidJniLibraries : Sync() {
     @get:OutputDirectory
@@ -257,6 +364,14 @@ androidComponents {
         val assets = variant.sources.assets
             ?: throw GradleException("Android variant ${variant.name} has no asset sources")
         assets.addGeneratedSourceDirectory(stagedAssets) { it.outputDirectory }
+        val wakeWordModel = tasks.register<FetchWakeWordModel>(
+            "fetchWakeWordModel" + variant.name.replaceFirstChar { it.uppercase() },
+        )
+        assets.addGeneratedSourceDirectory(wakeWordModel) { it.assetsOutputDirectory }
+        val wakeJniLibraries = variant.sources.jniLibs
+            ?: throw GradleException("Android variant ${variant.name} has no JNI library sources")
+        wakeJniLibraries.addGeneratedSourceDirectory(wakeWordModel) { it.jniOutputDirectory }
+
         val companionBuildType = mapOf<String?, String>("debug" to "debug", "profile" to "debug", "release" to "release")
             .getValue(variant.buildType)
         val companionApk = configurations.create("${variant.name}AccessibilityApk") {

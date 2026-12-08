@@ -8,64 +8,243 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.io.File
+import org.json.JSONObject
 
 /**
  * Background wake-word foreground service (opt-in, default off).
  *
- * Honest scope: this service owns the persistent notification, the
- * microphone foreground-service declaration and the model-presence check.
- * Actual keyword spotting needs the small Sherpa KWS model files under
- * filesDir/wake/ (encoder/decoder/joiner/tokens + keywords.txt); when
- * they are absent the service reports that plainly in its notification
- * and stops instead of pretending to listen. When present, a hit must
- * release the microphone first, then launch MainActivity with
- * [MainActivity.ASSISTANT_LAUNCH_EXTRA] so the existing voice flow
- * (listen -> auto-send -> spoken reply) takes over.
+ * Real keyword spotting with the bundled sherpa-onnx KWS model
+ * (assets/wake, packaged at build time by the fetchWakeWordModel Gradle
+ * task). The wake word comes from assistant_identity.json (Settings,
+ * user-editable; default 小欧小欧) and is converted to pinyin keyword
+ * tokens. On a hit the microphone is released first, then MainActivity
+ * is launched with [MainActivity.ASSISTANT_LAUNCH_EXTRA] so the existing
+ * voice flow (listen -> auto-send -> spoken reply) takes over.
  *
- * Power: no wake lock is held here, no polling loop runs while the model
- * is missing, and the service is START_NOT_STICKY so the system does not
- * resurrect it after a kill; the user re-enables it from Settings.
+ * Honest states: missing model, unsupported wake-word characters, or a
+ * busy microphone all surface in the notification and stop the service
+ * instead of pretending to listen. No wake lock is held; START_NOT_STICKY
+ * so the system does not resurrect it after a kill.
  */
 class WakeWordService : Service() {
+    @Volatile private var listening = false
+    private var worker: Thread? = null
+    private var recorder: AudioRecord? = null
+    private var spotter: KeywordSpotter? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            shutdown()
             return START_NOT_STICKY
         }
-        val modelDir = File(filesDir, "wake")
-        val modelReady = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "keywords.txt")
-            .all { File(modelDir, it).exists() }
-        val text = if (modelReady) {
-            "正在聆听唤醒词（低功耗模式）"
-        } else {
-            "唤醒模型未安装，后台唤醒未生效；请在设置里查看说明"
+        if (listening) return START_NOT_STICKY
+        val identity = readIdentity()
+        val wakeWord = identity.first
+        val keywordLine = keywordLineFor(wakeWord, identity.second)
+        if (keywordLine == null) {
+            notifyAndStop("唤醒词「$wakeWord」含暂不支持的字，后台唤醒未生效；请在设置里换一个唤醒词")
+            return START_NOT_STICKY
+        }
+        val modelDir = try {
+            prepareModelDir(keywordLine)
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Wake model unavailable", error)
+            notifyAndStop("唤醒模型未安装，后台唤醒未生效；请在设置里查看说明")
+            return START_NOT_STICKY
         }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, notification(text), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification("正在聆听唤醒词「$wakeWord」（低功耗模式）"),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
             } else {
-                startForeground(NOTIFICATION_ID, notification(text))
+                startForeground(NOTIFICATION_ID, notification("正在聆听唤醒词「$wakeWord」"))
             }
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Wake word service could not start in foreground", error)
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!modelReady) {
-            // Do not fake listening: keep the honest notice briefly via a
-            // normal notification, then stop the foreground service.
-            val manager = getSystemService(NotificationManager::class.java)
-            manager?.notify(NOTIFICATION_ID + 1, notification(text))
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        listening = true
+        worker = Thread({ listenLoop(modelDir, identity.second) }, "operit-wake-word").apply {
+            isDaemon = true
+            start()
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        listening = false
+        releaseAudio()
+        super.onDestroy()
+    }
+
+    private fun listenLoop(modelDir: File, sensitivity: Int) {
+        try {
+            val (score, threshold) = when (sensitivity) {
+                0 -> 2.0f to 0.15f // 灵敏
+                2 -> 1.0f to 0.35f // 防误触
+                else -> 1.5f to 0.25f // 均衡 (sherpa defaults)
+            }
+            val config = KeywordSpotterConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = File(modelDir, "encoder.onnx").absolutePath,
+                        decoder = File(modelDir, "decoder.onnx").absolutePath,
+                        joiner = File(modelDir, "joiner.onnx").absolutePath,
+                    ),
+                    tokens = File(modelDir, "tokens.txt").absolutePath,
+                    numThreads = 1,
+                    modelType = "zipformer2",
+                ),
+                keywordsFile = File(modelDir, "keywords.txt").absolutePath,
+                keywordsScore = score,
+                keywordsThreshold = threshold,
+            )
+            val kws = KeywordSpotter(assetManager = null, config = config)
+            spotter = kws
+            val stream = kws.createStream()
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            val record = AudioRecord(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                maxOf(minBuffer, SAMPLE_RATE),
+            )
+            recorder = record
+            check(record.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
+            record.startRecording()
+            val buffer = ShortArray(SAMPLE_RATE / 10)
+            while (listening) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read <= 0) continue
+                val samples = FloatArray(read) { buffer[it] / 32768.0f }
+                stream.acceptWaveform(samples, SAMPLE_RATE)
+                while (kws.isReady(stream)) {
+                    kws.decode(stream)
+                    val keyword = kws.getResult(stream).keyword
+                    if (keyword.isNotEmpty()) {
+                        onWakeHit()
+                        return
+                    }
+                }
+            }
+            stream.release()
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Wake word listening failed", error)
+            if (listening) {
+                listening = false
+                notifyAndStop("后台唤醒启动失败（麦克风或模型问题），未生效；请在设置里重试")
+            }
+        } finally {
+            releaseAudio()
+        }
+    }
+
+    private fun onWakeHit() {
+        listening = false
+        releaseAudio()
+        val launch = Intent(this, MainActivity::class.java)
+            .addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            )
+            .putExtra(MainActivity.ASSISTANT_LAUNCH_EXTRA, true)
+        try {
+            startActivity(launch)
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Could not launch assistant on wake hit", error)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun releaseAudio() {
+        try {
+            recorder?.stop()
+        } catch (_: Exception) {
+        }
+        recorder?.release()
+        recorder = null
+        spotter?.release()
+        spotter = null
+    }
+
+    private fun shutdown() {
+        listening = false
+        releaseAudio()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Copies bundled model assets to filesDir/wake once; writes keywords. */
+    private fun prepareModelDir(keywordLine: String): File {
+        val dir = File(filesDir, "wake").apply { mkdirs() }
+        for (name in listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")) {
+            val target = File(dir, name)
+            if (target.exists() && target.length() > 0) continue
+            assets.open("wake/$name").use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            check(target.length() > 0) { "empty wake asset $name" }
+        }
+        File(dir, "keywords.txt").writeText(keywordLine + "\n")
+        return dir
+    }
+
+    /** Wake word + sensitivity (0 灵敏 / 1 均衡 / 2 防误触) from Settings. */
+    private fun readIdentity(): Pair<String, Int> {
+        val candidates = listOf(
+            File(filesDir, "assistant_identity.json"),
+            File(filesDir, "app_flutter/assistant_identity.json"),
+        )
+        for (file in candidates) {
+            try {
+                if (!file.exists()) continue
+                val json = JSONObject(file.readText())
+                val words = json.optJSONArray("wakeWords")
+                val word = if (words != null && words.length() > 0) {
+                    words.optString(0).trim()
+                } else {
+                    ""
+                }
+                val sensitivity = json.optInt("wakeSensitivity", 1).coerceIn(0, 2)
+                return (word.ifEmpty { DEFAULT_WAKE_WORD }) to sensitivity
+            } catch (_: Exception) {
+                // Fall through to defaults.
+            }
+        }
+        return DEFAULT_WAKE_WORD to 1
+    }
+
+    private fun notifyAndStop(text: String) {
+        listening = false
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(NOTIFICATION_ID + 1, notification(text))
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun notification(text: String): Notification {
@@ -104,6 +283,8 @@ class WakeWordService : Service() {
         private const val TAG = "OperitWakeWord"
         private const val CHANNEL_ID = "operit_wake_word"
         private const val NOTIFICATION_ID = 2402
+        private const val SAMPLE_RATE = 16000
+        const val DEFAULT_WAKE_WORD = "小欧小欧"
         const val ACTION_STOP = "app.operit.wake.STOP"
 
         fun start(context: Context) {
@@ -115,5 +296,80 @@ class WakeWordService : Service() {
         fun stop(context: Context) {
             context.startService(Intent(context, WakeWordService::class.java).setAction(ACTION_STOP))
         }
+
+        /**
+         * Pinyin keyword line for [wakeWord], e.g.
+         * "x iǎo ōu x iǎo ōu @小欧小欧". Returns null when a character is
+         * not in the built-in table (honest unsupported, never faked).
+         */
+        fun keywordLineFor(wakeWord: String, sensitivity: Int): String? {
+            val tokens = mutableListOf<String>()
+            for (char in wakeWord.trim()) {
+                val pinyin = PINYIN[char] ?: return null
+                tokens.addAll(pinyin.split(' '))
+            }
+            if (tokens.isEmpty()) return null
+            return tokens.joinToString(" ") + " @" + wakeWord.trim()
+        }
+
+        // Common wake-word characters -> sherpa wenetspeech pinyin tokens
+        // (initial + toned final). Extend as users pick other names.
+        private val PINYIN: Map<Char, String> = mapOf(
+            '小' to "x iǎo", '欧' to "ōu", '蓝' to "l án", '爱' to "ài",
+            '同' to "t óng", '学' to "x ué", '你' to "n ǐ", '好' to "h ǎo",
+            '智' to "zh ì", '能' to "n éng", '助' to "zh ù", '手' to "sh ǒu",
+            '机' to "j ī", '器' to "q ì", '人' to "r én", '管' to "g uǎn",
+            '家' to "j iā", '朋' to "p éng", '友' to "y ǒu", '伙' to "h uǒ",
+            '伴' to "b àn", '精' to "j īng", '灵' to "l íng", '星' to "x īng",
+            '月' to "y uè", '阳' to "y áng", '太' to "t ài", '天' to "t iān",
+            '空' to "k ōng", '云' to "y ún", '风' to "f ēng", '雨' to "y ǔ",
+            '雪' to "x uě", '花' to "h uā", '草' to "c ǎo", '树' to "sh ù",
+            '山' to "sh ān", '水' to "sh uǐ", '海' to "h ǎi", '河' to "h é",
+            '光' to "g uāng", '明' to "m íng", '亮' to "l iàng", '新' to "x īn",
+            '老' to "l ǎo", '大' to "d à", '白' to "b ái", '黑' to "h ēi",
+            '红' to "h óng", '黄' to "h uáng", '绿' to "l ǜ", '青' to "q īng",
+            '紫' to "z ǐ", '金' to "j īn", '银' to "y ín", '宝' to "b ǎo",
+            '贝' to "b èi", '猫' to "m āo", '狗' to "g ǒu", '鸟' to "n iǎo",
+            '鱼' to "y ú", '龙' to "l óng", '虎' to "h ǔ", '兔' to "t ù",
+            '熊' to "x ióng", '猴' to "h óu", '鹿' to "l ù", '马' to "m ǎ",
+            '牛' to "n iú", '羊' to "y áng", '猪' to "zh ū", '鸡' to "j ī",
+            '鸭' to "y ā", '鹅' to "é", '米' to "m ǐ", '豆' to "d òu",
+            '果' to "g uǒ", '茶' to "ch á", '咖' to "k ā", '啡' to "f ēi",
+            '奶' to "n ǎi", '糖' to "t áng", '心' to "x īn", '梦' to "m èng",
+            '乐' to "l è", '快' to "k uài", '开' to "k āi", '关' to "g uān",
+            '来' to "l ái", '去' to "q ù", '在' to "z ài", '吗' to "m a",
+            '啊' to "a", '呀' to "y a", '哦' to "ò", '嗯' to "ǹg",
+            '喂' to "w èi", '嘿' to "h ēi", '哈' to "h ā", '啦' to "l a",
+            '子' to "z ǐ", '儿' to "ér", '哥' to "g ē", '姐' to "j iě",
+            '弟' to "d ì", '妹' to "m èi", '爸' to "b à", '妈' to "m ā",
+            '爷' to "y é", '叔' to "sh ū", '姨' to "y í",
+            '先' to "x iān", '生' to "sh ēng", '女' to "n ǚ", '士' to "sh ì",
+            '王' to "w áng", '李' to "l ǐ", '张' to "zh āng", '刘' to "l iú",
+            '陈' to "ch én", '杨' to "y áng", '赵' to "zh ào", '周' to "zh ōu",
+            '吴' to "w ú", '郑' to "zh èng", '林' to "l ín", '何' to "h é",
+            '郭' to "g uō", '罗' to "l uó", '梁' to "li áng", '宋' to "s òng",
+            '谢' to "x iè", '韩' to "h án", '唐' to "t áng", '冯' to "f éng",
+            '于' to "y ú", '董' to "d ǒng", '萧' to "x iāo", '程' to "ch éng",
+            '曹' to "c áo", '袁' to "y uán", '邓' to "d èng", '许' to "x ǔ",
+            '傅' to "f ù", '沈' to "sh ěn", '曾' to "z ēng", '彭' to "p éng",
+            '吕' to "l ǚ", '苏' to "s ū", '卢' to "l ú", '蒋' to "j iǎng",
+            '蔡' to "c ài", '贾' to "j iǎ", '丁' to "d īng", '魏' to "w èi",
+            '薛' to "x uē", '叶' to "y è", '阎' to "y án", '余' to "y ú",
+            '潘' to "p ān", '杜' to "d ù", '戴' to "d ài", '夏' to "x ià",
+            '钟' to "zh ōng", '汪' to "w āng", '田' to "t ián", '任' to "r èn",
+            '姜' to "j iāng", '范' to "f àn", '方' to "f āng", '石' to "sh í",
+            '姚' to "y áo", '谭' to "t án", '廖' to "l iào", '邹' to "z ōu",
+            '陆' to "l ù", '郝' to "h ǎo",
+            '孔' to "k ǒng", '崔' to "c uī", '康' to "k āng",
+            '毛' to "m áo", '邱' to "q iū", '秦' to "q ín", '江' to "j iāng",
+            '史' to "sh ǐ", '顾' to "g ù", '侯' to "h óu", '邵' to "sh ào",
+            '孟' to "m èng", '万' to "w àn", '段' to "d uàn",
+            '雷' to "l éi", '钱' to "q ián", '汤' to "t āng", '尹' to "y ǐn",
+            '黎' to "l í", '易' to "y ì", '常' to "ch áng", '武' to "w ǔ",
+            '莫' to "m ò", '贺' to "h è", '赖' to "l ài", '龚' to "g ōng",
+            '文' to "w én", '鑫' to "x īn", '森' to "s ēn", '淼' to "m iǎo",
+            '焱' to "y àn", '垚' to "y áo", '犇' to "b ēn", '骉' to "b iāo",
+            '麤' to "c ū", '晶' to "j īng", '磊' to "l ěi", '品' to "p ǐn",
+        )
     }
 }
