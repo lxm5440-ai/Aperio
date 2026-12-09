@@ -12,21 +12,18 @@ import '../settings/app_access/AppAccessStore.dart';
 import '../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../settings/models/SettingsModels.dart';
 
-/// 功能中心: every hidden capability in one intuitive place.
+/// 功能中心: the switches that have no other home, in one place.
 ///
-/// Each card shows an icon, a one-line explanation and the *real* state
-/// (read from the same stores the settings pages use). Common switches
-/// toggle right on the card through load -> copyWith -> save, so nothing
-/// else in the identity file is touched; the rest deep-link to the
-/// original settings category / plugin route. No fake switches: features
-/// without a switch (model auto-fallback, Canvas) are explanation cards
-/// that jump to where they live.
+/// Embedded only in the workbench — settings home no longer carries a
+/// second copy, and pure jump cards （模型/用量/插件/工作流/角色/记忆…)
+/// were removed because those destinations already have their own
+/// entries. Each remaining card shows the *real* state (read from the
+/// same stores the settings pages use) and toggles right on the card
+/// through load -> copyWith -> save, so nothing else in the identity
+/// file is touched; 专属助手 / Shizuku 测试 deep-link to the settings
+/// category where their detailed controls live.
 class FeatureCenter extends StatefulWidget {
-  const FeatureCenter({super.key, this.onOpenSettingsCategory});
-
-  /// When hosted inside Settings, open the category in-place instead of
-  /// pushing a new settings route.
-  final ValueChanged<SettingsCategory>? onOpenSettingsCategory;
+  const FeatureCenter({super.key});
 
   @override
   State<FeatureCenter> createState() => _FeatureCenterState();
@@ -45,11 +42,6 @@ class _FeatureCenterState extends State<FeatureCenter> {
   }
 
   void _openSettings(SettingsCategory category) {
-    final inPlace = widget.onOpenSettingsCategory;
-    if (inPlace != null) {
-      inPlace(category);
-      return;
-    }
     final entry = ScreenRouteRegistry.toEntry(
       screen: SettingsScreenRoute(category: category),
     );
@@ -58,15 +50,6 @@ class _FeatureCenterState extends State<FeatureCenter> {
       args: entry.args,
       source: entry.source,
     );
-  }
-
-  void _openRoute(String routeId, String title) {
-    if (AppRouteDiscoveryGateway.contains(routeId)) {
-      AppRouterGateway.navigate(routeId: routeId);
-      return;
-    }
-    _message('「$title」尚未启用，已为你打开包管理');
-    AppRouterGateway.navigate(routeId: 'native.package_manager');
   }
 
   void _message(String text) {
@@ -232,123 +215,6 @@ class _FeatureCenterState extends State<FeatureCenter> {
           subtitle: '免无障碍读按钮文字与坐标，含唤醒日志复制',
           status: '去测试',
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
-        ),
-        _card(
-          context,
-          icon: Icons.admin_panel_settings_outlined,
-          title: '工具与权限',
-          subtitle: 'AI 权限模式、MCP 超时与授权清单',
-          status: '去设置',
-          onTap: () => _openSettings(SettingsCategory.tools),
-        ),
-        _sectionTitle(context, '模型与用量'),
-        _card(
-          context,
-          icon: Icons.swap_horiz_outlined,
-          title: '模型自动切换',
-          subtitle: '限流/额度不足时自动切备用云端模型重试',
-          status: '恒开',
-          onTap: () => _openSettings(SettingsCategory.model),
-        ),
-        _card(
-          context,
-          icon: Icons.smart_toy_outlined,
-          title: '模型与语音',
-          subtitle: '云端模型、看图模型、TTS/STT 配置',
-          status: '去设置',
-          onTap: () => _openSettings(SettingsCategory.model),
-        ),
-        _card(
-          context,
-          icon: Icons.memory_outlined,
-          title: '本地语音模型',
-          subtitle: '本地识别/朗读小模型下载与管理',
-          status: '去设置',
-          onTap: () => _openSettings(SettingsCategory.localModels),
-        ),
-        _card(
-          context,
-          icon: Icons.query_stats_outlined,
-          title: 'Token 用量',
-          subtitle: '今日用量、额度与费用统计',
-          status: '查看',
-          onTap: () => _openSettings(SettingsCategory.usage),
-        ),
-        _sectionTitle(context, '对话增强'),
-        _card(
-          context,
-          icon: Icons.article_outlined,
-          title: 'Canvas 画布',
-          subtitle: '对话顶栏打开，预览/编辑最后一条回复',
-          status: '去对话',
-          onTap: () => AppRouterGateway.navigate(routeId: 'native.ai_chat'),
-        ),
-        _card(
-          context,
-          icon: Icons.bolt_outlined,
-          title: '快捷词条',
-          subtitle: '输入框上方 chips，可改可删、按内容推荐',
-          status: '去对话',
-          onTap: () => AppRouterGateway.navigate(routeId: 'native.ai_chat'),
-        ),
-        _sectionTitle(context, '扩展与数据'),
-        _card(
-          context,
-          icon: Icons.extension_outlined,
-          title: '插件 / MCP / 市场',
-          subtitle: '全部插件保留，启用、安装与市场都在这',
-          status: '打开',
-          onTap: () =>
-              AppRouterGateway.navigate(routeId: 'native.package_manager'),
-        ),
-        _card(
-          context,
-          icon: Icons.account_tree_outlined,
-          title: '工作流',
-          subtitle: '自动化流程与执行记录',
-          status: '打开',
-          onTap: () => _openRoute(
-            'toolpkg:com.operit.workflow:ui:workflow',
-            '工作流',
-          ),
-        ),
-        _card(
-          context,
-          icon: Icons.person_outline,
-          title: '角色卡',
-          subtitle: '创建角色、群聊与人设',
-          status: '打开',
-          onTap: () => _openRoute(
-            'toolpkg:com.operit.character_cards:ui:main',
-            '角色卡',
-          ),
-        ),
-        _card(
-          context,
-          icon: Icons.psychology_outlined,
-          title: '记忆中心',
-          subtitle: '每个角色的记忆库',
-          status: '打开',
-          onTap: () => _openRoute(
-            'toolpkg:com.operit.character_cards:ui:memory',
-            '记忆中心',
-          ),
-        ),
-        _card(
-          context,
-          icon: Icons.backup_outlined,
-          title: '数据备份与同步',
-          subtitle: '会话导出、快照导入、诊断日志',
-          status: '去设置',
-          onTap: () => _openSettings(SettingsCategory.data),
-        ),
-        _card(
-          context,
-          icon: Icons.palette_outlined,
-          title: '外观与主题',
-          subtitle: '暖色治愈/青蓝、壁纸、气泡与字体',
-          status: '去设置',
-          onTap: () => _openSettings(SettingsCategory.appearance),
         ),
       ],
     );

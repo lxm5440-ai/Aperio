@@ -885,6 +885,14 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
           currentRouteEntry,
         );
         final pluginSidebarEntries = _sidebarDockController.primaryEntries;
+        // 入口去重：手机底部导航已有对话/工作台/角色/记忆，侧边栏插件
+        // 入口不再重复展示这四项；平板没有底部栏，保留全部入口。
+        final bottomNavEntryIds = _bottomNavTabs
+            .map((tab) => tab.entryId)
+            .toSet();
+        final phonePluginSidebarEntries = pluginSidebarEntries
+            .where((entry) => !bottomNavEntryIds.contains(entry.entryId))
+            .toList(growable: false);
         final appBarEntries = _navigationModel.navigationEntries
             .where((entry) => entry.surface == NavigationSurface.appBar)
             .toList(growable: false);
@@ -969,7 +977,8 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
                               content: content,
                               navigationEntries:
                                   _navigationModel.navigationEntries,
-                              pluginSidebarEntries: pluginSidebarEntries,
+                              pluginSidebarEntries:
+                                  phonePluginSidebarEntries,
                               selectedRouteId: currentRouteEntry.routeId,
                               drawerConversationState: _drawerConversationState,
                               drawerWidth: screenSize.width * 0.75,

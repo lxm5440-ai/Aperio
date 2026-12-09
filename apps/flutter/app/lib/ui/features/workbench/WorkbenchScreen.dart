@@ -18,14 +18,17 @@ import 'FeatureCenter.dart';
 /// [routeIdCandidates] are tried in order against the live route catalog;
 /// the first registered one wins. If none is registered (plugin disabled
 /// or not installed yet) the tap explains that and opens the package
-/// manager instead of landing on a dead page.
+/// manager instead of landing on a dead page. A module with
+/// [anchorFeatureCenter] instead scrolls to the 功能中心 section embedded
+/// below on this page — its only host — rather than opening a route.
 class _WorkbenchModule {
   const _WorkbenchModule({
     required this.title,
     required this.subtitle,
     required this.icon,
     required this.accent,
-    required this.routeIdCandidates,
+    this.routeIdCandidates = const <String>[],
+    this.anchorFeatureCenter = false,
   });
 
   final String title;
@@ -33,6 +36,7 @@ class _WorkbenchModule {
   final IconData icon;
   final Color accent;
   final List<String> routeIdCandidates;
+  final bool anchorFeatureCenter;
 }
 
 const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
@@ -44,29 +48,25 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     routeIdCandidates: <String>['toolpkg:com.operit.workflow:ui:workflow'],
   ),
   _WorkbenchModule(
-    title: '角色卡',
-    subtitle: '创建角色、群聊与人设',
-    icon: Icons.person_outline,
-    accent: Color(0xFFC2410C),
-    routeIdCandidates: <String>[
-      'toolpkg:com.operit.character_cards:ui:main',
-    ],
-  ),
-  _WorkbenchModule(
-    title: '记忆中心',
-    subtitle: '每个角色的记忆库',
-    icon: Icons.psychology_outlined,
-    accent: Color(0xFFB45309),
-    routeIdCandidates: <String>[
-      'toolpkg:com.operit.character_cards:ui:memory',
-    ],
-  ),
-  _WorkbenchModule(
     title: '包管理',
     subtitle: '插件、扩展与市场',
     icon: Icons.extension_outlined,
     accent: Color(0xFF92400E),
     routeIdCandidates: <String>['native.package_manager'],
+  ),
+  _WorkbenchModule(
+    title: '功能中心',
+    subtitle: '常用开关就在下方',
+    icon: Icons.tune_outlined,
+    accent: Color(0xFFC2410C),
+    anchorFeatureCenter: true,
+  ),
+  _WorkbenchModule(
+    title: '设置',
+    subtitle: '模型、外观、数据与系统',
+    icon: Icons.settings_outlined,
+    accent: Color(0xFFB45309),
+    routeIdCandidates: <String>['native.settings'],
   ),
 ];
 
@@ -87,6 +87,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   );
 
   final TextEditingController _searchController = TextEditingController();
+  final GlobalKey _featureCenterKey = GlobalKey();
   String _query = '';
   bool _creatingChat = false;
   String? _switchingChatId;
@@ -112,6 +113,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   /// back returns here. Unregistered routes fall back to the package
   /// manager with an explanation instead of failing silently.
   void _openModule(_WorkbenchModule module) {
+    if (module.anchorFeatureCenter) {
+      _scrollToFeatureCenter();
+      return;
+    }
     for (final routeId in module.routeIdCandidates) {
       if (AppRouteDiscoveryGateway.contains(routeId)) {
         AppRouterGateway.navigate(routeId: routeId);
@@ -120,6 +125,23 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     }
     _showMessage('「${module.title}」尚未启用，已为你打开包管理');
     AppRouterGateway.navigate(routeId: 'native.package_manager');
+  }
+
+  /// Scrolls to the embedded 功能中心 section (its only host) instead of
+  /// opening a second copy of it somewhere else.
+  void _scrollToFeatureCenter() {
+    final targetContext = _featureCenterKey.currentContext;
+    if (targetContext == null) {
+      return;
+    }
+    unawaited(
+      Scrollable.ensureVisible(
+        targetContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOut,
+        alignment: 0.05,
+      ),
+    );
   }
 
   /// Creates a fresh conversation (reusing an existing empty one first, so
@@ -232,7 +254,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '对话、角色、记忆与自动化，一处直达',
+            '工作流、插件与常用开关，一处直达',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
@@ -320,6 +342,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           const SizedBox(height: 20),
           Text(
             '功能中心',
+            key: _featureCenterKey,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
             ),
@@ -357,7 +380,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
               }
               final visible = histories
                   .where((history) => _matches(_chatTitle(history)))
-                  .take(30)
+                  .take(6)
                   .toList(growable: false);
               if (visible.isEmpty) {
                 return _EmptyHint(

@@ -5,7 +5,6 @@ import 'package:operit_ui/operit_ui.dart';
 
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../theme/OperitGlassSurface.dart';
-import '../../workbench/FeatureCenter.dart';
 import '../models/SettingsModels.dart';
 import 'SettingsOverviewCards.dart';
 
@@ -117,16 +116,7 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
             ),
             const SizedBox(height: 14),
           ],
-          if (widget.showOverviewCards) ...<Widget>[
-            Text(
-              '功能中心',
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            FeatureCenter(onOpenSettingsCategory: _handleCategorySelected),
-            const SizedBox(height: 14),
-          ],
+          // 功能中心只在工作台内嵌一份，设置首页不再放副本，避免入口重复。
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
