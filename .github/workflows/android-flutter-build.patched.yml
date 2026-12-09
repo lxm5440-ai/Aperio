@@ -1,0 +1,552 @@
+name: Android Flutter Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Fail fast (about a minute) on version mismatches, duplicate sherpa-onnx
+  # declarations, broken Manifest XML / plugin JSON, before the expensive
+  # runtime and Windows builds start. See tools/build_scripts/preflight_check.py.
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Preflight checks (versions, duplicates, XML/JSON)
+        run: python3 tools/build_scripts/preflight_check.py
+
+  build-android-runtime:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Cache the finished runtime outputs. They only depend on the runtime
+      # build scripts/sources, so a hit lets us skip apt, downloads and the
+      # whole native compile. Any script change produces a new key.
+      - name: Cache Android terminal runtime outputs
+        id: runtime-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
+
+      - name: Clear partial runtime cache restore
+        if: steps.runtime-cache.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          rm -f apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so \
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin \
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+
+      - name: Install Android runtime build tools
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            build-essential \
+            bzip2 \
+            ca-certificates \
+            curl \
+            diffutils \
+            flex \
+            gawk \
+            gzip \
+            patch \
+            pkg-config \
+            tar \
+            unzip \
+            xz-utils
+
+      - name: Fetch Android runtime sources
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -File tools/runtime/android/fetch_sources.ps1
+
+      # Cache the NDK separately so a runtime-script change does not force
+      # re-downloading it.
+      - name: Cache Android NDK
+        id: ndk-cache
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
+          key: ${{ runner.os }}-android-ndk-r29-beta4
+
+      - name: Clear partial NDK cache restore
+        if: steps.ndk-cache.outcome == 'failure'
+        continue-on-error: true
+        run: rm -rf ~/.cache/operit-android-runtime/android-ndk-r29-beta4
+
+      - name: Fetch Android NDK
+
+        id: fetch-ndk
+        if: steps.runtime-cache.outputs.cache-hit != 'true' && steps.ndk-cache.outputs.cache-hit != 'true'
+        run: bash tools/runtime/android/fetch_ndk_wsl.sh
+
+      - name: Build Android terminal runtime
+
+        id: build-runtime
+        if: steps.runtime-cache.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_NDK_HOME="$HOME/.cache/operit-android-runtime/android-ndk-r29-beta4"
+          bash tools/runtime/android/build_android_tools_wsl.sh
+          bash tools/runtime/android/build_alpine_rootfs_wsl.sh
+
+      - name: Upload Android terminal runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save Android NDK cache
+        if: always() && steps.ndk-cache.outcome == 'success' && steps.ndk-cache.outputs.cache-hit != 'true' && steps.fetch-ndk.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
+          key: ${{ runner.os }}-android-ndk-r29-beta4
+      - name: Save Android terminal runtime cache
+        if: always() && steps.runtime-cache.outcome == 'success' && steps.runtime-cache.outputs.cache-hit != 'true' && steps.build-runtime.outcome == 'success'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
+          key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
+
+  build-android:
+    needs: [preflight, build-android-runtime]
+    runs-on: windows-2025
+    timeout-minutes: 360
+    env:
+      RUSTFLAGS: -Awarnings
+      RUST_TOOLCHAIN_VERSION: 1.95.0
+      FVM_VERSION: 4.3.0
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android terminal runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: operit2-android-runtime-${{ github.sha }}
+          path: apps/flutter/app/android/app/src/main
+
+      # Repo-managed tools installed on demand by the build scripts:
+      # Emscripten (.ci-tools/emsdk), TypeScript (.ci-tools/typescript),
+      # Corepack/pnpm (.ci-tools/corepack) and the plugin build cache.
+      # The scripts already skip installation when these exist.
+      - name: Cache repo-managed build tools
+        id: ci-tools-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: .ci-tools
+          key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
+          restore-keys: |
+            ${{ runner.os }}-ci-tools-
+
+      # Flutter SDK managed by FVM plus the pub package cache.
+      - name: Clear partial ci-tools cache restore
+        if: steps.ci-tools-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path .ci-tools) { Remove-Item .ci-tools -Recurse -Force -ErrorAction SilentlyContinue }
+
+      - name: Cache Flutter SDK and pub cache
+        id: flutter-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/fvm
+            ~/AppData/Local/Pub/Cache
+            ~/AppData/Roaming/Pub/Cache
+          key: ${{ runner.os }}-flutter-${{ hashFiles('apps/flutter/app/.fvmrc', 'apps/flutter/app/pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-flutter-
+
+      # Cargo registry/git checkouts (dependency downloads).
+      - name: Clear partial Flutter cache restore
+        if: steps.flutter-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path "$env:USERPROFILE\fvm") { Remove-Item "$env:USERPROFILE\fvm" -Recurse -Force -ErrorAction SilentlyContinue }
+
+      - name: Cache Cargo registry
+        id: cargo-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-registry-
+
+      # Rust build outputs, release profile only. Candidate target dirs are
+      # listed because the bridge build may place them at the repo root or
+      # next to the crate; non-existent paths are ignored by the cache
+      # action. debug/ is never cached and release/incremental is pruned
+      # before saving (see "Prepare caches for saving"): both are large,
+      # machine-local, and a prime cause of 10 GB cache eviction. The
+      # rust-target-release- key namespace also keeps pre-existing
+      # whole-target caches from being restored into this layout, and the
+      # key hashes Cargo.lock only (a Cargo.toml description edit must not
+      # mint a fresh multi-GB cache). This is the single biggest saving
+      # when only Dart/UI code changed.
+      - name: Cache Rust build outputs
+        id: rust-target-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            target/release
+            target/*/release
+            apps/flutter/native/operit-flutter-bridge/target/release
+            apps/flutter/native/operit-flutter-bridge/target/*/release
+            core/target/release
+            core/target/*/release
+          key: ${{ runner.os }}-rust-target-release-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-rust-target-release-${{ env.RUST_TOOLCHAIN_VERSION }}-
+
+      # Gradle dependency and build caches.
+      - name: Clear partial Rust cache restore
+        if: steps.rust-target-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($p in @("target", "apps/flutter/native/operit-flutter-bridge/target", "core/target")) {
+            if (Test-Path $p) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Cache Gradle
+        id: gradle-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Install bootstrap Dart
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: 3.11.5
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install FVM
+        shell: pwsh
+        run: |
+          dart pub global activate fvm $env:FVM_VERSION
+          "$env:APPDATA\Pub\Cache\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Install project Flutter SDK
+        working-directory: apps/flutter/app
+        shell: pwsh
+        run: fvm install --skip-pub-get
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          targets: aarch64-linux-android
+
+      - name: Prepare Android bindgen libclang
+        shell: pwsh
+        run: |
+          $version = "21.1.8"
+          $packageName = "libclang.runtime.win-x64.$version"
+          $toolsDir = "target/operit-build-tools"
+          $packageDir = Join-Path $toolsDir $packageName
+          $archive = Join-Path $toolsDir "$packageName.nupkg"
+          $libclang = Join-Path $packageDir "runtimes/win-x64/native/libclang.dll"
+          if (Test-Path -LiteralPath $libclang) {
+            Write-Host "libclang already present (restored from cache), skipping download"
+            exit 0
+          }
+          New-Item -ItemType Directory -Force -Path $toolsDir | Out-Null
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/libclang.runtime.win-x64/$version" -OutFile $archive
+          Expand-Archive -Path $archive -DestinationPath $packageDir -Force
+          if (-not (Test-Path -LiteralPath $libclang)) {
+            throw "Android bindgen libclang was not prepared at $libclang"
+          }
+
+      - name: Restore Android signing material
+        shell: pwsh
+        env:
+          ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          $required = @(
+            "ANDROID_RELEASE_KEYSTORE_BASE64",
+            "ANDROID_RELEASE_STORE_PASSWORD",
+            "ANDROID_RELEASE_KEY_ALIAS",
+            "ANDROID_RELEASE_KEY_PASSWORD"
+          )
+          $missing = $required | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) }
+          if ($missing.Count -gt 0) {
+            throw "Missing required GitHub Actions secrets: $($missing -join ', ')"
+          }
+          $secretsDir = "tools/release/secrets"
+          New-Item -ItemType Directory -Force -Path $secretsDir | Out-Null
+          $keystore = Join-Path $secretsDir "operit2-release.keystore"
+          [System.IO.File]::WriteAllBytes($keystore, [System.Convert]::FromBase64String($env:ANDROID_RELEASE_KEYSTORE_BASE64))
+          @"
+          RELEASE_STORE_FILE=operit2-release.keystore
+          RELEASE_STORE_PASSWORD=$env:ANDROID_RELEASE_STORE_PASSWORD
+          RELEASE_KEY_ALIAS=$env:ANDROID_RELEASE_KEY_ALIAS
+          RELEASE_KEY_PASSWORD=$env:ANDROID_RELEASE_KEY_PASSWORD
+          "@ | Set-Content -Path (Join-Path $secretsDir "android-signing.properties") -Encoding utf8
+
+      # The V8 version comes from the bridge Cargo.lock (the same source
+      # prepare_android_v8.py reads via version_from_lock), but the cache
+      # key must not hash the whole lockfile: any unrelated dependency bump
+      # in it used to mint a new key and force a full V8 rebuild. Key =
+      # V8 version + prepare script only.
+      - name: Resolve Android V8 version from bridge Cargo.lock
+        shell: pwsh
+        run: |
+          $lock = Get-Content "apps/flutter/native/operit-flutter-bridge/Cargo.lock" -Raw
+          $v8Matches = [regex]::Matches($lock, '(?ms)^\[\[package\]\]\s+name = "v8"\s+version = "([^"]+)"')
+          $versions = @($v8Matches | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+          if ($versions.Count -ne 1) {
+            throw "Expected exactly one v8 version in bridge Cargo.lock, got: $($versions -join ', ')"
+          }
+          "ANDROID_V8_VERSION=$($versions[0])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Android V8 version: $($versions[0])"
+
+      - name: Cache source-built Android V8
+        id: v8-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ env.ANDROID_V8_VERSION }}-${{ hashFiles('tools/build_scripts/prepare_android_v8.py') }}
+          # Same V8 version, older prepare script: prepare_android_v8.py
+          # validates the restored config (cache_valid) and rebuilds or
+          # re-downloads on mismatch, so this fallback is safe. No bare
+          # android-v8- fallback: another version's directory would only
+          # be pruned below, wasting the restore.
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ env.ANDROID_V8_VERSION }}-
+
+      # Drop other V8 version directories a fallback restore may have
+      # brought in, so they are not re-saved and do not grow the cache.
+      - name: Prune stale Android V8 cache versions
+        if: steps.v8-cache.outcome == 'success'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $v8Root = "tools/release/work/android-v8"
+          if (Test-Path $v8Root) {
+            Get-ChildItem $v8Root -Directory -ErrorAction SilentlyContinue |
+              Where-Object { $_.Name -ne $env:ANDROID_V8_VERSION } |
+              ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+
+      - name: Clear partial V8 cache restore
+        if: steps.v8-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path tools/release/work/android-v8) { Remove-Item tools/release/work/android-v8 -Recurse -Force -ErrorAction SilentlyContinue }
+
+      - name: Build and package Android app
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path apps/flutter/app/pubspec.yaml -Pattern '^version:\s*(\d+\.\d+\.\d+)\+(\d+)\s*$').Matches
+          if ($version.Count -ne 1) {
+            throw "apps/flutter/app/pubspec.yaml must contain exactly one release version line"
+          }
+          python tools/build_scripts/build_flutter_android.py --build-name $version[0].Groups[1].Value --build-number $version[0].Groups[2].Value --enforce-lockfile
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: operit2-android-${{ github.sha }}
+          path: tools/release/dist/operit2-app-android-arm64-v8a-*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # Flutter/Gradle cache saves warned (failed) in Build #8 while the
+      # other caches saved fine, which points at locked files (Gradle
+      # daemon, Flutter cache lockfile) rather than the repo-wide 10 GB
+      # quota. Stop the daemon, drop stale lock files, and print each
+      # cache path size so the next run's log shows whether size is the
+      # problem instead. Never fails the job: the APK is already uploaded.
+      - name: Prepare caches for saving (stop daemon, clear locks, report sizes)
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $gradlew = "apps/flutter/app/android/gradlew.bat"
+          if (Test-Path $gradlew) {
+            Push-Location "apps/flutter/app/android"
+            try { & .\gradlew.bat --stop } catch { Write-Host "gradlew --stop failed: $_" }
+            Pop-Location
+          }
+          $lockRoots = @("$env:USERPROFILE\.gradle\caches", "$env:USERPROFILE\fvm")
+          foreach ($lockRoot in $lockRoots) {
+            if (Test-Path $lockRoot) {
+              Get-ChildItem $lockRoot -Recurse -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like "*.lock" -or $_.Name -eq "lockfile" } |
+                ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+            }
+          }
+          # Rust cache is release-only: drop debug/ and release/incremental
+          # (large, machine-local) so they never enter the saved cache.
+          foreach ($targetRoot in @("target", "apps/flutter/native/operit-flutter-bridge/target", "core/target")) {
+            if (Test-Path $targetRoot) {
+              $prunePaths = @("$targetRoot/debug", "$targetRoot/release/incremental")
+              $prunePaths += @(Get-ChildItem $targetRoot -Directory -ErrorAction SilentlyContinue |
+                ForEach-Object { "$($_.FullName)/debug"; "$($_.FullName)/release/incremental" })
+              foreach ($prunePath in $prunePaths) {
+                if (Test-Path $prunePath) {
+                  Remove-Item $prunePath -Recurse -Force -ErrorAction SilentlyContinue
+                }
+              }
+            }
+          }
+          $reportPaths = @(
+            ".ci-tools",
+            "$env:USERPROFILE\fvm",
+            "$env:LOCALAPPDATA\Pub\Cache",
+            "$env:USERPROFILE\.cargo\registry",
+            "target",
+            "$env:USERPROFILE\.gradle\caches",
+            "tools/release/work/android-v8"
+          )
+          foreach ($reportPath in $reportPaths) {
+            if (Test-Path $reportPath) {
+              $bytes = (Get-ChildItem $reportPath -Recurse -File -ErrorAction SilentlyContinue |
+                Measure-Object Length -Sum).Sum
+              Write-Host ("cache path {0}: {1:N2} GB" -f $reportPath, ($bytes / 1GB))
+            } else {
+              Write-Host "cache path $reportPath : missing"
+            }
+          }
+      - name: Save repo-managed build tools cache
+        if: always() && steps.ci-tools-cache.outcome == 'success' && steps.ci-tools-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: .ci-tools
+          key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
+      - name: Save Flutter SDK and pub cache
+        if: always() && steps.flutter-cache.outcome == 'success' && steps.flutter-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/fvm
+            ~/AppData/Local/Pub/Cache
+            ~/AppData/Roaming/Pub/Cache
+          key: ${{ runner.os }}-flutter-${{ hashFiles('apps/flutter/app/.fvmrc', 'apps/flutter/app/pubspec.lock') }}
+      - name: Save Cargo registry cache
+        if: always() && steps.cargo-cache.outcome == 'success' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-registry-${{ hashFiles('**/Cargo.lock') }}
+      - name: Save Rust build outputs cache
+        if: always() && steps.rust-target-cache.outcome == 'success' && steps.rust-target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            target/release
+            target/*/release
+            apps/flutter/native/operit-flutter-bridge/target/release
+            apps/flutter/native/operit-flutter-bridge/target/*/release
+            core/target/release
+            core/target/*/release
+          key: ${{ runner.os }}-rust-target-release-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('**/Cargo.lock') }}
+      - name: Save Gradle cache
+        if: always() && steps.gradle-cache.outcome == 'success' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('apps/flutter/app/android/**/*.gradle*', 'apps/flutter/app/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Save source-built Android V8 cache
+        if: always() && steps.v8-cache.outcome == 'success' && steps.v8-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        timeout-minutes: 15
+        with:
+          path: tools/release/work/android-v8
+          key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ env.ANDROID_V8_VERSION }}-${{ hashFiles('tools/build_scripts/prepare_android_v8.py') }}
