@@ -17,6 +17,7 @@ import '../../features/packages/screens/StoreBrowseScreen.dart';
 import '../../features/packages/screens/ToolPkgUiLauncherScreen.dart';
 import '../../features/settings/models/SettingsModels.dart';
 import '../../features/settings/screens/SettingsScreen.dart';
+import '../../features/workbench/WorkbenchScreen.dart';
 import '../navigation/AppNavigationModels.dart';
 
 abstract class OperitScreen {
@@ -75,6 +76,23 @@ class AiChatScreenRoute extends OperitScreen {
   @override
   Widget build(BuildContext context) {
     return AIChatScreen();
+  }
+}
+
+/// Native hub page (routeId `native.workbench`): new chat, core modules
+/// and recent conversations in one place.
+class WorkbenchScreenRoute extends OperitScreen {
+  const WorkbenchScreenRoute()
+    : super(routeTypeName: 'Workbench', title: '工作台', keepAlive: true);
+
+  @override
+  String? stableScreenKey() {
+    return 'Workbench';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return const WorkbenchScreen();
   }
 }
 

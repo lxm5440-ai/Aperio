@@ -29,6 +29,7 @@ import 'NewChatIntro.dart';
 import 'style/ThemedChatMessage.dart';
 import '../../../common/contributions/EmbeddedPluginSurfaceCatalog.dart';
 import 'ChatMessageSlotHost.dart';
+import 'ChatStepTimeline.dart';
 import 'TransformedChatMessage.dart';
 
 const Duration _navigatorHideDelay = Duration(milliseconds: 1200);
@@ -1246,6 +1247,7 @@ class _ChatAreaState extends State<ChatArea>
             clients: widget.clients,
             child: chatMessage,
           ),
+          ChatStepTimeline(message: message),
           if (!selectionMode)
             if (widget.currentChatId case final chatId?)
               ChatMessageSlotHost(

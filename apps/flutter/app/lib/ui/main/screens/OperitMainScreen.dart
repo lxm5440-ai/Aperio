@@ -680,6 +680,117 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
     }, RouteEntrySource.drawer);
   }
 
+  /// Phone bottom-navigation tabs, resolved through navigation entries so
+  /// plugin tabs (角色 / 记忆) always land on their real registered routes.
+  static const List<({String entryId, String label, IconData icon, IconData selectedIcon})>
+  _bottomNavTabs = <({String entryId, String label, IconData icon, IconData selectedIcon})>[
+    (
+      entryId: 'main.ai_chat',
+      label: '对话',
+      icon: Icons.chat_bubble_outline,
+      selectedIcon: Icons.chat_bubble,
+    ),
+    (
+      entryId: 'main.workbench',
+      label: '工作台',
+      icon: Icons.dashboard_outlined,
+      selectedIcon: Icons.dashboard,
+    ),
+    (
+      entryId: 'toolpkg:com.operit.character_cards:sidebar',
+      label: '角色',
+      icon: Icons.person_outline,
+      selectedIcon: Icons.person,
+    ),
+    (
+      entryId: 'toolpkg:com.operit.character_cards:memory-settings',
+      label: '记忆',
+      icon: Icons.psychology_outlined,
+      selectedIcon: Icons.psychology,
+    ),
+  ];
+
+  /// Index of the bottom tab owning [routeId]; pages outside the four tabs
+  /// (包管理、设置…) keep the workbench hub highlighted as their parent.
+  int _bottomNavIndexForRoute(String routeId) {
+    for (var index = 0; index < _bottomNavTabs.length; index++) {
+      final entry =
+          _navigationModel.navigationEntriesById[_bottomNavTabs[index].entryId];
+      if (entry != null && entry.routeId == routeId) {
+        return index;
+      }
+    }
+    return 1;
+  }
+
+  /// Handles a bottom-tab tap. A missing plugin entry (角色卡未启用/未加载)
+  /// explains itself and opens the package manager instead of doing
+  /// nothing or landing on a dead page.
+  void _onBottomNavTap(int index) {
+    final tab = _bottomNavTabs[index];
+    final entry = _navigationModel.navigationEntriesById[tab.entryId];
+    if (entry != null) {
+      _navigateToNavigationEntry(entry);
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('「${tab.label}」尚未启用，已为你打开包管理'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    final packageManager =
+        _navigationModel.navigationEntriesById['main.package_manager'];
+    if (packageManager != null) {
+      _navigateToNavigationEntry(packageManager);
+    } else {
+      _resetToRoute(
+        'native.package_manager',
+        const <String, Object?>{},
+        RouteEntrySource.drawer,
+      );
+    }
+  }
+
+  /// Builds the warm phone bottom bar; hidden on tablet layouts and while
+  /// the keyboard is up so it never covers the chat composer.
+  Widget? _buildBottomNavigationBar(
+    BuildContext context, {
+    required bool useTabletLayout,
+    required String currentRouteId,
+  }) {
+    if (useTabletLayout || MediaQuery.viewInsetsOf(context).bottom > 0) {
+      return null;
+    }
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return NavigationBar(
+      height: 68,
+      backgroundColor: Color.alphaBlend(
+        (isDark ? const Color(0xFF3A2A1C) : const Color(0xFFF3E3CE))
+            .withValues(alpha: isDark ? 0.7 : 0.85),
+        theme.colorScheme.surface,
+      ),
+      indicatorColor: (isDark
+              ? const Color(0xFFB45309)
+              : const Color(0xFFFDBA74))
+          .withValues(alpha: isDark ? 0.45 : 0.55),
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      selectedIndex: _bottomNavIndexForRoute(currentRouteId),
+      onDestinationSelected: _onBottomNavTap,
+      destinations: <Widget>[
+        for (final tab in _bottomNavTabs)
+          NavigationDestination(
+            icon: Icon(tab.icon),
+            selectedIcon: Icon(tab.selectedIcon),
+            label: tab.label,
+          ),
+      ],
+    );
+  }
+
   /// Opens the target chat selected by a system notification activation.
   Future<void> _activateNotificationChat(String chatId) async {
     ChatSelectionTransition.begin(chatId);
@@ -826,6 +937,11 @@ class _OperitMainScreenState extends State<OperitMainScreen> {
                     _mainLayoutController,
                   ]),
                   child: Scaffold(
+                    bottomNavigationBar: _buildBottomNavigationBar(
+                      context,
+                      useTabletLayout: useTabletLayout,
+                      currentRouteId: currentRouteEntry.routeId,
+                    ),
                     body: useTabletLayout
                         ? TabletLayout(
                             content: content,

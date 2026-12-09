@@ -32,8 +32,22 @@ internal class AndroidUiServer(private val context: Context) {
     private var lastLaunchComponent: String? = null
     private var lastLaunchAtMs = 0L
     private var lastLaunchResult: JSONObject? = null
-    private var failedSignature: String? = null
-    private var failedCount = 0
+    // Per-signature failure counts: one step failing twice blocks only
+    // that step, other steps (and read-only reads) stay usable.
+    private val failCounts = mutableMapOf<String, Int>()
+    // Sensitive-action confirmation state machine: the first sensitive
+    // tap is always blocked and registers a pending confirmation bound
+    // to signature+target+package; only an identical retry within
+    // 10 minutes (after asking the user) is allowed, exactly once.
+    private var pendingConfirmSignature: String? = null
+    private var pendingConfirmTarget: String? = null
+    private var pendingConfirmPackage: String? = null
+    private var pendingConfirmExpiresAtMs = 0L
+    // Last verification conclusion, injected once as a synthetic node
+    // into the next get_page_info so it survives context compaction.
+    private var lastVerificationConclusion: String? = null
+    private var lastVerificationAtMs = 0L
+    private var lastCheckpointInjectedTs = 0L
     private var stepWindowStartMs = 0L
     private var stepCount = 0
     private var distinctSuccess = mutableSetOf<String>()
@@ -168,28 +182,35 @@ internal class AndroidUiServer(private val context: Context) {
         // stops the third attempt; the burst budget grows while distinct
         // steps keep succeeding (slow-but-progressing tasks are not cut
         // off), and only no-progress spinning hits the cap.
-        val signature = request.optString("operation") + ":" +
-            (request.optJSONObject("parameters")?.toString()?.hashCode() ?: 0)
+        val operation = request.optString("operation")
+        val isInput = operation in INPUT_OPERATIONS
+        val isReadOnly = operation in READ_ONLY_OPERATIONS
+        val signature = normalizedSignature(request)
+        // Read-only reads never consume the step budget and are never
+        // fail-blocked: the model must always be able to look again.
         val step = synchronized(this) {
-            check(!(signature == failedSignature && failedCount >= 2)) {
-                "防打转：同一步已失败2次，已停止操作。请向用户汇报卡在哪一步和失败原因，不要再重试同一步。"
-            }
             val now = System.currentTimeMillis()
             if (now - stepWindowStartMs > 900_000) {
                 stepWindowStartMs = now
                 stepCount = 0
                 distinctSuccess.clear()
+                failCounts.clear()
             }
-            stepCount += 1
-            // Base 80, +40 per 20 distinct successful steps, max 240.
-            val budget = minOf(240, 80 + (distinctSuccess.size / 20) * 40)
-            check(stepCount <= budget) {
-                "防打转：长时间没有新进展（已操作${stepCount}步），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
+            if (isReadOnly) {
+                stepCount
+            } else {
+                check((failCounts[signature] ?: 0) < 2) {
+                    "防打转：同一步已失败2次，已停止这一步。请向用户汇报卡在哪一步和失败原因，不要再重试同一步；换方法或先读界面确认状态。"
+                }
+                stepCount += 1
+                // Base 80, +40 per 20 distinct successful steps, max 240.
+                val budget = minOf(240, 80 + (distinctSuccess.size / 20) * 40)
+                check(stepCount <= budget) {
+                    "防打转：长时间没有新进展（已操作${stepCount}步），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
+                }
+                stepCount
             }
-            stepCount
         }
-        val operation = request.optString("operation")
-        val isInput = operation in INPUT_OPERATIONS
         // Snapshot before input for dead-loop/danger checks and the
         // after-action verification summary. Best-effort: a failed
         // snapshot never blocks the action itself.
@@ -197,12 +218,14 @@ internal class AndroidUiServer(private val context: Context) {
             try {
                 executeAutomationRaw(
                     JSONObject().put("operation", "get_page_info")
-                        .put("parameters", JSONObject()),
+                        .put("parameters", snapshotParameters(request)),
                 )
             } catch (_: Exception) { null }
         } else null
         if (isInput && beforePage != null) {
-            checkSensitiveAction(request, beforePage)
+            // Sensitive/confirm blocks throw before the try below, so
+            // they never count as step failures.
+            checkSensitiveAction(request, beforePage, signature)
             val hash = screenHash(beforePage)
             synchronized(this) {
                 if (signature == repeatSignature && hash == repeatScreenHash) {
@@ -220,31 +243,28 @@ internal class AndroidUiServer(private val context: Context) {
         try {
             val response = executeAutomationRaw(request)
             if (operation == "get_page_info") {
+                injectAutomationHints(response)
                 addTextSummary(response)
             }
             if (isInput) {
-                addVerification(response, beforePage)
+                addVerification(response, beforePage, request)
+                writeCheckpoint(request, signature, beforePage, response)
             }
+            if (operation in COMPLETE_OPERATIONS) clearCheckpoint()
             synchronized(this) {
-                failedSignature = null
-                failedCount = 0
-                distinctSuccess.add(signature)
+                failCounts.remove(signature)
+                if (!isReadOnly) distinctSuccess.add(signature)
                 lastSuccessAtMs = System.currentTimeMillis()
                 val now = System.currentTimeMillis()
-                if (now - lastOverlayUpdateMs > 2_000) {
+                if (!isReadOnly && now - lastOverlayUpdateMs > 2_000) {
                     lastOverlayUpdateMs = now
                     OperationOverlayService.show(context, "正在操作…第${step}步")
                 }
             }
             return response
         } catch (error: Exception) {
-            synchronized(this) {
-                if (signature == failedSignature) {
-                    failedCount += 1
-                } else {
-                    failedSignature = signature
-                    failedCount = 1
-                }
+            if (!isReadOnly) synchronized(this) {
+                failCounts[signature] = (failCounts[signature] ?: 0) + 1
             }
             throw error
         }
@@ -300,101 +320,398 @@ internal class AndroidUiServer(private val context: Context) {
         }
     }
 
+
     /**
-     * Sensitive-action guard (Open-AutoGLM confirmation/take-over idea,
-     * Apache-2.0): payment/delete/send/authorize taps need explicit
-     * user confirmation (parameters.user_confirmed=true after asking);
-     * login/captcha input stops for human take-over.
+     * Normalized step signature: parameter order, whitespace, case of
+     * labels and small coordinate jitter (rounded to 10px) do not make
+     * a repeated step look new; user_confirmed and other volatile keys
+     * are ignored so a confirmed retry matches the blocked attempt.
      */
-    private fun checkSensitiveAction(request: JSONObject, page: JSONObject) {
-        val operation = request.optString("operation")
-        val parameters = request.optJSONObject("parameters") ?: JSONObject()
-        val texts = pageTexts(page)
-        if (operation == "set_input_text" &&
-            texts.any { it.contains("验证码") }
-        ) {
-            throw IllegalStateException(
-                "检测到验证码界面，已停下：请提示用户本人接管输入，不要代填验证码。",
-            )
-        }
-        if (operation != "tap" && operation != "long_press") return
-        if (parameters.optBoolean("user_confirmed", false)) return
-        val x = parameters.optDouble("x", -1.0)
-        val y = parameters.optDouble("y", -1.0)
-        var targetText = ""
-        fun walk(node: JSONObject?) {
-            if (node == null || targetText.isNotEmpty()) return
-            val numbers = Regex("-?\\d+").findAll(node.optString("bounds"))
-                .map { it.value.toDoubleOrNull() ?: 0.0 }.toList()
-            if (numbers.size >= 4 && x >= numbers[0] && x <= numbers[2] &&
-                y >= numbers[1] && y <= numbers[3]
-            ) {
-                val text = node.optString("text").trim()
-                    .ifEmpty { node.optString("contentDesc").trim() }
-                if (text.isNotEmpty()) { targetText = text; return }
+    private fun normalizedSignature(request: JSONObject): String {
+        val parameters = request.optJSONObject("parameters")
+        val canonical = StringBuilder(request.optString("operation"))
+        if (parameters != null) {
+            val keys = mutableListOf<String>()
+            val iterator = parameters.keys()
+            while (iterator.hasNext()) keys.add(iterator.next())
+            for (key in keys.sorted()) {
+                if (key in VOLATILE_PARAMETER_KEYS) continue
+                val value = parameters.opt(key)
+                canonical.append('|').append(key).append('=')
+                when (value) {
+                    is Number -> if (key in COORDINATE_KEYS) {
+                        canonical.append(Math.round(value.toDouble() / 10.0) * 10)
+                    } else {
+                        canonical.append(value.toDouble().toLong())
+                    }
+                    is String -> canonical.append(
+                        value.trim().replace(Regex("\\s+"), " ").lowercase(),
+                    )
+                    else -> canonical.append(value?.toString() ?: "null")
+                }
             }
-            val children = node.optJSONArray("children") ?: return
-            for (index in 0 until children.length()) walk(children.optJSONObject(index))
         }
-        walk(page.optJSONObject("uiElements"))
-        val danger = listOf(
-            "支付", "付款", "删除", "发送", "授权", "转账", "确认订单",
-            "立即购买", "下单", "注销", "解绑",
-        )
-        if (danger.any { targetText.contains(it) }) {
-            throw IllegalStateException(
-                "敏感操作确认：即将点击「$targetText」，已拦截。请先向用户说明并取得明确同意，" +
-                    "同意后重试并在 parameters 里带 user_confirmed=true。",
-            )
+        return request.optString("operation") + ":" + canonical.toString().hashCode()
+    }
+
+    /** Snapshot reads must target the same window/display as the input. */
+    private fun snapshotParameters(request: JSONObject): JSONObject {
+        val source = request.optJSONObject("parameters") ?: return JSONObject()
+        val copy = JSONObject()
+        for (key in listOf("display_id", "window_id")) {
+            if (source.has(key) && !source.isNull(key)) copy.put(key, source.opt(key))
         }
-        if (targetText.contains("登录") || targetText.contains("验证码")) {
-            throw IllegalStateException(
-                "检测到登录/验证码入口「$targetText」，已停下：请提示用户本人接管，不要代操作登录。",
-            )
+        return copy
+    }
+
+    private fun checkpointFile(): java.io.File =
+        java.io.File(context.filesDir, "automation_checkpoint.json")
+
+    /**
+     * Checkpoint after every input op (sanitized: never the typed
+     * text), so a later get_page_info can remind the model where it
+     * left off even after context loss. Cleared on complete/close.
+     */
+    private fun writeCheckpoint(
+        request: JSONObject,
+        signature: String,
+        beforePage: JSONObject?,
+        response: JSONObject,
+    ) {
+        try {
+            val parameters = request.optJSONObject("parameters") ?: JSONObject()
+            val safe = JSONObject()
+            val iterator = parameters.keys()
+            while (iterator.hasNext()) {
+                val key = iterator.next()
+                if (key in setOf("text", "user_confirmed", "password")) continue
+                val value = parameters.opt(key)
+                if (value is String || value is Number || value is Boolean) {
+                    safe.put(key, value)
+                }
+            }
+            val checkpoint = JSONObject()
+                .put("ts", System.currentTimeMillis())
+                .put("operation", request.optString("operation"))
+                .put("signature", signature)
+                .put("packageName", response.optString("packageName")
+                    .ifEmpty { beforePage?.optString("packageName") ?: "" })
+                .put("parameters", safe)
+                .put("verification", response.optString("verification"))
+                .put("pageChanged", response.optBoolean("pageChanged", false))
+            checkpointFile().writeText(checkpoint.toString())
+        } catch (_: Exception) {
+            // Checkpoint is a resume hint; never fail the action for it.
+        }
+    }
+
+    private fun clearCheckpoint() {
+        try { checkpointFile().delete() } catch (_: Exception) { }
+        synchronized(this) { lastCheckpointInjectedTs = 0L }
+    }
+
+    /**
+     * Injects the last verification conclusion (once) and the latest
+     * checkpoint (once per checkpoint) as synthetic hint nodes at the
+     * top of the tree, plus a top-level automationHints array, so the
+     * next get_page_info carries them into the model context.
+     */
+    private fun injectAutomationHints(page: JSONObject) {
+        try {
+            val hints = mutableListOf<Pair<String, String>>()
+            synchronized(this) {
+                val conclusion = lastVerificationConclusion
+                if (!conclusion.isNullOrEmpty() &&
+                    System.currentTimeMillis() - lastVerificationAtMs < 1_800_000
+                ) {
+                    hints.add(
+                        "operit.synthetic.verification" to
+                            "[Operit验证] 上一步结论：$conclusion",
+                    )
+                }
+                lastVerificationConclusion = null
+            }
+            val file = checkpointFile()
+            if (file.exists()) {
+                val checkpoint = JSONObject(file.readText())
+                val ts = checkpoint.optLong("ts", 0L)
+                val ageMs = System.currentTimeMillis() - ts
+                if (ts <= 0L || ageMs > 7_200_000) {
+                    file.delete()
+                } else if (ts != synchronized(this) { lastCheckpointInjectedTs }) {
+                    synchronized(this) { lastCheckpointInjectedTs = ts }
+                    val ageSec = ageMs / 1000
+                    hints.add(
+                        "operit.synthetic.checkpoint" to
+                            "[Operit检查点] ${ageSec}秒前执行了 ${checkpoint.optString("operation")}" +
+                            "（应用 ${checkpoint.optString("packageName")}，参数 ${checkpoint.optJSONObject("parameters")}）；" +
+                            "验证：${checkpoint.optString("verification")}。" +
+                            "若这是中断后恢复，先核对当前界面与检查点是否一致，不要盲目重做已完成的一步。",
+                    )
+                }
+            }
+            if (hints.isEmpty()) return
+            val hintArray = JSONArray()
+            hints.forEach { hintArray.put(it.second) }
+            page.put("automationHints", hintArray)
+            val root = page.optJSONObject("uiElements") ?: return
+            val children = JSONArray()
+            for ((resourceId, text) in hints) {
+                children.put(
+                    JSONObject()
+                        .put("text", text)
+                        .put("contentDesc", text)
+                        .put("resourceId", resourceId)
+                        .put("className", "android.widget.TextView")
+                        .put("isClickable", false)
+                        .put("bounds", "[0,0][1,1]")
+                        .put("children", JSONArray()),
+                )
+            }
+            val existing = root.optJSONArray("children")
+            if (existing != null) {
+                for (index in 0 until existing.length()) children.put(existing.opt(index))
+            }
+            root.put("children", children)
+        } catch (_: Exception) {
+            // Hints are a bonus; the real tree is already in the reply.
         }
     }
 
     /**
-     * After-action verification: re-read the node tree and attach a
-     * change summary so the model need not spend another round-trip,
-     * and unverified success is labelled as possibly not effective.
+     * Sensitive-action guard (Open-AutoGLM confirmation/take-over idea,
+     * Apache-2.0). The tap target is the smallest-area node containing
+     * the point that carries an identity (text/desc/resourceId), plus
+     * near ancestors (<=4x its area, e.g. the button wrapping an icon)
+     * so a container label cannot hide behind a child icon, and a
+     * whole-page container cannot false-trigger. Payment/delete/send/
+     * authorize-style targets use a confirm state machine: the first
+     * attempt is always blocked (a pre-filled user_confirmed does not
+     * bypass it) and registers pendingConfirm bound to
+     * signature+target+package for 10 minutes; only an identical retry
+     * after asking the user is allowed, exactly once (single-use).
+     * Login/captcha targets always stop for human take-over.
      */
-    private fun addVerification(response: JSONObject, beforePage: JSONObject?) {
-        try {
-            Thread.sleep(350)
-            val afterPage = executeAutomationRaw(
-                JSONObject().put("operation", "get_page_info")
-                    .put("parameters", JSONObject()),
-            )
-            val beforeTexts = beforePage?.let { pageTexts(it).toSet() } ?: emptySet()
-            val afterTexts = pageTexts(afterPage).toSet()
-            val added = (afterTexts - beforeTexts).take(8)
-            val removed = (beforeTexts - afterTexts).take(8)
-            val beforePkg = beforePage?.optString("packageName") ?: ""
-            val afterPkg = afterPage.optString("packageName")
-            val changed = added.isNotEmpty() || removed.isNotEmpty() ||
-                (beforePkg.isNotEmpty() && beforePkg != afterPkg)
-            response.put("pageChanged", changed)
-            response.put(
-                "verification",
-                when {
-                    beforePage == null -> "操作已执行（无操作前快照，未做变化对比）"
-                    !changed -> "操作已执行，但界面无变化，可能未生效：请换方法或检查坐标/节点，不要假报成功"
-                    else -> buildString {
-                        append("操作后界面已变化")
-                        if (beforePkg.isNotEmpty() && beforePkg != afterPkg) {
-                            append("；前台应用 $beforePkg → $afterPkg")
-                        }
-                        if (added.isNotEmpty()) append("；新出现：${added.joinToString("、")}")
-                        if (removed.isNotEmpty()) append("；消失：${removed.joinToString("、")}")
+    private fun checkSensitiveAction(request: JSONObject, page: JSONObject, signature: String) {
+        val operation = request.optString("operation")
+        val parameters = request.optJSONObject("parameters") ?: JSONObject()
+        if (operation == "set_input_text") {
+            val texts = pageTexts(page)
+            if (texts.any {
+                    it.contains("验证码") || it.contains("人机验证") ||
+                        it.lowercase().contains("captcha")
+                }
+            ) {
+                throw IllegalStateException(
+                    "检测到验证码界面，已停下：请提示用户本人接管输入，不要代填验证码。",
+                )
+            }
+            return
+        }
+        if (operation !in setOf("tap", "long_press", "double_tap", "click_element")) return
+
+        // Resolve the target identity: coordinates -> smallest node;
+        // click_element without coordinates -> its own criteria.
+        var targetLabel = ""
+        var targetIdentity = ""
+        val scanTexts = mutableListOf<String>()
+        val scanIds = mutableListOf<String>()
+        var x = parameters.optDouble("x", -1.0)
+        var y = parameters.optDouble("y", -1.0)
+        if ((x < 0 || y < 0) && parameters.optString("bounds").isNotEmpty()) {
+            val numbers = Regex("-?\\d+").findAll(parameters.optString("bounds"))
+                .map { it.value.toDoubleOrNull() ?: 0.0 }.toList()
+            if (numbers.size >= 4) {
+                x = (numbers[0] + numbers[2]) / 2
+                y = (numbers[1] + numbers[3]) / 2
+            }
+        }
+        if (x >= 0 && y >= 0) {
+            class Hit(val area: Double, val text: String, val desc: String, val id: String)
+            val hits = mutableListOf<Hit>()
+            fun walk(node: JSONObject?) {
+                if (node == null || hits.size >= 200) return
+                val numbers = Regex("-?\\d+").findAll(node.optString("bounds"))
+                    .map { it.value.toDoubleOrNull() ?: 0.0 }.toList()
+                if (numbers.size >= 4 && x >= numbers[0] && x <= numbers[2] &&
+                    y >= numbers[1] && y <= numbers[3]
+                ) {
+                    val text = node.optString("text").trim()
+                    val desc = node.optString("contentDesc").trim()
+                    val id = node.optString("resourceId").trim()
+                    val area = (numbers[2] - numbers[0]) * (numbers[3] - numbers[1])
+                    if (area > 0 && (text.isNotEmpty() || desc.isNotEmpty() || id.isNotEmpty())) {
+                        hits.add(Hit(area, text, desc, id))
                     }
-                },
+                }
+                val children = node.optJSONArray("children") ?: return
+                for (index in 0 until children.length()) walk(children.optJSONObject(index))
+            }
+            walk(page.optJSONObject("uiElements"))
+            val target = hits.minByOrNull { it.area } ?: return
+            targetLabel = target.text.ifEmpty { target.desc }.ifEmpty { target.id }
+            targetIdentity = listOf(target.text, target.desc, target.id)
+                .joinToString("|").lowercase()
+            for (hit in hits) {
+                if (hit.area <= target.area * 4) {
+                    if (hit.text.isNotEmpty()) scanTexts.add(hit.text)
+                    if (hit.desc.isNotEmpty()) scanTexts.add(hit.desc)
+                    if (hit.id.isNotEmpty()) scanIds.add(hit.id)
+                }
+            }
+        } else {
+            val text = parameters.optString("text").trim()
+            val desc = parameters.optString("contentDesc").trim()
+            val id = parameters.optString("resourceId").trim()
+            if (text.isEmpty() && desc.isEmpty() && id.isEmpty()) return
+            targetLabel = text.ifEmpty { desc }.ifEmpty { id }
+            targetIdentity = listOf(text, desc, id).joinToString("|").lowercase()
+            if (text.isNotEmpty()) scanTexts.add(text)
+            if (desc.isNotEmpty()) scanTexts.add(desc)
+            if (id.isNotEmpty()) scanIds.add(id)
+        }
+
+        val idTokens = scanIds.flatMap { id ->
+            id.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        }.toSet()
+        val idJoined = scanIds.joinToString(" ").lowercase()
+        fun matches(words: List<String>, phrases: List<String>, tokens: Set<String>): Boolean =
+            scanTexts.any { text -> words.any { text.contains(it) } } ||
+                scanTexts.any { text ->
+                    val lower = text.lowercase()
+                    phrases.any { lower.contains(it) }
+                } ||
+                idTokens.any { it in tokens } ||
+                tokens.any { token -> token.contains('_') && idJoined.contains(token) }
+
+        val isLogin = matches(
+            listOf("登录", "验证码", "短信验证", "人机验证", "刷脸", "指纹验证"),
+            listOf("log in", "login", "captcha", "verification code"),
+            setOf("login", "captcha", "verify_code", "sms_code", "otp"),
+        )
+        if (isLogin) {
+            throw IllegalStateException(
+                "检测到登录/验证码入口「$targetLabel」，已停下：请提示用户本人接管，不要代操作登录。",
             )
+        }
+        val isSensitive = matches(
+            listOf(
+                "支付", "付款", "删除", "发送", "授权", "转账", "确认订单",
+                "立即购买", "下单", "注销", "解绑", "提现", "充值", "退款",
+                "提交订单", "确认提交", "购买", "订阅", "开通会员", "续费",
+                "扣款", "汇款", "免密支付", "扫码支付", "绑定银行卡",
+                "添加银行卡", "修改密码", "重置密码", "卸载", "清除数据",
+                "恢复出厂", "格式化", "始终允许", "发布",
+            ),
+            listOf(
+                "pay now", "payment", "checkout", "delete", "send", "authorize",
+                "transfer", "purchase", "place order", "confirm order",
+                "withdraw", "refund", "uninstall", "subscribe", "reset password",
+            ),
+            setOf(
+                "pay", "payment", "checkout", "delete", "remove", "send",
+                "authorize", "auth", "transfer", "purchase", "buy_now",
+                "place_order", "submit_order", "confirm_payment", "withdraw",
+                "refund", "unsubscribe", "cancel_subscription", "bank_card",
+                "reset_password", "uninstall", "erase", "factory_reset",
+                "grant_permission", "allow_always",
+            ),
+        )
+        if (!isSensitive) return
+
+        val packageName = page.optString("packageName")
+        val now = System.currentTimeMillis()
+        val confirmed = synchronized(this) {
+            val matchesPending = pendingConfirmSignature == signature &&
+                pendingConfirmTarget == targetIdentity &&
+                pendingConfirmPackage == packageName &&
+                now <= pendingConfirmExpiresAtMs
+            if (matchesPending) {
+                // Single-use: consume before allowing the tap through.
+                pendingConfirmSignature = null
+                pendingConfirmTarget = null
+                pendingConfirmPackage = null
+                pendingConfirmExpiresAtMs = 0L
+                true
+            } else {
+                pendingConfirmSignature = signature
+                pendingConfirmTarget = targetIdentity
+                pendingConfirmPackage = packageName
+                pendingConfirmExpiresAtMs = now + 600_000
+                false
+            }
+        }
+        if (confirmed) return
+        throw IllegalStateException(
+            "敏感操作确认：即将点击「$targetLabel」（应用 $packageName），已拦截且尚未执行。" +
+                "请先向用户说明要做什么并取得明确同意；同意后用完全相同的参数原样重试同一次点击" +
+                "（不要改坐标/目标，工具支持时可带 user_confirmed=true）。" +
+                "本次确认只对这一次点击有效、10分钟内过期；未经用户同意不得直接重试，" +
+                "用户不同意就停下汇报。",
+        )
+    }
+
+    /**
+     * After-action verification with polling: re-read the node tree
+     * after 350ms; if nothing changed yet, wait another 700ms and
+     * re-read once more (slow page transitions are not misreported as
+     * no-ops). Attaches a change summary so the model need not spend
+     * another round-trip, labels unverified success as possibly not
+     * effective, and stores the conclusion for injection into the
+     * next get_page_info. Snapshot reads copy display_id/window_id.
+     */
+    private fun addVerification(response: JSONObject, beforePage: JSONObject?, request: JSONObject) {
+        try {
+            val beforeTexts = beforePage?.let { pageTexts(it).toSet() } ?: emptySet()
+            val beforePkg = beforePage?.optString("packageName") ?: ""
+            var afterPage: JSONObject? = null
+            var added: List<String> = emptyList()
+            var removed: List<String> = emptyList()
+            var afterPkg = ""
+            var changed = false
+            var polls = 0
+            for (delayMs in listOf(350L, 700L)) {
+                Thread.sleep(delayMs)
+                polls += 1
+                afterPage = executeAutomationRaw(
+                    JSONObject().put("operation", "get_page_info")
+                        .put("parameters", snapshotParameters(request)),
+                )
+                val afterTexts = pageTexts(afterPage).toSet()
+                added = (afterTexts - beforeTexts).take(8)
+                removed = (beforeTexts - afterTexts).take(8)
+                afterPkg = afterPage.optString("packageName")
+                changed = added.isNotEmpty() || removed.isNotEmpty() ||
+                    (beforePkg.isNotEmpty() && beforePkg != afterPkg)
+                if (changed || beforePage == null) break
+            }
+            response.put("pageChanged", changed)
+            response.put("verificationPolls", polls)
+            val conclusion = when {
+                beforePage == null -> "操作已执行（无操作前快照，未做变化对比）"
+                !changed -> "操作已执行，但两次轮询（350ms+700ms）界面均无变化，可能未生效：请换方法或检查坐标/节点，不要假报成功"
+                else -> buildString {
+                    append("操作后界面已变化")
+                    if (beforePkg.isNotEmpty() && beforePkg != afterPkg) {
+                        append("；前台应用 $beforePkg → $afterPkg")
+                    }
+                    if (added.isNotEmpty()) append("；新出现：${added.joinToString("、")}")
+                    if (removed.isNotEmpty()) append("；消失：${removed.joinToString("、")}")
+                }
+            }
+            response.put("verification", conclusion)
+            synchronized(this) {
+                lastVerificationConclusion = conclusion
+                lastVerificationAtMs = System.currentTimeMillis()
+            }
         } catch (error: Exception) {
-            response.put(
-                "verification",
-                "操作已执行，验证读取失败（${error.message ?: error.javaClass.simpleName}），请自行读界面确认",
-            )
+            val conclusion =
+                "操作已执行，验证读取失败（${error.message ?: error.javaClass.simpleName}），请自行读界面确认"
+            response.put("verification", conclusion)
+            synchronized(this) {
+                lastVerificationConclusion = conclusion
+                lastVerificationAtMs = System.currentTimeMillis()
+            }
         }
     }
 
@@ -571,6 +888,7 @@ internal class AndroidUiServer(private val context: Context) {
             lastLaunchComponent = null
             lastLaunchResult = null
         }
+        clearCheckpoint()
         OperationOverlayService.hide(context, bringFront = false)
     }
 
@@ -581,6 +899,7 @@ internal class AndroidUiServer(private val context: Context) {
         liveServer()?.let { call(it, JSONObject().put("operation", "close_windows")) }
         lastLaunchComponent = null
         lastLaunchResult = null
+        clearCheckpoint()
         // Operation finished: hide the mini-window and return to chat.
         OperationOverlayService.hide(context, bringFront = true)
     }
@@ -708,11 +1027,28 @@ internal class AndroidUiServer(private val context: Context) {
         /** Operations safe to replay once after a dead-Binder reconnect. */
         private val READ_ONLY_OPERATIONS = setOf(
             "get_page_info", "list_windows", "list_displays", "get_window_frame",
+            "capture_screenshot",
         )
 
         /** Input operations that get snapshot/verify/danger checks. */
         private val INPUT_OPERATIONS = setOf(
-            "tap", "long_press", "swipe", "set_input_text", "press_key",
+            "tap", "long_press", "double_tap", "click_element", "swipe",
+            "set_input_text", "press_key",
+        )
+
+        /** Operations that end an automation run and clear the checkpoint. */
+        private val COMPLETE_OPERATIONS = setOf(
+            "complete_ui_operation", "close_windows", "close_package",
+        )
+
+        /** Parameters ignored by the normalized step signature. */
+        private val VOLATILE_PARAMETER_KEYS = setOf(
+            "user_confirmed", "timestamp", "request_id", "requestId",
+        )
+
+        /** Coordinate parameters rounded to 10px in the signature. */
+        private val COORDINATE_KEYS = setOf(
+            "x", "y", "start_x", "start_y", "end_x", "end_y",
         )
 
         @Volatile private var sharedInstance: AndroidUiServer? = null

@@ -6,12 +6,12 @@ import 'package:flutter/foundation.dart';
 const operitDebugVariant = kDebugMode;
 
 /// Identifies this application in Flutter surfaces and browser window titles.
-const operitAppDisplayName = operitDebugVariant ? 'Operit2 Debug' : 'Operit2';
+const operitAppDisplayName = operitDebugVariant ? 'Aperio Debug' : 'Aperio';
 
-/// Acceptance marker for the v2.1.5+71 round. Shown at the top-left of
+/// Acceptance marker for the v2.2.0+76 round. Shown at the top-left of
 /// the chat page and in Settings so the user can confirm the new build
 /// is installed: wake word goes straight into listening (no tap
 /// needed) and replies auto-read behind a Settings toggle.
 /// Keep in sync with pubspec.yaml version (tools/build_scripts/
 /// preflight_check.py enforces this before the full build starts).
-const operitBuildMarker = 'v2.1.9+75 暖色治愈·唤醒自愈·常驻光点';
+const operitBuildMarker = 'v2.2.0+76 Aperio·工作台·自动化增强';

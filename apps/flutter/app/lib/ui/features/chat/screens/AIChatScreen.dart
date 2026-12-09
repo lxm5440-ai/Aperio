@@ -60,6 +60,7 @@ import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../voice_input/CoreChatVoiceInput.dart';
 import '../viewmodel/ChatSelectionTransition.dart';
 import '../viewmodel/ChatViewModel.dart';
+import '../viewmodel/ModelFallbackController.dart';
 
 const String _packageAttachmentPrefix = 'package_attach:';
 const String _workspaceMentionAttachmentPrefix = 'workspace_mention:';
@@ -335,6 +336,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       );
 
   bool _loading = true;
+  bool _canvasOpen = false;
+  late final ModelFallbackController _modelFallback =
+      ModelFallbackController(clients: _viewModel.clients);
   final Set<String> _regeneratingChatIds = <String>{};
   core_proxy.InputProcessingState _inputProcessingState =
       core_proxy.InputProcessingState.idle();
@@ -2485,6 +2489,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _publishChatContentData();
     _scheduleScrollToBottom();
     _maybeSpeakVoiceReply();
+    _maybeModelFallback();
   }
 
   /// Applies a locally requested visual transition before routed Core state arrives.
@@ -2588,6 +2593,33 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _syncPendingQueueAfterSnapshot();
     _updateIncomingAttachmentReceiver();
     _maybeSpeakVoiceReply();
+    _maybeModelFallback();
+  }
+
+  /// Starts quota/rate-limit model fallback for a terminal error state.
+  /// Also called after message updates, in case the failed reply lands
+  /// after the error state; the controller dedupes repeated emissions.
+  void _maybeModelFallback() {
+    if (widget.embedded || !mounted) {
+      return;
+    }
+    if (!_inputProcessingState.isError) {
+      _modelFallback.noteNonError();
+      return;
+    }
+    final chatId = _currentChatId;
+    if (chatId == null || chatId.isEmpty) {
+      return;
+    }
+    unawaited(
+      _modelFallback.maybeFallback(
+        chatId: chatId,
+        errorText: '${_inputProcessingState.message} ${_errorMessage ?? ''}',
+        messages: List<ChatUiMessage>.of(_messages),
+        regenerate: _regenerateMessage,
+        toast: _showLocalToast,
+      ),
+    );
   }
 
   /// Clears the terminal error owned by the active chat-flow binding.
@@ -3539,6 +3571,13 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           hasBoundWorkspace: _currentWorkspacePath?.trim().isNotEmpty == true,
           onPressed: _toggleWorkspace,
         ),
+        IconButton(
+          icon: Icon(
+            _canvasOpen ? Icons.article : Icons.article_outlined,
+          ),
+          tooltip: 'Canvas 画布（查看最后一条回复）',
+          onPressed: _toggleCanvas,
+        ),
       ];
     }, owner: _topBarActionsOwner);
   }
@@ -3592,6 +3631,166 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Opens the side workspace for an external request from the active layout.
   void _openWorkspace() {
     _setWorkspaceOpen(true);
+  }
+
+  /// Last assistant reply text shown in Canvas, or empty when none exists.
+  String get _canvasText {
+    for (final message in _messages.reversed) {
+      if (message.sender == 'ai') {
+        return cleanMessageContent(message.displayText).trim();
+      }
+    }
+    return '';
+  }
+
+  /// Toggles Canvas: side panel on wide screens, bottom sheet on phones.
+  void _toggleCanvas() {
+    if (MediaQuery.sizeOf(context).width >= 900) {
+      setState(() => _canvasOpen = !_canvasOpen);
+      _updateTopBarActions();
+      return;
+    }
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetContext) => ValueListenableBuilder<_ChatContentData>(
+          valueListenable: _chatContentDataNotifier,
+          builder: (context, data, child) => SizedBox(
+            height: MediaQuery.sizeOf(sheetContext).height * 0.7,
+            child: _buildCanvasPanel(
+              onClose: () => Navigator.of(sheetContext).pop(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Canvas panel: selectable last-reply text with copy and edit actions.
+  /// Editing fills the composer draft (it does not rewrite the message).
+  Widget _buildCanvasPanel({VoidCallback? onClose}) {
+    final text = _canvasText;
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
+            child: Row(
+              children: <Widget>[
+                const Icon(Icons.article_outlined, size: 20),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Canvas',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.content_copy_outlined),
+                  tooltip: '复制全文',
+                  onPressed: text.isEmpty
+                      ? null
+                      : () {
+                          unawaited(
+                            Clipboard.setData(ClipboardData(text: text)),
+                          );
+                          _showLocalToast('已复制到剪贴板');
+                        },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  tooltip: '编辑并填入输入框',
+                  onPressed: text.isEmpty
+                      ? null
+                      : () => unawaited(
+                          _editCanvasText(text, onDone: onClose),
+                        ),
+                ),
+                if (onClose != null)
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: '关闭',
+                    onPressed: onClose,
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: SelectableText(
+                text.isEmpty ? '暂无 AI 回复' : text,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Edits Canvas text in a dialog, then fills the composer with the result.
+  Future<void> _editCanvasText(
+    String initial, {
+    VoidCallback? onDone,
+  }) async {
+    final controller = TextEditingController(text: initial);
+    final edited = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('编辑 Canvas 内容'),
+        content: SizedBox(
+          width: 560,
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 6,
+            maxLines: 14,
+            decoration: const InputDecoration(border: OutlineInputBorder()),
+          ),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () {
+              unawaited(
+                Clipboard.setData(ClipboardData(text: controller.text)),
+              );
+              Navigator.of(dialogContext).pop();
+              _showLocalToast('已复制到剪贴板');
+            },
+            child: const Text('仅复制'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text),
+            child: const Text('填入输入框'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (edited == null || !mounted) {
+      return;
+    }
+    _messageController.value = TextEditingValue(
+      text: edited,
+      selection: TextSelection.collapsed(offset: edited.length),
+    );
+    _saveCurrentInputDraft();
+    onDone?.call();
+    _inputFocusNode.requestFocus();
   }
 
   @override
@@ -3849,7 +4048,26 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           onToggleFavorite: _setMessageFavorite,
           acceptsSidebarRequests: !widget.embedded && _isCurrentMainScreen,
           child: Stack(
-            children: <Widget>[content, _buildWakeOverlay()],
+            children: <Widget>[
+              if (_canvasOpen && MediaQuery.sizeOf(context).width >= 900)
+                Row(
+                  children: <Widget>[
+                    Expanded(child: content),
+                    SizedBox(
+                      width: 380,
+                      child: _buildCanvasPanel(
+                        onClose: () {
+                          setState(() => _canvasOpen = false);
+                          _updateTopBarActions();
+                        },
+                      ),
+                    ),
+                  ],
+                )
+              else
+                content,
+              _buildWakeOverlay(),
+            ],
           ),
         );
       },

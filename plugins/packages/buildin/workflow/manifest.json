@@ -14,7 +14,7 @@
     "en": "Build automations from visual nodes: branches, tool calls, schedules and a log of every run."
   },
   "logo": "package_logo",
-  "enabled_by_default": false,
+  "enabled_by_default": true,
   "subpackages": [
     {
       "id": "workflow",

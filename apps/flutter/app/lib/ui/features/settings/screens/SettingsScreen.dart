@@ -132,6 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: SettingsCategoryList(
               selectedCategory: _wideSelectedCategory,
               onCategorySelected: _selectWideCategory,
+              showOverviewCards: false,
             ),
           ),
         ),

@@ -9,6 +9,7 @@ import '../../../../core/host/AppToastController.dart';
 import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import 'ChatToolPermissionPanel.dart';
+import 'QuickPhraseBar.dart';
 import '../../../../data/preferences/UserPreferencesManager.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../common/components/M3LoadingIndicator.dart';
@@ -356,31 +357,14 @@ class ChatScreenContent extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!isPreparingChatSwitch && !isMultiSelectMode)
-                  SizedBox(
-                    height: 40,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      children: <Widget>[
-                        for (final command in const <String>[
-                          '今天天气怎么样',
-                          '现在几点，电量多少',
-                          '定明天早上8点的闹钟',
-                          '打开计算器算123乘456',
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ActionChip(
-                              label: Text(command),
-                              onPressed: () {
-                                messageController.text = command;
-                                onSendMessage();
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
+                if (!isPreparingChatSwitch && !isMultiSelectMode && showInput)
+                  QuickPhraseBar(
+                    clients: viewModel.clients,
+                    messages: messages,
+                    onSend: (text) {
+                      messageController.text = text;
+                      onSendMessage();
+                    },
                   ),
                 if (!isPreparingChatSwitch && toolPermissionRequests.isNotEmpty)
                   Align(

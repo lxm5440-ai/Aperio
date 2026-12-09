@@ -16,8 +16,8 @@
         {
             "name": "usage_advice",
             "description": {
-                "zh": "先用 list_windows 发现系统窗口，再用 focus_window(window_id) 聚焦并选择目标。选择后 UI 树、截图和输入统一使用窗口左上角 (0,0) 坐标；Android 小窗使用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置。不传 ID 的 get_page_info 保持当前选择，传入 ID 会选择该窗口但不激活它。focus_window 不传 window_id 可取消选择，恢复主屏幕截图和屏幕坐标。app_launch 按设备配置打开原生小窗属于正常工作模式。树保留屏外节点；不可见或只露出边缘的元素须先滚动进入视口并重新读取，disabled 元素不能点击。根据文本、资源标识、内容描述或边界定位元素；用 index 选择同名元素，partialMatch 显式启用部分匹配。操作后读取页面确认实际变化。失效窗口、未授权或平台不支持时报告实际错误。UI 悬浮提示会穿透点击。完成或放弃操作后，调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示后再回复用户。",
-                "en": "Discover windows with list_windows and select one with focus_window(window_id). Trees, screenshots and input then share window-local coordinates with (0,0) at the top left; Android floating windows use their original virtual display. Window-list bounds only locate the physical preview. get_page_info without an ID retains selection; an explicit ID selects that window without activating it. Omit window_id from focus_window to clear selection and restore desktop capture and screen coordinates. Native floating app launches are normal. Scroll invisible or edge-clipped nodes into view and refresh the tree; disabled controls cannot be clicked. Select by text, ID, description or bounds; use index for duplicates and partialMatch for substrings. Inspect the page after input to confirm its effect. Report stale windows, permission and unsupported-platform errors. The indicator passes through input. Call complete_ui_operation after completing or abandoning UI operations, before replying."
+                "zh": "【操作手册】1) 先读后动：app_launch 后先 list_windows→focus_window→get_page_info，不要凭记忆点坐标；优先 click_element（text/resourceId/contentDesc），坐标 tap 只作兜底。2) 元素还没出现（加载/跳转中）用 wait_for_element 等它出现，不要反复 get_page_info 空转；元素在屏外或只露边缘用 scroll_to_element 滚进视口再点，disabled 元素不能点。3) click_element 无匹配时会返回相近候选（candidates）：改用候选的准确 text/resourceId，或 partialMatch=true，或先 wait/scroll，不要原样重试。4) 每步看返回的 verification/pageChanged：界面无变化=可能未生效，换方法或重新读界面，禁止假报成功；get_page_info 里以 [Operit验证]/[Operit检查点] 开头的提示节点是上一步结论与中断恢复检查点，先核对再继续，不要盲目重做。5) 敏感操作（支付/删除/发送/授权/转账等）会被拦截且尚未执行：必须先向用户说明并取得明确同意，同意后用完全相同的参数原样重试同一次点击（确认仅对这一次、10分钟有效）；未经同意不得直接重试，用户不同意就停下。登录/验证码界面停下请用户本人接管，不要代填。6) 同一步失败2次或同一动作界面无变化会被防打转拦截：停下汇报卡点，换方法，不要换个坐标继续撞。7) 窗口与坐标：focus_window(window_id) 选择目标后 UI 树/截图/输入共用窗口左上角(0,0)坐标，Android 小窗用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置；不传 ID 的 get_page_info 保持当前选择，传入 ID 选择该窗口但不激活；focus_window 不传 window_id 取消选择恢复主屏。app_launch 打开原生小窗是正常模式。树保留屏外节点。同名元素用 index 选择，partialMatch 显式启用部分匹配。失效窗口/未授权/平台不支持时报告实际错误。UI 悬浮提示会穿透点击。8) 完成或放弃后调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示，再回复用户。",
+                "en": "Playbook: 1) Read before acting: after app_launch use list_windows, focus_window, then get_page_info; prefer click_element (text/resourceId/contentDesc) over coordinate tap. 2) If an element has not appeared yet use wait_for_element instead of polling get_page_info; if it is offscreen or edge-clipped use scroll_to_element, then click; disabled controls cannot be clicked. 3) A click_element no-match returns near candidates: retry with a candidate's exact text/resourceId, partialMatch=true, or wait/scroll first; never retry unchanged. 4) Check verification/pageChanged after every step: no change means possibly ineffective - change approach, never claim false success. Hint nodes starting with [Operit验证]/[Operit检查点] carry the last verification conclusion and a resume checkpoint; reconcile before continuing. 5) Sensitive actions (pay/delete/send/authorize/transfer) are blocked before execution: explain to the user, get explicit consent, then retry the exact same click unchanged (single-use, 10-minute validity); never retry without consent. Stop for login/captcha and let the user take over. 6) Anti-loop blocks a step that failed twice or repeats with no screen change: report the blocker and change approach. 7) Coordinates: after focus_window(window_id), tree/screenshot/input share window-local (0,0) coordinates; Android floating windows use their original virtual display and window-list bounds only locate the preview. get_page_info without an ID retains selection; an explicit ID selects without activating; focus_window without window_id clears selection. Native floating launches are normal; the tree keeps offscreen nodes. Use index for duplicates and partialMatch for substrings. Report stale-window/permission/platform errors as-is. The indicator passes through input. 8) Call complete_ui_operation after completing or abandoning, before replying."
             },
             "parameters": [],
             "advice": true,
@@ -36,7 +36,13 @@
                 "en": "Finish this chat's UI automation. After the last active operation, close hosted windows, release screens, clear selection and dismiss the overlay. Await completion before replying to the user. Safe to repeat. Release is deferred while another chat is operating."
             },
             "parameters": [],
-            "display": { "label": { "zh": "完成 UI 操作", "en": "Complete UI operation" }, "icon": "check" }
+            "display": {
+                "label": {
+                    "zh": "完成 UI 操作",
+                    "en": "Complete UI operation"
+                },
+                "icon": "check"
+            }
         },
         {
             "name": "app_launch",
@@ -71,7 +77,13 @@
                 "en": "List native system windows with windowId, title, application, bounds, active, focused and minimized state."
             },
             "parameters": [],
-            "display": { "label": { "zh": "列出系统窗口", "en": "List system windows" }, "icon": "screen" }
+            "display": {
+                "label": {
+                    "zh": "列出系统窗口",
+                    "en": "List system windows"
+                },
+                "icon": "screen"
+            }
         },
         {
             "name": "focus_window",
@@ -79,9 +91,25 @@
                 "zh": "传入 list_windows 返回的 windowId 选择操作目标。Android 始终操作对应的原始虚拟屏幕，预览小窗最小化或缩放不影响读取、截图和输入，选择目标不会恢复或放大预览。Windows/macOS/Linux X11 在宿主预览小窗中显示原窗口，不抢占用户的前台工作。后续 UI 树、截图和输入共用窗口左上角 (0,0) 坐标。省略 window_id 可取消选择，恢复主屏幕截图和屏幕坐标。窗口失效时返回错误。",
                 "en": "Select a native windowId. Android operates on its original virtual display: minimizing or resizing the preview does not affect trees, screenshots or input, and selection preserves the preview size. Windows/macOS/Linux X11 show a host-owned preview without bringing the source in front of the user. Trees, screenshots and input then share window-local coordinates with (0,0) at the top left. Omit window_id to clear selection and return to desktop capture and screen coordinates. Stale targets fail."
             },
-            "parameters": [{ "name": "window_id", "type": "string", "required": false,
-                "description": { "zh": "系统窗口 ID；省略可取消窗口选择。", "en": "Native window ID; omit to clear selection." } }],
-            "display": { "label": { "zh": "聚焦系统窗口", "en": "Focus system window" }, "icon": "screen", "targetParameter": "window_id" }
+            "parameters": [
+                {
+                    "name": "window_id",
+                    "type": "string",
+                    "required": false,
+                    "description": {
+                        "zh": "系统窗口 ID；省略可取消窗口选择。",
+                        "en": "Native window ID; omit to clear selection."
+                    }
+                }
+            ],
+            "display": {
+                "label": {
+                    "zh": "聚焦系统窗口",
+                    "en": "Focus system window"
+                },
+                "icon": "screen",
+                "targetParameter": "window_id"
+            }
         },
         {
             "name": "get_page_info",
@@ -89,12 +117,179 @@
                 "zh": "读取完整无障碍树并返回有长度预算的精简摘要。传入 window_id 选择窗口，后续 UI 树、截图和输入共用窗口坐标；省略则保持选择，未选择时读取主屏活动界面并使用屏幕坐标。",
                 "en": "Read the complete accessibility tree and return a bounded summary. An explicit window_id selects that window for local tree, screenshot and input coordinates. Omit it to retain selection, or inspect the active main surface in screen coordinates when no window is selected."
             },
-            "parameters": [{ "name": "window_id", "type": "string", "required": false,
-                "description": { "zh": "系统窗口 ID；省略则保持当前选择。", "en": "Native window ID; omit to retain the current selection." } }],
+            "parameters": [
+                {
+                    "name": "window_id",
+                    "type": "string",
+                    "required": false,
+                    "description": {
+                        "zh": "系统窗口 ID；省略则保持当前选择。",
+                        "en": "Native window ID; omit to retain the current selection."
+                    }
+                }
+            ],
             "display": {
                 "label": {
                     "zh": "读取窗口 UI 树",
                     "en": "Read window UI tree"
+                },
+                "icon": "search"
+            }
+        },
+        {
+            "name": "wait_for_element",
+            "description": {
+                "zh": "等待元素出现：轮询当前窗口 UI 树直到匹配 text/resourceId/contentDesc/className 的元素出现或超时。加载/跳转后元素还没出来时用它，不要反复 get_page_info。超时返回相近候选。",
+                "en": "Wait for an element matching text/resourceId/contentDesc/className to appear in the current window, polling until timeout. Use after loads/transitions instead of repeated get_page_info. Returns near candidates on timeout."
+            },
+            "parameters": [
+                {
+                    "name": "text",
+                    "description": {
+                        "zh": "元素文本（与 resourceId/contentDesc/className 至少给一个）",
+                        "en": "Element text (give at least one of text/resourceId/contentDesc/className)."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "resourceId",
+                    "description": {
+                        "zh": "元素资源ID",
+                        "en": "Element resourceId."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "contentDesc",
+                    "description": {
+                        "zh": "无障碍内容描述",
+                        "en": "Accessibility content description."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "className",
+                    "description": {
+                        "zh": "元素类名",
+                        "en": "Element class name."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "partialMatch",
+                    "description": {
+                        "zh": "是否启用部分匹配，默认false",
+                        "en": "Enable partial match (default: false)."
+                    },
+                    "type": "boolean",
+                    "required": false
+                },
+                {
+                    "name": "timeout_ms",
+                    "description": {
+                        "zh": "最长等待毫秒，默认10000，上限30000",
+                        "en": "Max wait in ms, default 10000, capped at 30000."
+                    },
+                    "type": "number",
+                    "required": false
+                },
+                {
+                    "name": "interval_ms",
+                    "description": {
+                        "zh": "轮询间隔毫秒，默认500，下限250",
+                        "en": "Poll interval in ms, default 500, minimum 250."
+                    },
+                    "type": "number",
+                    "required": false
+                }
+            ],
+            "display": {
+                "label": {
+                    "zh": "等待元素出现",
+                    "en": "Wait for element"
+                },
+                "icon": "search"
+            }
+        },
+        {
+            "name": "scroll_to_element",
+            "description": {
+                "zh": "滚动查找元素：在当前窗口反复滑动并读取 UI 树，直到匹配元素完整进入视口或达到最大滑动次数/列表到底。元素在屏外时用它，返回后可直接 click_element。未找到返回相近候选。",
+                "en": "Scroll until an element matching the criteria is fully inside the viewport, or max scrolls / end of list is reached. Use for offscreen elements; click_element right after it is found. Returns near candidates when not found."
+            },
+            "parameters": [
+                {
+                    "name": "text",
+                    "description": {
+                        "zh": "元素文本（与 resourceId/contentDesc/className 至少给一个）",
+                        "en": "Element text (give at least one of text/resourceId/contentDesc/className)."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "resourceId",
+                    "description": {
+                        "zh": "元素资源ID",
+                        "en": "Element resourceId."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "contentDesc",
+                    "description": {
+                        "zh": "无障碍内容描述",
+                        "en": "Accessibility content description."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "className",
+                    "description": {
+                        "zh": "元素类名",
+                        "en": "Element class name."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "partialMatch",
+                    "description": {
+                        "zh": "是否启用部分匹配，默认false",
+                        "en": "Enable partial match (default: false)."
+                    },
+                    "type": "boolean",
+                    "required": false
+                },
+                {
+                    "name": "direction",
+                    "description": {
+                        "zh": "查找方向 down（默认，向下找）或 up",
+                        "en": "Search direction: down (default) or up."
+                    },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "max_scrolls",
+                    "description": {
+                        "zh": "最多滑动次数，默认6，上限12",
+                        "en": "Max swipes, default 6, capped at 12."
+                    },
+                    "type": "number",
+                    "required": false
+                }
+            ],
+            "display": {
+                "label": {
+                    "zh": "滚动查找元素",
+                    "en": "Scroll to element"
                 },
                 "icon": "search"
             }
@@ -219,8 +414,8 @@
         {
             "name": "click_element",
             "description": {
-                "zh": "按文本、资源标识、类名、内容描述或边界点击系统界面元素，至少提供一个定位条件。",
-                "en": "Click a system UI element by text, resource ID, class, content description or bounds; supply at least one criterion."
+                "zh": "按文本、资源标识、类名、内容描述或边界点击系统界面元素，至少提供一个定位条件。无匹配时返回相近候选 candidates 与改法提示，不要原样重试；敏感操作拦截时按提示先问用户再原样重试。",
+                "en": "Click a system UI element by text, resource ID, class, content description or bounds; supply at least one criterion. On no-match returns near candidates with a fix hint; on a sensitive-action block, ask the user first, then retry the exact same click."
             },
             "parameters": [
                 {
@@ -438,6 +633,17 @@ const UIAutomationTools = (() => {
         partialMatch?: boolean;
         bounds?: string;
     };
+    type UiNode = {
+        text?: string;
+        contentDesc?: string;
+        resourceId?: string;
+        className?: string;
+        bounds?: string;
+        isClickable?: boolean;
+        children?: UiNode[];
+    };
+    type WaitParams = ElementParams & { timeout_ms?: number; interval_ms?: number };
+    type ScrollParams = ElementParams & { direction?: string; max_scrolls?: number };
     type SwipeParams = {
         start_x: number;
         start_y: number;
@@ -474,6 +680,183 @@ const UIAutomationTools = (() => {
         };
     }
 
+
+    /** Flattens a UI tree (bounded) for element search. */
+    function flattenNodes(root: UiNode | undefined): UiNode[] {
+        const nodes: UiNode[] = [];
+        const stack: UiNode[] = root ? [root] : [];
+        while (stack.length > 0 && nodes.length < 4000) {
+            const node = stack.pop() as UiNode;
+            nodes.push(node);
+            const children = node.children ?? [];
+            for (let i = children.length - 1; i >= 0; i -= 1) stack.push(children[i]);
+        }
+        return nodes;
+    }
+
+    /** Parses '[left,top][right,bottom]' bounds, or null when absent. */
+    function parseBounds(bounds?: string): [number, number, number, number] | null {
+        if (!bounds) return null;
+        const numbers = bounds.match(/-?\d+/g)?.map(Number) ?? [];
+        return numbers.length >= 4 ? [numbers[0], numbers[1], numbers[2], numbers[3]] : null;
+    }
+
+    /** Whether a node satisfies every supplied criterion. */
+    function nodeMatches(node: UiNode, params: ElementParams): boolean {
+        const check = (value: string | undefined, criterion?: string): boolean => {
+            if (!criterion) return true;
+            if (!value) return false;
+            return params.partialMatch
+                ? value.toLowerCase().includes(criterion.toLowerCase())
+                : value === criterion;
+        };
+        return check(node.text, params.text)
+            && check(node.resourceId, params.resourceId)
+            && check(node.contentDesc, params.contentDesc)
+            && check(node.className, params.className);
+    }
+
+    /** Compact node summary returned to the model. */
+    function describeNode(node: UiNode): Record<string, unknown> {
+        const bounds = parseBounds(node.bounds);
+        return {
+            text: node.text ?? '', contentDesc: node.contentDesc ?? '',
+            resourceId: node.resourceId ?? '', className: node.className ?? '',
+            bounds: node.bounds ?? '', isClickable: node.isClickable ?? false,
+            center: bounds
+                ? { x: Math.round((bounds[0] + bounds[2]) / 2), y: Math.round((bounds[1] + bounds[3]) / 2) }
+                : null,
+        };
+    }
+
+    /** Near-miss candidates for a failed element search (top 8, unique). */
+    function elementCandidates(nodes: UiNode[], params: ElementParams): Record<string, unknown>[] {
+        const query = (params.text ?? params.contentDesc ?? params.resourceId ?? '').toLowerCase();
+        if (!query) return [];
+        const seen = new Set<string>();
+        const scored: { score: number; node: UiNode }[] = [];
+        for (const node of nodes) {
+            const fields = [node.text, node.contentDesc, node.resourceId]
+                .filter((value): value is string => !!value);
+            let score = 0;
+            for (const field of fields) {
+                const lower = field.toLowerCase();
+                if (lower.includes(query) || query.includes(lower)) score = Math.max(score, 3);
+                else if (query.length >= 2 && lower.includes(query.slice(0, 2))) score = Math.max(score, 2);
+                else if (query.length >= 1 && lower.includes(query.slice(0, 1))) score = Math.max(score, 1);
+            }
+            if (score === 0) continue;
+            const key = fields.join('|');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            scored.push({ score, node });
+        }
+        return scored.sort((a, b) => b.score - a.score).slice(0, 8)
+            .map(entry => describeNode(entry.node));
+    }
+
+    /** Reads the current page tree without changing window selection. */
+    async function currentNodes(): Promise<{ nodes: UiNode[]; root: UiNode | undefined; summary: string }> {
+        const page = await Tools.UI.getPageInfo();
+        const root = page.uiElements as UiNode | undefined;
+        return { nodes: flattenNodes(root), root, summary: String(page.summary ?? '') };
+    }
+
+    /** Validates that at least one element criterion was supplied. */
+    function requireCriteria(params: ElementParams): void {
+        if (!params.text && !params.resourceId && !params.contentDesc && !params.className) {
+            throw new Error('至少提供 text/resourceId/contentDesc/className 之一');
+        }
+    }
+
+    /** Polls the current window until the element appears or times out. */
+    async function wait_for_element(params: WaitParams): Promise<ToolResponse> {
+        requireCriteria(params);
+        const timeout = Math.min(Math.max(params.timeout_ms ?? 10000, 0), 30000);
+        const interval = Math.max(params.interval_ms ?? 500, 250);
+        const started = Date.now();
+        let attempts = 0;
+        let lastNodes: UiNode[] = [];
+        while (true) {
+            attempts += 1;
+            const { nodes } = await currentNodes();
+            lastNodes = nodes;
+            const found = nodes.filter(node => nodeMatches(node, params));
+            const index = params.index ?? 0;
+            if (found.length > index) {
+                return {
+                    success: true,
+                    message: `元素已出现（第${attempts}次轮询，等待${Date.now() - started}ms）`,
+                    data: { found: true, attempts, elapsedMs: Date.now() - started, matchCount: found.length, element: describeNode(found[index]) },
+                };
+            }
+            if (Date.now() - started >= timeout) break;
+            await Tools.System.sleep(interval);
+        }
+        return {
+            success: false,
+            message: `等待${timeout}ms后元素仍未出现。不要原样重试：检查候选改用准确 text/resourceId 或 partialMatch，或先 scroll_to_element 滚动查找。`,
+            data: { found: false, attempts, elapsedMs: Date.now() - started, candidates: elementCandidates(lastNodes, params) },
+        };
+    }
+
+    /** Swipes until the element is fully in the viewport or search ends. */
+    async function scroll_to_element(params: ScrollParams): Promise<ToolResponse> {
+        requireCriteria(params);
+        const maxScrolls = Math.min(Math.max(params.max_scrolls ?? 6, 0), 12);
+        const direction = params.direction === 'up' ? 'up' : 'down';
+        let scrolls = 0;
+        let unchanged = 0;
+        let lastSummary = '';
+        let lastNodes: UiNode[] = [];
+        while (true) {
+            const { nodes, root, summary } = await currentNodes();
+            lastNodes = nodes;
+            const viewport = parseBounds(root?.bounds);
+            const found = nodes.filter(node => nodeMatches(node, params));
+            const index = params.index ?? 0;
+            const node = found[index];
+            const bounds = node ? parseBounds(node.bounds) : null;
+            const visible = !!(node && bounds && viewport
+                && bounds[0] >= viewport[0] && bounds[2] <= viewport[2]
+                && bounds[1] >= viewport[1] && bounds[3] <= viewport[3]
+                && bounds[2] > bounds[0] && bounds[3] > bounds[1]);
+            if (node && (visible || !viewport || !bounds)) {
+                return {
+                    success: true,
+                    message: visible ? `元素已滚动进入视口（滑动${scrolls}次）` : '元素已在 UI 树中找到（无视口边界可核对，请先 get_page_info 确认可见再点）',
+                    data: { found: true, visible, scrolls, matchCount: found.length, element: describeNode(node) },
+                };
+            }
+            if (scrolls >= maxScrolls) break;
+            if (!viewport) throw new Error('读不到窗口边界，无法计算滑动坐标；先 get_page_info 确认窗口选择');
+            if (summary && summary === lastSummary) {
+                unchanged += 1;
+                if (unchanged >= 2) break;
+            } else {
+                unchanged = 0;
+            }
+            lastSummary = summary;
+            // Scroll toward the element when its position is known,
+            // otherwise keep searching in the requested direction.
+            const toward = node && bounds
+                ? (bounds[1] >= viewport[3] ? 'down' : 'up')
+                : direction;
+            const centerX = Math.round((viewport[0] + viewport[2]) / 2);
+            const height = viewport[3] - viewport[1];
+            const startY = Math.round(viewport[1] + height * (toward === 'down' ? 0.75 : 0.35));
+            const endY = Math.round(viewport[1] + height * (toward === 'down' ? 0.35 : 0.75));
+            await Tools.UI.swipe(centerX, startY, centerX, endY, 300);
+            scrolls += 1;
+            await Tools.System.sleep(450);
+        }
+        return {
+            success: false,
+            message: `滑动${scrolls}次后仍未找到完整可见的元素（可能已到列表尽头或条件不对）。检查候选改用准确 text/resourceId 或 partialMatch，或换方向再找，不要原样重试。`,
+            data: { found: false, scrolls, candidates: elementCandidates(lastNodes, params) },
+        };
+    }
+
     /** Captures and registers a screenshot through platform-neutral Host and VFS APIs. */
     async function get_page_screenshot_image(): Promise<ToolResponse> {
         const path = await toolCall('capture_screenshot', {});
@@ -505,10 +888,31 @@ const UIAutomationTools = (() => {
         return { success: true, message: '长按操作成功', data: result };
     }
 
-    /** Passes explicit element criteria to the common system UI selector. */
+    /**
+     * Passes explicit element criteria to the common system UI selector.
+     * On a no-match failure, attaches near candidates from the current
+     * tree so the model can correct its criteria instead of retrying
+     * unchanged. Sensitive-confirm/login blocks are rethrown untouched
+     * so their ask-the-user instruction is never obscured.
+     */
     async function click_element(params: ElementParams): Promise<ToolResponse> {
-        const result = await Tools.UI.clickElement(params);
-        return { success: true, message: '点击元素操作成功', data: result };
+        try {
+            const result = await Tools.UI.clickElement(params);
+            return { success: true, message: '点击元素操作成功', data: result };
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (/敏感|确认|验证码|登录|防打转/.test(message)) throw error;
+            try {
+                const { nodes } = await currentNodes();
+                return {
+                    success: false,
+                    message: `点击元素失败：${message}。不要原样重试：从 candidates 里改用准确 text/resourceId，或 partialMatch=true；元素未出现先 wait_for_element，在屏外先 scroll_to_element。`,
+                    data: { error: message, candidates: elementCandidates(nodes, params) },
+                };
+            } catch {
+                throw error;
+            }
+        }
     }
 
     /** Sets or clears the focused field or an explicitly addressed input element. */
@@ -583,6 +987,8 @@ const UIAutomationTools = (() => {
         list_windows: asTool(list_windows),
         focus_window: asTool(focus_window, true, params => params.window_id),
         get_page_info: asTool(get_page_info, true, params => params.window_id),
+        wait_for_element: asTool(wait_for_element),
+        scroll_to_element: asTool(scroll_to_element),
         app_launch: asTool(app_launch),
         get_page_screenshot_image: asTool(get_page_screenshot_image),
         tap: asTool(tap),
@@ -597,6 +1003,8 @@ const UIAutomationTools = (() => {
 })();
 
 exports.get_page_info = UIAutomationTools.get_page_info;
+exports.wait_for_element = UIAutomationTools.wait_for_element;
+exports.scroll_to_element = UIAutomationTools.scroll_to_element;
 exports.complete_ui_operation = UIAutomationTools.complete_ui_operation;
 exports.list_windows = UIAutomationTools.list_windows;
 exports.focus_window = UIAutomationTools.focus_window;
