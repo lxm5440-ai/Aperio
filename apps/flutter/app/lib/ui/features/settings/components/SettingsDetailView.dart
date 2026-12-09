@@ -13,6 +13,7 @@ import '../model/ModelSettingsPanel.dart';
 import '../local_models/LocalModelSettingsPanel.dart';
 import '../models/SettingsModels.dart';
 import '../profile/UserProfileSettingsPanel.dart';
+import '../tts/TtsSettingsPanel.dart';
 import '../tools/ToolSettingsPanel.dart';
 import '../workspace/WorkspaceSettingsPanel.dart';
 
@@ -21,11 +22,16 @@ class SettingsDetailView extends StatelessWidget {
     super.key,
     required this.category,
     required this.onOpenProfile,
+    this.anchor,
     this.showHeader = true,
     this.onProfileChanged,
   });
 
   final SettingsCategory category;
+
+  /// Section to scroll to inside [category]; only the global-behavior
+  /// panel currently defines anchors, other panels ignore it.
+  final SettingsAnchor? anchor;
   final VoidCallback onOpenProfile;
   final bool showHeader;
   final VoidCallback? onProfileChanged;
@@ -41,10 +47,14 @@ class SettingsDetailView extends StatelessWidget {
         SettingsCategory.model => const ModelSettingsPanel(),
         SettingsCategory.localModels => const LocalModelSettingsPanel(),
         SettingsCategory.usage => const UsageStatisticsDetailScreen(),
-        SettingsCategory.tts => const ModelSettingsPanel(),
+        // 语音与识别 has its own panel; it used to open the model page,
+        // which duplicated the TTS/STT sections embedded there.
+        SettingsCategory.tts => const TtsSettingsPanel(),
         SettingsCategory.tools => const ToolSettingsPanel(),
         SettingsCategory.workspace => const WorkspaceSettingsPanel(),
-        SettingsCategory.globalBehavior => const GlobalBehaviorSettingsPanel(),
+        SettingsCategory.globalBehavior => GlobalBehaviorSettingsPanel(
+          anchor: anchor,
+        ),
         SettingsCategory.appearance => const AppearanceSettingsPanel(),
         SettingsCategory.data => const DataSettingsPanel(),
         SettingsCategory.accessLinks => AccessLinksSettingsPanel(

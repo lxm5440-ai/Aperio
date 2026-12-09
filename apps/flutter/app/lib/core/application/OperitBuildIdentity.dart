@@ -8,10 +8,10 @@ const operitDebugVariant = kDebugMode;
 /// Identifies this application in Flutter surfaces and browser window titles.
 const operitAppDisplayName = operitDebugVariant ? 'Aperio Debug' : 'Aperio';
 
-/// Acceptance marker for the v2.2.5+81 round. Shown at the top-left of
+/// Acceptance marker for the v2.2.6+82 round. Shown at the top-left of
 /// the chat page and in Settings so the user can confirm the new build
-/// is installed: wake word goes straight into listening (no tap
-/// needed) and replies auto-read behind a Settings toggle.
+/// is installed: sidebar / bottom nav / workbench / feature center are
+/// fully deduplicated (全面去重).
 /// Keep in sync with pubspec.yaml version (tools/build_scripts/
 /// preflight_check.py enforces this before the full build starts).
-const operitBuildMarker = 'v2.2.5+81 Aperio·去重方卡';
+const operitBuildMarker = 'v2.2.6+82 Aperio·全面去重';

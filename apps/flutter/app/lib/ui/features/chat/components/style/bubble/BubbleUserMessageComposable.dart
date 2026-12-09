@@ -87,8 +87,9 @@ class _BubbleUserMessageComposableState
         parseResult.proxySenderName!.isNotEmpty;
     final backgroundColor = widget.backgroundColor;
     final textColor = widget.textColor;
+    // Canonical avatar field: identity.showAvatars (theme snapshot
+    // bubbleShowAvatar is legacy, no longer read).
     final shouldShowAvatar =
-        snapshot.bubbleShowAvatar ||
         AssistantIdentityStore.current.value.showAvatars;
     final resolvedDisplayName = isProxySender
         ? parseResult.proxySenderName!
@@ -632,8 +633,14 @@ class _MessageAvatar extends StatelessWidget {
       for (final pair in assistantAvatarPresetColors)
         <Color>[Color(pair[0]), Color(pair[1])],
     ];
-    // Custom identity image wins over the theme avatar image.
-    final customPath = identity.userAvatarImagePath;
+    // User avatar image lives in 个人资料 (theme customUserAvatarUri,
+    // passed in as imagePath). The identity path is legacy from when
+    // 全局行为 also had a picker: shown only until the user picks or
+    // clears an avatar in 个人资料, which clears the legacy path.
+    final customPath =
+        (avatarImagePath == null || avatarImagePath.isEmpty)
+        ? identity.userAvatarImagePath
+        : '';
     final hasCustomImage = !isProxySender && customPath.isNotEmpty;
     // Non-nullable local: ThemeAssetImage.storagePath is String, and the
     // hasCustomImage || ... boolean no longer promotes avatarImagePath.

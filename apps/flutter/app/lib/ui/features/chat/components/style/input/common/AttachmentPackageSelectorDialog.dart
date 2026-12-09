@@ -57,9 +57,21 @@ class _AttachmentPackageSelectorDialogState
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text(
-        l10n.attachmentPackageSelectTitle,
-        style: Theme.of(context).textTheme.titleMedium,
+      // Selection dialog: X only, no bottom 取消.
+      title: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              l10n.attachmentPackageSelectTitle,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
       ),
       content: SizedBox(
         width: 420,
@@ -149,12 +161,6 @@ class _AttachmentPackageSelectorDialogState
           },
         ),
       ),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(l10n.cancel),
-        ),
-      ],
     );
   }
 }

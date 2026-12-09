@@ -71,7 +71,7 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
   }
 
   Future<void> _load() async {
-    final config = await AppAccessStore.load();
+    var config = await AppAccessStore.load();
     List<InstalledAppEntry> apps = const <InstalledAppEntry>[];
     String? error;
     try {
@@ -94,6 +94,20 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
     } catch (_) {
       error = '读取已安装应用失败，点下方按钮重试。';
     }
+    // Seed the whitelist from what is currently allowed (restrict off
+    // only) so 功能中心 can turn 「仅允许已选」 on without this page
+    // owning the switch; while restrict is off, deniedApps still govern
+    // and this changes nothing observable.
+    if (!config.restrictToSelected &&
+        config.allowedApps.isEmpty &&
+        apps.isNotEmpty) {
+      config = config.copyWith(
+        allowedApps: apps
+            .where((app) => config.isAllowed(app.packageName))
+            .toList(growable: false),
+      );
+      await AppAccessStore.save(config);
+    }
     if (!mounted) return;
     setState(() {
       _config = config;
@@ -112,35 +126,26 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
       .where((app) => _config.isAllowed(app.packageName))
       .length;
 
+  /// Keeps [AppAccessConfig.allowedApps] and [AppAccessConfig.deniedApps]
+  /// in sync on every toggle. The 「仅允许已选」 switch itself lives in
+  /// 工作台 · 功能中心 (read-only status below), and it refuses to turn
+  /// on with an empty whitelist — so the whitelist must already reflect
+  /// the choices made here while restrict mode is still off.
   Future<void> _toggleApp(InstalledAppEntry app, bool allowed) async {
-    if (_config.restrictToSelected) {
-      final next = _config.allowedApps
-          .where((item) => item.packageName != app.packageName)
-          .toList();
-      if (allowed) next.add(app);
-      await _save(_config.copyWith(allowedApps: next));
+    final nextAllowed = _config.allowedApps
+        .where((item) => item.packageName != app.packageName)
+        .toList();
+    final nextDenied = _config.deniedApps
+        .where((item) => item.packageName != app.packageName)
+        .toList();
+    if (allowed) {
+      nextAllowed.add(app);
     } else {
-      final next = _config.deniedApps
-          .where((item) => item.packageName != app.packageName)
-          .toList();
-      if (!allowed) next.add(app);
-      await _save(_config.copyWith(deniedApps: next));
+      nextDenied.add(app);
     }
-  }
-
-  Future<void> _setRestrict(bool restrict) async {
-    if (restrict && _config.allowedApps.isEmpty) {
-      // Seed the whitelist with everything currently allowed so turning
-      // the master switch on does not suddenly block every app.
-      final seed = _apps
-          .where((app) => _config.isAllowed(app.packageName))
-          .toList(growable: false);
-      await _save(
-        _config.copyWith(restrictToSelected: true, allowedApps: seed),
-      );
-    } else {
-      await _save(_config.copyWith(restrictToSelected: restrict));
-    }
+    await _save(
+      _config.copyWith(allowedApps: nextAllowed, deniedApps: nextDenied),
+    );
   }
 
   Future<void> _quickSelect(String mode) async {
@@ -155,15 +160,13 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
             .where((app) => _commonPackages.contains(app.packageName))
             .toList(growable: false);
     }
-    if (_config.restrictToSelected) {
-      await _save(_config.copyWith(allowedApps: selected));
-    } else {
-      final selectedPackages = selected.map((app) => app.packageName).toSet();
-      final denied = _apps
-          .where((app) => !selectedPackages.contains(app.packageName))
-          .toList(growable: false);
-      await _save(_config.copyWith(deniedApps: denied));
-    }
+    final selectedPackages = selected.map((app) => app.packageName).toSet();
+    final denied = _apps
+        .where((app) => !selectedPackages.contains(app.packageName))
+        .toList(growable: false);
+    await _save(
+      _config.copyWith(allowedApps: selected, deniedApps: denied),
+    );
   }
 
   List<InstalledAppEntry> get _visibleApps {
@@ -213,18 +216,22 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
           '比如银行、支付类建议关掉。选择保存在本机，改完立刻生效。',
           style: TextStyle(color: scheme.onSurfaceVariant),
         ),
-        SwitchListTile(
+        // Read-only status: the switch lives in 工作台 · 功能中心;
+        // this page is where the per-app choices (the detail) are made.
+        ListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
           title: const Text('仅允许已选应用'),
           subtitle: Text(
             _config.restrictToSelected
-                ? '已开启：只有下面勾选的应用能被打开操作，其他一律拒绝。'
-                : '关闭时：除你手动关掉的应用外，其他都能用（和以前一样）。',
+                ? '已开启：只有下面勾选的应用能被打开操作，其他一律拒绝。开关在工作台 · 功能中心。'
+                : '未开启：除你手动关掉的应用外，其他都能用。先在下面选好应用，再去工作台 · 功能中心打开「仅允许已选」。',
           ),
-          value: _config.restrictToSelected,
-          onChanged: (value) => unawaited(_setRestrict(value)),
+          trailing: Chip(
+            label: Text(_config.restrictToSelected ? '已开' : '已关'),
+            visualDensity: VisualDensity.compact,
+          ),
         ),
         Row(
           children: <Widget>[

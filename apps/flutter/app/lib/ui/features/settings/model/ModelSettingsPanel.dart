@@ -26,7 +26,6 @@ import 'ModelConnectionTestCapabilities.dart';
 import 'ProviderLogo.dart';
 import 'ProviderPluginAuthDialog.dart';
 import 'ProviderTypePicker.dart';
-import '../tts/TtsSettingsPanel.dart';
 
 class ModelSettingsPanel extends StatefulWidget {
   const ModelSettingsPanel({super.key, GeneratedCoreProxyClients? clients})
@@ -274,14 +273,8 @@ class ModelSettingsPanelState extends State<ModelSettingsPanel>
                 ),
               ],
             ),
-            TtsProviderSection(
-              clients: widget.clients,
-              initiallyExpanded: false,
-            ),
-            SttProviderSection(
-              clients: widget.clients,
-              initiallyExpanded: false,
-            ),
+            // TTS/STT live in 设置 → 语音与识别 (TtsSettingsPanel);
+            // embedding them here too made two editors for one config.
             _SectionCard(
               title: l10n.settingsModelFunctionMappingsSection,
               icon: Icons.tune_outlined,

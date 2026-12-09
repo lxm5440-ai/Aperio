@@ -20,8 +20,10 @@ import '../settings/models/SettingsModels.dart';
 /// entries. Each remaining card shows the *real* state (read from the
 /// same stores the settings pages use) and toggles right on the card
 /// through load -> copyWith -> save, so nothing else in the identity
-/// file is touched; 专属助手 / Shizuku 测试 deep-link to the settings
-/// category where their detailed controls live.
+/// file is touched; 专属助手 / Shizuku 测试 deep-link with a
+/// [SettingsAnchor] so the settings page scrolls straight to the
+/// section where their detailed controls live, instead of dropping
+/// the user at the top of 全局行为 to hunt for them.
 class FeatureCenter extends StatefulWidget {
   const FeatureCenter({super.key});
 
@@ -41,9 +43,9 @@ class _FeatureCenterState extends State<FeatureCenter> {
     unawaited(AppAccessStore.load());
   }
 
-  void _openSettings(SettingsCategory category) {
+  void _openSettings(SettingsCategory category, {SettingsAnchor? anchor}) {
     final entry = ScreenRouteRegistry.toEntry(
-      screen: SettingsScreenRoute(category: category),
+      screen: SettingsScreenRoute(category: category, anchor: anchor),
     );
     AppRouterGateway.navigate(
       routeId: entry.routeId,
@@ -211,7 +213,10 @@ class _FeatureCenterState extends State<FeatureCenter> {
                 title: '专属助手',
                 subtitle: '「$assistantName」· 唤醒词「$wakeWord」',
                 status: identity.wakeEnabled ? '唤醒已开' : '唤醒已关',
-                onTap: () => _openSettings(SettingsCategory.globalBehavior),
+                onTap: () => _openSettings(
+                  SettingsCategory.globalBehavior,
+                  anchor: SettingsAnchor.assistant,
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -222,7 +227,10 @@ class _FeatureCenterState extends State<FeatureCenter> {
                 title: 'Shizuku 读界面测试',
                 subtitle: '免无障碍读按钮与坐标',
                 status: '去测试',
-                onTap: () => _openSettings(SettingsCategory.globalBehavior),
+                onTap: () => _openSettings(
+                  SettingsCategory.globalBehavior,
+                  anchor: SettingsAnchor.shizukuProbe,
+                ),
               ),
             ),
           ],

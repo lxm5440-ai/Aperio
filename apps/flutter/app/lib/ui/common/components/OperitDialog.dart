@@ -2,6 +2,14 @@
 
 import 'package:flutter/material.dart';
 
+/// Shared dialog shell.
+///
+/// Close-button convention (one way out per dialog):
+/// - selection dialogs: X only ([showCloseButton]), no bottom 取消/关闭;
+/// - edit dialogs: 取消 + 保存 actions, no X;
+/// - info dialogs: a single 关闭 action, no X.
+/// Functional actions (copy, save file, open manager, ...) may sit beside
+/// the single close affordance, but never duplicate it.
 class OperitDialogScaffold extends StatelessWidget {
   /// Creates the shared dialog shell with bounded or expanding content.
   const OperitDialogScaffold({

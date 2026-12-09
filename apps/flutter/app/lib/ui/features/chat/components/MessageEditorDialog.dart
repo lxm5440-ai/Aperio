@@ -128,9 +128,7 @@ class _MessageEditorDialogState extends State<MessageEditorDialog> {
           child: Text(_rawEditMode ? l10n.chatEditorVisual : l10n.chatPlainText),
         ),
       ],
-      showCloseButton: true,
-      closeButtonEnabled: !_submitting,
-      onClose: () => Navigator.of(context).pop(),
+      // Edit dialog: 取消 + 保存 only, no X close button.
       actions: <Widget>[
         TextButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),

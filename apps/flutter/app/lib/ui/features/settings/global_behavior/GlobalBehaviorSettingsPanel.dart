@@ -11,10 +11,65 @@ import '../../../theme/OperitGlassSurface.dart';
 import '../app_access/AppAccessSettingsCard.dart';
 import '../assistant_identity/AssistantIdentitySettingsCard.dart';
 import '../components/SettingsControlStyles.dart';
+import '../models/SettingsModels.dart';
 import 'AppLanguageControl.dart';
 
-class GlobalBehaviorSettingsPanel extends StatelessWidget {
-  const GlobalBehaviorSettingsPanel({super.key});
+class GlobalBehaviorSettingsPanel extends StatefulWidget {
+  const GlobalBehaviorSettingsPanel({super.key, this.anchor});
+
+  /// Deep-link anchor: scrolls to the 专属助手 section on open —
+  /// [SettingsAnchor.assistant] to its top, [SettingsAnchor.shizukuProbe]
+  /// to its bottom, where the Shizuku 读界面测试 card lives.
+  final SettingsAnchor? anchor;
+
+  @override
+  State<GlobalBehaviorSettingsPanel> createState() =>
+      _GlobalBehaviorSettingsPanelState();
+}
+
+class _GlobalBehaviorSettingsPanelState
+    extends State<GlobalBehaviorSettingsPanel> {
+  final GlobalKey _assistantSectionKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleAnchorScroll();
+  }
+
+  @override
+  void didUpdateWidget(covariant GlobalBehaviorSettingsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.anchor != widget.anchor) {
+      _scheduleAnchorScroll();
+    }
+  }
+
+  void _scheduleAnchorScroll() {
+    if (widget.anchor == null) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final targetContext = _assistantSectionKey.currentContext;
+      if (targetContext == null) {
+        return;
+      }
+      unawaited(
+        Scrollable.ensureVisible(
+          targetContext,
+          duration: const Duration(milliseconds: 350),
+          curve: Curves.easeOut,
+          // The probe card sits at the end of the 专属助手 section, so
+          // aligning the section's bottom with the viewport bottom puts
+          // it on screen; the assistant anchor aligns to the top.
+          alignment: widget.anchor == SettingsAnchor.shizukuProbe ? 1.0 : 0.0,
+        ),
+      );
+    });
+  }
 
   /// Builds application language and global chat behavior settings.
   @override
@@ -23,9 +78,10 @@ class GlobalBehaviorSettingsPanel extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
-        const _GlobalBehaviorSectionCard(
+        _GlobalBehaviorSectionCard(
+          key: _assistantSectionKey,
           title: '专属助手',
-          children: <Widget>[AssistantIdentitySettingsCard()],
+          children: const <Widget>[AssistantIdentitySettingsCard()],
         ),
         const _GlobalBehaviorSectionCard(
           title: '应用接入',
@@ -80,6 +136,7 @@ class _ChatScrollNavigatorSideControl extends StatelessWidget {
 
 class _GlobalBehaviorSectionCard extends StatelessWidget {
   const _GlobalBehaviorSectionCard({
+    super.key,
     required this.title,
     required this.children,
   });

@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/application/OperitBuildIdentity.dart';
 import 'AssistantIdentityStore.dart';
+import 'SamsungBatteryGuide.dart';
 import '../global_behavior/UiNodeProbeCard.dart';
 
 /// Manual in-app editor for the assistant's name, how it addresses the
@@ -30,16 +31,14 @@ class _AssistantIdentitySettingsCardState
   final _userAddressController = TextEditingController();
   final _wakeWordsController = TextEditingController();
   bool _wakeEnabled = false;
-  bool _backgroundWakeEnabled = false;
   int _wakeSensitivity = 1;
-  bool _showAvatars = true;
   int _aiAvatarStyle = 0;
   int _userAvatarStyle = 0;
   String _aiAvatarImagePath = '';
-  String _userAvatarImagePath = '';
-  bool _floatingWindowEnabled = true;
-  bool _autoReadReplies = true;
-  bool _floatingDotEnabled = false;
+  // 后台常驻唤醒 / 自动朗读 / 悬浮小光点 / 双头像 / 操作悬浮小窗 are
+  // switched in 工作台 · 功能中心 only; this card shows their live
+  // status read-only and keeps the detailed controls, so it holds no
+  // local copy that could go stale or overwrite a 功能中心 toggle.
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
@@ -66,16 +65,10 @@ class _AssistantIdentitySettingsCardState
       _userAddressController.text = identity.userAddressName;
       _wakeWordsController.text = identity.wakeWords.join('，');
       _wakeEnabled = identity.wakeEnabled;
-      _backgroundWakeEnabled = identity.backgroundWakeEnabled;
       _wakeSensitivity = identity.wakeSensitivity;
-      _showAvatars = identity.showAvatars;
       _aiAvatarStyle = identity.aiAvatarStyle;
       _userAvatarStyle = identity.userAvatarStyle;
       _aiAvatarImagePath = identity.aiAvatarImagePath;
-      _userAvatarImagePath = identity.userAvatarImagePath;
-      _floatingWindowEnabled = identity.floatingWindowEnabled;
-      _autoReadReplies = identity.autoReadReplies;
-      _floatingDotEnabled = identity.floatingDotEnabled;
       _loaded = true;
     });
   }
@@ -86,22 +79,21 @@ class _AssistantIdentitySettingsCardState
         .map((word) => word.trim())
         .where((word) => word.isNotEmpty)
         .toList(growable: false);
+    // copyWith on the current identity, not a fresh AssistantIdentity(...):
+    // fields this card does not edit (e.g. shizukuOnlyMode, toggled in
+    // 功能中心) must survive a save here instead of resetting to defaults.
     await AssistantIdentityStore.save(
-      AssistantIdentity(
+      AssistantIdentityStore.current.value.copyWith(
         assistantName: _assistantNameController.text.trim(),
         userAddressName: _userAddressController.text.trim(),
         wakeWords: wakeWords,
         wakeEnabled: _wakeEnabled,
-        backgroundWakeEnabled: _backgroundWakeEnabled,
         wakeSensitivity: _wakeSensitivity,
-        showAvatars: _showAvatars,
         aiAvatarStyle: _aiAvatarStyle,
         userAvatarStyle: _userAvatarStyle,
         aiAvatarImagePath: _aiAvatarImagePath,
-        userAvatarImagePath: _userAvatarImagePath,
-        floatingWindowEnabled: _floatingWindowEnabled,
-        autoReadReplies: _autoReadReplies,
-        floatingDotEnabled: _floatingDotEnabled,
+        // 功能中心-owned switches and the legacy userAvatarImagePath
+        // are intentionally absent: copyWith keeps the current values.
       ),
     );
     if (!mounted) return;
@@ -114,8 +106,10 @@ class _AssistantIdentitySettingsCardState
   }
 
   /// Picks a gallery image, copies it into app documents (so it survives
-  /// gallery cleanup) and saves it as the AI or user custom avatar.
-  Future<void> _pickAvatarImage({required bool isAi}) async {
+  /// gallery cleanup) and saves it as the AI custom avatar. The user
+  /// avatar image has exactly one home — 设置 → 个人资料
+  /// (theme customUserAvatarUri) — so it is not picked here anymore.
+  Future<void> _pickAvatarImage() async {
     try {
       final file = await ImagePickerPlatform.instance.getImageFromSource(
         source: ImageSource.gallery,
@@ -124,18 +118,12 @@ class _AssistantIdentitySettingsCardState
       final docs = await getApplicationDocumentsDirectory();
       // Timestamped name so Image.file cache never shows the old pick.
       final target = File(
-        '${docs.path}/${isAi ? 'avatar_ai_custom' : 'avatar_user_custom'}'
+        '${docs.path}/avatar_ai_custom'
         '_${DateTime.now().millisecondsSinceEpoch}.img',
       );
       await target.writeAsBytes(await file.readAsBytes(), flush: true);
       if (!mounted) return;
-      setState(() {
-        if (isAi) {
-          _aiAvatarImagePath = target.path;
-        } else {
-          _userAvatarImagePath = target.path;
-        }
-      });
+      setState(() => _aiAvatarImagePath = target.path);
       await _save();
     } catch (_) {
       if (!mounted) return;
@@ -145,14 +133,8 @@ class _AssistantIdentitySettingsCardState
     }
   }
 
-  void _clearAvatarImage({required bool isAi}) {
-    setState(() {
-      if (isAi) {
-        _aiAvatarImagePath = '';
-      } else {
-        _userAvatarImagePath = '';
-      }
-    });
+  void _clearAvatarImage() {
+    setState(() => _aiAvatarImagePath = '');
     unawaited(_save());
   }
 
@@ -161,7 +143,7 @@ class _AssistantIdentitySettingsCardState
     required String label,
     required int style,
     required String imagePath,
-    required bool isAi,
+    required bool allowCustomImage,
     required ValueChanged<int> onStyleChanged,
   }) {
     return Padding(
@@ -211,29 +193,59 @@ class _AssistantIdentitySettingsCardState
                   onSelected: _loaded
                       ? (_) {
                           onStyleChanged(i);
-                          _clearAvatarImage(isAi: isAi);
+                          if (allowCustomImage) _clearAvatarImage();
                         }
                       : null,
                 ),
-              ActionChip(
-                avatar: const Icon(Icons.photo_library_outlined, size: 16),
-                label: Text(imagePath.isEmpty ? '自定义图片' : '换一张图'),
-                onPressed: _loaded
-                    ? () => unawaited(_pickAvatarImage(isAi: isAi))
-                    : null,
-              ),
-              if (imagePath.isNotEmpty)
+              if (allowCustomImage) ...<Widget>[
                 ActionChip(
-                  avatar: const Icon(Icons.clear_rounded, size: 16),
-                  label: const Text('用预设'),
+                  avatar: const Icon(Icons.photo_library_outlined, size: 16),
+                  label: Text(imagePath.isEmpty ? '自定义图片' : '换一张图'),
                   onPressed: _loaded
-                      ? () => _clearAvatarImage(isAi: isAi)
+                      ? () => unawaited(_pickAvatarImage())
                       : null,
                 ),
+                if (imagePath.isNotEmpty)
+                  ActionChip(
+                    avatar: const Icon(Icons.clear_rounded, size: 16),
+                    label: const Text('用预设'),
+                    onPressed: _loaded ? _clearAvatarImage : null,
+                  ),
+              ],
             ],
           ),
         ],
       ),
+    );
+  }
+
+  /// Status row for a switch owned by 工作台 · 功能中心: live state
+  /// from the store, no second toggle here; the detailed controls for
+  /// the feature stay on this card around the row.
+  Widget _featureCenterRow({
+    required String title,
+    required String subtitle,
+    required bool Function(AssistantIdentity identity) select,
+  }) {
+    return ValueListenableBuilder<AssistantIdentity>(
+      valueListenable: AssistantIdentityStore.current,
+      builder: (context, identity, _) {
+        final on = select(identity);
+        return ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+          ),
+          subtitle: Text('$subtitle\n开关在工作台 · 功能中心，这里只看状态、调细节。'),
+          trailing: Chip(
+            label: Text(on ? '已开' : '已关'),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
+      },
     );
   }
 
@@ -376,52 +388,23 @@ class _AssistantIdentitySettingsCardState
                 }
               : null,
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('后台常驻唤醒（实验）', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-          subtitle: const Text(
-            '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
-            '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后重新打开开关生效。'
-            '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
-            '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
-          ),
-          value: _backgroundWakeEnabled,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _backgroundWakeEnabled = value);
-                  unawaited(_save());
-                  unawaited(
-                    _assistantChannel
-                        .invokeMethod<bool>(
-                          value
-                              ? 'startBackgroundWake'
-                              : 'stopBackgroundWake',
-                        )
-                        .catchError((Object _) => false),
-                  );
-                }
-              : null,
+        _featureCenterRow(
+          title: '后台常驻唤醒（实验）',
+          subtitle:
+              '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
+              '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后去功能中心关开一次生效。'
+              '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
+              '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
+          select: (identity) => identity.backgroundWakeEnabled,
         ),
 
         _sectionHeader('语音与悬浮'),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('自动朗读回答', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-          subtitle: const Text(
-            '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
-            '关掉则只显示文字，想听时点回答旁的朗读按钮。',
-          ),
-          value: _autoReadReplies,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _autoReadReplies = value);
-                  unawaited(_save());
-                }
-              : null,
+        _featureCenterRow(
+          title: '自动朗读回答',
+          subtitle:
+              '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
+              '关掉则只显示文字，想听时点回答旁的朗读按钮。朗读声音在设置 → 语音与识别里换。',
+          select: (identity) => identity.autoReadReplies,
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
@@ -446,29 +429,12 @@ class _AssistantIdentitySettingsCardState
             ],
           ),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('悬浮小光点', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-          subtitle: const Text(
-            '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
-            '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
-          ),
-          value: _floatingDotEnabled,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _floatingDotEnabled = value);
-                  unawaited(_save());
-                  unawaited(
-                    _assistantChannel
-                        .invokeMethod<bool>(
-                          value ? 'showFloatingDot' : 'hideFloatingDot',
-                        )
-                        .catchError((Object _) => false),
-                  );
-                }
-              : null,
+        _featureCenterRow(
+          title: '悬浮小光点',
+          subtitle:
+              '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
+              '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
+          select: (identity) => identity.floatingDotEnabled,
         ),
         Align(
           alignment: Alignment.centerLeft,
@@ -485,6 +451,20 @@ class _AssistantIdentitySettingsCardState
                     : null,
                 icon: const Icon(Icons.battery_saver_outlined),
                 label: const Text('电池不受限制设置'),
+              ),
+              TextButton.icon(
+                onPressed: _loaded
+                    ? () => unawaited(
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  const SamsungBatteryGuidePage(),
+                            ),
+                          ),
+                        )
+                    : null,
+                icon: const Icon(Icons.phone_android_outlined),
+                label: const Text('三星白名单引导'),
               ),
               TextButton.icon(
                 onPressed: _loaded
@@ -525,56 +505,42 @@ class _AssistantIdentitySettingsCardState
             ],
           ),
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('微信式双头像'),
-          subtitle: const Text(
-            'AI 头像在左、你的头像在右，像微信聊天一样；点 AI 头像开始/结束语音。关掉则隐藏头像和悬浮虚拟形象。',
-          ),
-          value: _showAvatars,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _showAvatars = value);
-                  unawaited(_save());
-                }
-              : null,
+        _featureCenterRow(
+          title: '微信式双头像',
+          subtitle:
+              'AI 头像在左、你的头像在右，像微信聊天一样；点 AI 头像开始/结束语音。'
+              '关掉则隐藏消息头像和悬浮虚拟形象（与外观 → 显示消息头像是同一个开关）。',
+          select: (identity) => identity.showAvatars,
         ),
-        if (_showAvatars) ...<Widget>[
-          _avatarPicker(
-            label: 'AI 头像 / 虚拟形象',
-            style: _aiAvatarStyle,
-            imagePath: _aiAvatarImagePath,
-            isAi: true,
-            onStyleChanged: (value) =>
-                setState(() => _aiAvatarStyle = value),
+        // Detail stays editable even while the switch is off, so the
+        // look can be prepared before turning it on in 功能中心.
+        _avatarPicker(
+          label: 'AI 头像 / 虚拟形象',
+          style: _aiAvatarStyle,
+          imagePath: _aiAvatarImagePath,
+          allowCustomImage: true,
+          onStyleChanged: (value) => setState(() => _aiAvatarStyle = value),
+        ),
+        _avatarPicker(
+          label: '我的头像底色（没设图片时）',
+          style: _userAvatarStyle,
+          imagePath: '',
+          allowCustomImage: false,
+          onStyleChanged: (value) => setState(() => _userAvatarStyle = value),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 8),
+          child: Text(
+            '我的头像图片只在设置 → 个人资料里换，这里只选没图片时的底色。',
+            style: TextStyle(fontSize: 12.5),
           ),
-          _avatarPicker(
-            label: '我的头像',
-            style: _userAvatarStyle,
-            imagePath: _userAvatarImagePath,
-            isAi: false,
-            onStyleChanged: (value) =>
-                setState(() => _userAvatarStyle = value),
-          ),
-        ],
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('操作悬浮小窗'),
-          subtitle: const Text(
-            '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
-            '需要先给悬浮窗权限；三星还要把电池设为不受限制，否则小窗可能被杀。没权限时降级为只在应用内显示状态，不会卡死。',
-          ),
-          value: _floatingWindowEnabled,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _floatingWindowEnabled = value);
-                  unawaited(_save());
-                }
-              : null,
+        ),
+        _featureCenterRow(
+          title: '操作悬浮小窗',
+          subtitle:
+              '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
+              '需要先给悬浮窗权限；三星还要把电池设为不受限制，否则小窗可能被杀。没权限时降级为只在应用内显示状态，不会卡死。',
+          select: (identity) => identity.floatingWindowEnabled,
         ),
         Align(
           alignment: Alignment.centerLeft,

@@ -10,6 +10,63 @@ import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 
 const String _systemTtsProviderType = 'SYSTEM_TTS';
+
+/// Reduces a chat reply to plain speakable text: Markdown structure,
+/// links, images, HTML and fenced code are removed (inline code keeps its
+/// words), so TTS never reads out symbols, URLs or source code.
+String cleanTextForSpeech(String raw) {
+  var text = raw;
+  // Fenced code blocks: drop entirely, they are not speakable prose.
+  text = text.replaceAll(RegExp(r'```[\s\S]*?```'), '\n');
+  text = text.replaceAll(RegExp(r'~~~[\s\S]*?~~~'), '\n');
+  // Images keep alt text; links keep their label.
+  text = text.replaceAllMapped(
+    RegExp(r'!\[([^\]]*)\]\([^)]*\)'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'\[([^\]]+)\]\([^)]*\)'),
+    (m) => m.group(1) ?? '',
+  );
+  // Bare URLs and email-like tokens.
+  text = text.replaceAll(RegExp(r'https?://\S+|www\.\S+'), '');
+  // HTML tags.
+  text = text.replaceAll(RegExp(r'<[^>]+>'), '');
+  // Inline code keeps its content.
+  text = text.replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m.group(1) ?? '');
+  // Table separator rows, then remaining pipes become pauses.
+  text = text.replaceAll(RegExp(r'^\s*\|[\s:|-]+\|\s*$', multiLine: true), '');
+  text = text.replaceAll('|', '，');
+  // Line-leading Markdown: headings, quotes, list markers, rules.
+  text = text.replaceAll(
+    RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true),
+    '',
+  );
+  text = text.replaceAll(RegExp(r'^\s*>\s?', multiLine: true), '');
+  text = text.replaceAll(
+    RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+', multiLine: true),
+    '',
+  );
+  text = text.replaceAll(RegExp(r'^\s*(?:-{3,}|\*{3,}|_{3,})\s*$', multiLine: true), '');
+  // Emphasis / strikethrough markers and footnote-style references.
+  text = text.replaceAll(RegExp(r'(\*\*|__|~~|\*)'), '');
+  text = text.replaceAll(RegExp(r'\[\d+\]'), '');
+  // Pictographs / dingbats TTS would name out loud.
+  text = text.replaceAll(
+    RegExp(
+      '[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]',
+      unicode: true,
+    ),
+    '',
+  );
+  // Collapse whitespace; blank lines become a sentence pause.
+  text = text.replaceAll(RegExp(r'[ \t]+'), ' ');
+  text = text.replaceAll(RegExp(r'\n{2,}'), '。\n');
+  text = text.replaceAll(RegExp(r'\s*\n\s*'), ' ');
+  text = text.replaceAll(RegExp(r'。{2,}'), '。');
+  return text.trim();
+}
+
 const Duration _hostSpeechPollInterval = Duration(milliseconds: 240);
 
 enum TtsPlaybackPhase { idle, preparing, playing, paused, stopped, error }
@@ -99,7 +156,8 @@ class TtsPlaybackController extends ChangeNotifier {
     required String text,
     bool interrupt = true,
   }) async {
-    if (chatId.trim().isEmpty || variantIndex < 0 || text.trim().isEmpty) {
+    final speakable = cleanTextForSpeech(text);
+    if (chatId.trim().isEmpty || variantIndex < 0 || speakable.isEmpty) {
       throw ArgumentError(
         'Message speech requires a chat, selected variant, and text.',
       );
@@ -116,7 +174,7 @@ class TtsPlaybackController extends ChangeNotifier {
           messageTimestamp: messageTimestamp,
           variantIndex: variantIndex,
         ),
-        text: text,
+        text: speakable,
         generation: _generation,
       ),
     );
@@ -130,7 +188,8 @@ class TtsPlaybackController extends ChangeNotifier {
     required String title,
     bool interrupt = true,
   }) async {
-    if (ttsConfigId.trim().isEmpty || text.trim().isEmpty) {
+    final speakable = cleanTextForSpeech(text);
+    if (ttsConfigId.trim().isEmpty || speakable.isEmpty) {
       throw ArgumentError(
         'Configured speech requires a nonblank voice ID and text.',
       );
@@ -143,7 +202,7 @@ class TtsPlaybackController extends ChangeNotifier {
       _TtsPlaybackRequest(
         bridge: bridge,
         source: _ConfigTtsSource(ttsConfigId: ttsConfigId, title: title),
-        text: text,
+        text: speakable,
         generation: _generation,
       ),
     );

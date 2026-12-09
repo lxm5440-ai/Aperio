@@ -258,9 +258,10 @@ class _QuickPhraseBarState extends State<QuickPhraseBar> {
                   ),
                   child: const Text('恢复默认'),
                 ),
+                // Changes apply immediately; single 关闭 to leave.
                 FilledButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('完成'),
+                  child: const Text('关闭'),
                 ),
               ],
             );
@@ -325,12 +326,9 @@ class _QuickPhraseBarState extends State<QuickPhraseBar> {
           for (final phrase in _phrases)
             Padding(
               padding: const EdgeInsets.only(right: 8),
-              child: GestureDetector(
-                onLongPress: _loaded ? _showManageDialog : null,
-                child: ActionChip(
-                  label: Text(phrase),
-                  onPressed: () => widget.onSend(phrase),
-                ),
+              child: ActionChip(
+                label: Text(phrase),
+                onPressed: () => widget.onSend(phrase),
               ),
             ),
           for (final suggestion in recommendations)
@@ -344,7 +342,7 @@ class _QuickPhraseBarState extends State<QuickPhraseBar> {
             ),
           IconButton(
             icon: const Icon(Icons.tune, size: 20),
-            tooltip: '管理快捷词条（长按词条也可）',
+            tooltip: '管理快捷词条',
             visualDensity: VisualDensity.compact,
             onPressed: _loaded ? _showManageDialog : null,
           ),

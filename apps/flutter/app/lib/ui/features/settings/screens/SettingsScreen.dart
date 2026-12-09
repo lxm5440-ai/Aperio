@@ -17,9 +17,12 @@ import '../components/SettingsLayoutMetrics.dart';
 import '../models/SettingsModels.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, this.initialCategory});
+  const SettingsScreen({super.key, this.initialCategory, this.initialAnchor});
 
   final SettingsCategory? initialCategory;
+
+  /// Section inside [initialCategory] to scroll to on open, if any.
+  final SettingsAnchor? initialAnchor;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -47,7 +50,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialCategory != widget.initialCategory) {
+    if (oldWidget.initialCategory != widget.initialCategory ||
+        oldWidget.initialAnchor != widget.initialAnchor) {
       _phoneSelectedCategory = widget.initialCategory;
       _wideSelectedCategory = widget.initialCategory ?? _wideSelectedCategory;
       _syncTopBarTitle();
@@ -90,6 +94,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         return SettingsDetailView(
           category: selectedCategory,
+          anchor: selectedCategory == widget.initialCategory
+              ? widget.initialAnchor
+              : null,
           onOpenProfile: () => _openPhoneCategory(SettingsCategory.profile),
         );
       },
@@ -161,6 +168,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: SettingsDetailView(
               key: ValueKey<SettingsCategory>(_wideSelectedCategory),
               category: _wideSelectedCategory,
+              anchor: _wideSelectedCategory == widget.initialCategory
+                  ? widget.initialAnchor
+                  : null,
               onOpenProfile: () =>
                   _selectWideCategory(SettingsCategory.profile),
             ),

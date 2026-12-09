@@ -15,6 +15,7 @@ import '../../../theme/OperitTheme.dart';
 import '../../../theme/OperitThemeAssets.dart';
 import '../../packages/components/StoreVisuals.dart';
 import '../../packages/screens/GitHubOAuthLoginDialog.dart';
+import '../assistant_identity/AssistantIdentityStore.dart';
 import 'UserProfileSummaryTile.dart';
 
 enum _IdentityAction { rename, chooseAvatar, clearAvatar, delete }
@@ -300,6 +301,7 @@ class _UserProfileSettingsPanelState extends State<UserProfileSettingsPanel> {
       await OperitTheme.of(context).saveActiveThemeUserAvatarSettings(
         customUserAvatarUri: imported.storagePath,
       );
+      await _clearLegacyIdentityAvatar();
       widget.onProfileChanged?.call();
     } catch (error, stackTrace) {
       _showError(error, stackTrace);
@@ -312,9 +314,21 @@ class _UserProfileSettingsPanelState extends State<UserProfileSettingsPanel> {
       await OperitTheme.of(
         context,
       ).saveActiveThemeUserAvatarSettings(customUserAvatarUri: '');
+      await _clearLegacyIdentityAvatar();
       widget.onProfileChanged?.call();
     } catch (error, stackTrace) {
       _showError(error, stackTrace);
+    }
+  }
+
+  /// Drops the legacy 全局行为 user-avatar path once the avatar is
+  /// managed here, so 个人资料 is the only user-avatar image home.
+  Future<void> _clearLegacyIdentityAvatar() async {
+    final identity = await AssistantIdentityStore.load();
+    if (identity.userAvatarImagePath.isNotEmpty) {
+      await AssistantIdentityStore.save(
+        identity.copyWith(userAvatarImagePath: ''),
+      );
     }
   }
 

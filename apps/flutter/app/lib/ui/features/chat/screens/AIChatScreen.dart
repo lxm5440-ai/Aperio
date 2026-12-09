@@ -316,6 +316,23 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Only AI messages newer than this timestamp may be spoken as the reply.
   int _voiceReplyAfterTimestamp = 0;
 
+  /// Floating voice-window session (wake hit / dot long-press / mini
+  /// 说话): listen -> transcript -> thinking -> spoken reply all render
+  /// in the overlay, the full-screen app is never brought forward.
+  bool _voiceOverlayActive = false;
+  bool _voiceOverlayAwaitingReply = false;
+  bool _voiceOverlaySpoke = false;
+  String? _voiceOverlayReplyText;
+  String _lastVoiceOverlayPush = '';
+  Timer? _voiceOverlayLevelTimer;
+  Timer? _voiceOverlayDeadlineTimer;
+  bool _voiceOverlayCancelled = false;
+  DateTime? _voiceOverlayReplyAt;
+
+  /// Wake session running in-app (no overlay): still report done so
+  /// the wake service re-arms instead of staying stopped forever.
+  bool _wakeDonePending = false;
+
   late final ChatVoiceInputSession _voiceInput = ChatVoiceInputSession(
     core: CoreChatVoiceInput(_viewModel.clients.servicesSttRecognitionService),
     selectedConfigId: () =>
@@ -515,6 +532,10 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _workspacesSubscription?.cancel();
     unawaited(_chatUiCatalogSubscription?.cancel());
     PluginHotReload.revision.removeListener(_requestChatUiContextRefresh);
+    _voiceInput.removeListener(_pushVoiceOverlayState);
+    TtsPlaybackController.instance.removeListener(_pushVoiceOverlayState);
+    _voiceOverlayLevelTimer?.cancel();
+    _voiceOverlayDeadlineTimer?.cancel();
     _voiceInput.dispose();
     _topBarController?.clearActions(owner: _topBarActionsOwner);
     _topBarController?.clearTitleContent(owner: _topBarTitleOwner);
@@ -2831,6 +2852,11 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// the wake word keeps listening for the actual command. Manual mic use
   /// without the wake word still sends normally.
   Future<void> _commitVoiceTranscriptWithWakeWord(String rawText) async {
+    if (_voiceOverlayCancelled) {
+      // 取消 tapped while recognition was finishing: drop the result.
+      _voiceOverlayCancelled = false;
+      return;
+    }
     var text = rawText;
     try {
       final identity = await AssistantIdentityStore.load();
@@ -2855,7 +2881,16 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       // Identity config must never block sending a voice message.
     }
     if (!mounted || text.trim().isEmpty) {
+      if (_voiceOverlayActive) {
+        _finishVoiceOverlay('error', '没听清，请再说一次');
+      }
       return;
+    }
+    if (_voiceOverlayActive) {
+      _voiceOverlayAwaitingReply = true;
+      _voiceOverlayReplyText = null;
+      _voiceOverlaySpoke = false;
+      _pushVoiceOverlay('thinking', '你说：${text.trim()}\n思考中…', 0);
     }
     _voiceReplyPending = true;
     _voiceReplyAfterTimestamp = _messages.isEmpty
@@ -2894,11 +2929,33 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       return;
     }
     _voiceReplyPending = false;
-    if (!AssistantIdentityStore.current.value.autoReadReplies) {
-      return;
+    if (_wakeDonePending) {
+      _wakeDonePending = false;
+      unawaited(
+        _assistantChannel
+            .invokeMethod<bool>('wakeVoiceDone')
+            .catchError((Object _) => false),
+      );
     }
     final chatId = _currentChatId;
     final text = cleanMessageContent(reply.displayText).trim();
+    if (_voiceOverlayActive) {
+      _voiceOverlayAwaitingReply = false;
+      _voiceOverlayReplyText = text;
+      _voiceOverlayReplyAt = DateTime.now();
+      if (text.isEmpty) {
+        _finishVoiceOverlay('error', '回复为空，请重试');
+        return;
+      }
+      if (!AssistantIdentityStore.current.value.autoReadReplies) {
+        // Auto-read off: still show the reply in the floating window.
+        _finishVoiceOverlay('done', text);
+        return;
+      }
+      _pushVoiceOverlay('speaking', text, 0);
+    } else if (!AssistantIdentityStore.current.value.autoReadReplies) {
+      return;
+    }
     if (chatId == null || chatId.trim().isEmpty || text.isEmpty) {
       return;
     }
@@ -2928,9 +2985,33 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (widget.embedded) {
       return;
     }
+    _voiceInput.addListener(_pushVoiceOverlayState);
+    TtsPlaybackController.instance.addListener(_pushVoiceOverlayState);
     _assistantChannel.setMethodCallHandler((call) async {
-      if (call.method == 'assistantLaunch') {
-        _startVoiceFromAssistantLaunch();
+      if (call.method == 'assistantLaunch' || call.method == 'wakeVoice') {
+        final args = call.arguments;
+        final overlay = args is Map && args['overlay'] == true;
+        if (!overlay) _wakeDonePending = true;
+        _startVoiceFromAssistantLaunch(overlay: overlay);
+      }
+      if (call.method == 'overlayVoiceCancel') {
+        final args = call.arguments;
+        _cancelVoiceOverlay(close: args is Map && args['close'] == true);
+      }
+      if (call.method == 'overlayVoiceInterrupt') {
+        _interruptVoiceOverlay();
+      }
+      if (call.method == 'overlayFullscreen') {
+        // User chose full-screen: stop driving the floating window and
+        // let the wake service re-arm.
+        _voiceOverlayActive = false;
+        _voiceOverlayLevelTimer?.cancel();
+        _voiceOverlayDeadlineTimer?.cancel();
+        unawaited(
+          _assistantChannel
+              .invokeMethod<bool>('wakeVoiceDone')
+              .catchError((Object _) => false),
+        );
       }
       if (call.method == 'overlayStop') {
         // 停止 on the floating operation mini-window.
@@ -2954,18 +3035,20 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           })
           .catchError((Object _) {}),
     );
-    unawaited(
-      _assistantChannel
-          .invokeMethod<bool>('takeAssistantLaunch')
-          .then((pending) {
-            if (pending == true) {
-              _startVoiceFromAssistantLaunch();
-            }
-          })
-          .catchError((Object _) {
-            // Host without the assistant channel (desktop, tests): ignore.
-          }),
-    );
+    unawaited(() async {
+      try {
+        final pending = await _assistantChannel.invokeMethod<bool>(
+          'takeAssistantLaunch',
+        );
+        if (pending != true) return;
+        final overlay =
+            await _assistantChannel.invokeMethod<bool>('takeWakeOverlay') ??
+            false;
+        _startVoiceFromAssistantLaunch(overlay: overlay);
+      } catch (_) {
+        // Host without the assistant channel (desktop, tests): ignore.
+      }
+    }());
   }
 
   /// Sends text typed in the floating-dot mini-window.
@@ -2983,7 +3066,11 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
 
   /// Opens the voice card shortly after an assistant launch, once the
   /// composer exists. Speech settings errors surface on the card itself.
-  void _startVoiceFromAssistantLaunch() {
+  void _startVoiceFromAssistantLaunch({bool overlay = false}) {
+    _voiceOverlayCancelled = false;
+    if (overlay && !widget.embedded) {
+      _beginVoiceOverlaySession();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || widget.embedded) {
         return;
@@ -2999,6 +3086,199 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         }),
       );
     });
+  }
+
+  /// Opens a floating voice-window session: immediate 在听 feedback,
+  /// then live transcript / thinking / reply updates via listeners.
+  void _beginVoiceOverlaySession() {
+    _voiceOverlayActive = true;
+    _voiceOverlayCancelled = false;
+    _voiceOverlayReplyAt = null;
+    _voiceOverlayAwaitingReply = false;
+    _voiceOverlaySpoke = false;
+    _voiceOverlayReplyText = null;
+    _lastVoiceOverlayPush = '';
+    _pushVoiceOverlay('listening', '在听，请说话…', 0);
+    _voiceOverlayLevelTimer?.cancel();
+    _voiceOverlayLevelTimer = Timer.periodic(
+      const Duration(milliseconds: 200),
+      (_) => _pushVoiceOverlayState(),
+    );
+    _voiceOverlayDeadlineTimer?.cancel();
+    _voiceOverlayDeadlineTimer = Timer(const Duration(minutes: 3), () {
+      if (_voiceOverlayActive) {
+        _finishVoiceOverlay('error', '语音会话超时，已结束，请重新呼叫');
+      }
+    });
+  }
+
+  void _pushVoiceOverlay(String phase, String text, double level) {
+    final key = '$phase|$text|${(level * 20).round()}';
+    if (key == _lastVoiceOverlayPush) return;
+    _lastVoiceOverlayPush = key;
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('updateVoiceOverlay', <String, Object>{
+            'phase': phase,
+            'text': text,
+            'level': level.clamp(0.0, 1.0),
+          })
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// Derives the floating-window content from voice/TTS/processing
+  /// state. Failures are explicit Chinese text, never silent.
+  void _pushVoiceOverlayState() {
+    if (!mounted) return;
+    if (!_voiceOverlayActive) {
+      if (_wakeDonePending &&
+          (_voiceInput.phase == ChatVoiceInputPhase.empty ||
+              _voiceInput.phase == ChatVoiceInputPhase.error)) {
+        _wakeDonePending = false;
+        unawaited(
+          _assistantChannel
+              .invokeMethod<bool>('wakeVoiceDone')
+              .catchError((Object _) => false),
+        );
+      }
+      return;
+    }
+    final ttsPhase = TtsPlaybackController.instance.state.phase;
+    final replyText = _voiceOverlayReplyText;
+    if (replyText != null &&
+        (ttsPhase == TtsPlaybackPhase.playing ||
+            ttsPhase == TtsPlaybackPhase.preparing)) {
+      if (ttsPhase == TtsPlaybackPhase.playing) _voiceOverlaySpoke = true;
+      _pushVoiceOverlay('speaking', replyText, 0);
+      return;
+    }
+    if (replyText != null && ttsPhase == TtsPlaybackPhase.error) {
+      _finishVoiceOverlay('error', '朗读失败，回复：$replyText');
+      return;
+    }
+    if (_voiceOverlaySpoke &&
+        (ttsPhase == TtsPlaybackPhase.idle ||
+            ttsPhase == TtsPlaybackPhase.stopped)) {
+      _finishVoiceOverlay('done', replyText ?? '已完成');
+      return;
+    }
+    if (replyText != null &&
+        !_voiceOverlaySpoke &&
+        _voiceOverlayReplyAt != null &&
+        DateTime.now().difference(_voiceOverlayReplyAt!) >
+            const Duration(seconds: 10) &&
+        (ttsPhase == TtsPlaybackPhase.idle ||
+            ttsPhase == TtsPlaybackPhase.stopped)) {
+      // TTS never started (config/engine failure): show reply, end.
+      _finishVoiceOverlay('done', replyText);
+      return;
+    }
+    final transcript = _voiceInput.tokens.map((t) => t.text).join().trim();
+    switch (_voiceInput.phase) {
+      case ChatVoiceInputPhase.listening:
+        _pushVoiceOverlay(
+          'listening',
+          transcript.isEmpty ? '在听，请说话…' : transcript,
+          _voiceInput.level,
+        );
+      case ChatVoiceInputPhase.thinking:
+      case ChatVoiceInputPhase.typing:
+        _pushVoiceOverlay(
+          'thinking',
+          transcript.isEmpty ? '识别中…' : '识别中：$transcript',
+          0,
+        );
+      case ChatVoiceInputPhase.empty:
+        _voiceOverlayCancelled = false;
+        _finishVoiceOverlay('error', '没听清，请再说一次');
+      case ChatVoiceInputPhase.error:
+        _voiceOverlayCancelled = false;
+        final problem = _voiceInput.problem;
+        _finishVoiceOverlay(
+          'error',
+          problem != null && problem.isMissingConfiguration
+              ? '未配置语音识别，请到设置里配置后再呼叫'
+              : '语音识别失败，请重试',
+        );
+      case ChatVoiceInputPhase.idle:
+        if (_voiceOverlayAwaitingReply) {
+          if (_inputProcessingState.isError) {
+            _finishVoiceOverlay('error', '回复失败，请重试');
+          } else if (_inputProcessingState.isProcessing || _loading) {
+            // Keep the 你说/思考中 text pushed at commit time.
+          }
+        }
+    }
+  }
+
+  /// Ends the floating session with a readable done/error text (the
+  /// native window auto-dismisses back to the light dot) and re-arms
+  /// wake listening through the host.
+  void _finishVoiceOverlay(String phase, String text, {bool hide = false}) {
+    if (!_voiceOverlayActive) return;
+    _voiceOverlayActive = false;
+    _voiceOverlayAwaitingReply = false;
+    _voiceOverlayLevelTimer?.cancel();
+    _voiceOverlayDeadlineTimer?.cancel();
+    if (hide) {
+      unawaited(
+        _assistantChannel
+            .invokeMethod<bool>('hideVoiceOverlay')
+            .catchError((Object _) => false),
+      );
+    } else {
+      _lastVoiceOverlayPush = '';
+      _pushVoiceOverlay(phase, text, 0);
+    }
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('wakeVoiceDone')
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// 取消/关闭 on the floating voice window.
+  void _cancelVoiceOverlay({bool close = false}) {
+    if (!_voiceOverlayActive) {
+      // Session may already be over; still honour 关闭.
+      if (close) {
+        unawaited(
+          _assistantChannel
+              .invokeMethod<bool>('hideVoiceOverlay')
+              .catchError((Object _) => false),
+        );
+      }
+      return;
+    }
+    _voiceOverlayCancelled = true;
+    final phase = _voiceInput.phase;
+    if (phase == ChatVoiceInputPhase.listening ||
+        phase == ChatVoiceInputPhase.thinking ||
+        phase == ChatVoiceInputPhase.typing) {
+      unawaited(_voiceInput.stop());
+    } else if (TtsPlaybackController.instance.state.phase ==
+            TtsPlaybackPhase.playing ||
+        TtsPlaybackController.instance.state.phase ==
+            TtsPlaybackPhase.preparing) {
+      unawaited(TtsPlaybackController.instance.stop());
+    } else if (_inputProcessingState.isProcessing) {
+      _cancelMessage();
+    }
+    _finishVoiceOverlay('done', '已取消', hide: close);
+  }
+
+  /// 打断 on the floating voice window: stop TTS, listen again.
+  void _interruptVoiceOverlay() {
+    if (!_voiceOverlayActive) return;
+    unawaited(TtsPlaybackController.instance.stop());
+    _voiceOverlayAwaitingReply = false;
+    _voiceOverlayReplyText = null;
+    _voiceOverlayReplyAt = null;
+    _voiceOverlaySpoke = false;
+    _voiceOverlayCancelled = false;
+    _pushVoiceOverlay('listening', '在听，请说话…', 0);
+    unawaited(_voiceInput.start());
   }
 
   /// Starts one send while retaining the chat id that accepted the submit hook.
@@ -4175,16 +4455,8 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                     ),
                   ),
-                  if (!listening)
-                    TextButton(
-                      onPressed: () {
-                        unawaited(TtsPlaybackController.instance.stop());
-                      },
-                      child: const Text(
-                        '停止',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
+                  // Single stop action: 打断 (stops TTS and listens);
+                  // while listening it is 取消. No separate 停止 button.
                   TextButton(
                     onPressed: () {
                       if (listening) {

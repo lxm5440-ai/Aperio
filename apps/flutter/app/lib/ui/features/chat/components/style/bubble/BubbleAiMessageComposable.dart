@@ -211,8 +211,9 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
     final isInteracting = _isMessageHovered || _isMessageTouched;
     final layoutChild = snapshot.bubbleWideLayoutEnabled
         ? _WideAiBubbleLayout(
+            // Canonical avatar field: identity.showAvatars (theme
+            // snapshot bubbleShowAvatar is legacy, no longer read).
             bubbleShowAvatar:
-                snapshot.bubbleShowAvatar ||
                 AssistantIdentityStore.current.value.showAvatars,
             avatarImagePath: avatarImagePath,
             avatarShape: snapshot.avatarShape,
@@ -236,8 +237,9 @@ class _BubbleAiMessageComposableState extends State<BubbleAiMessageComposable> {
             messageBody: messageBody,
           )
         : _NormalAiBubbleLayout(
+            // Canonical avatar field: identity.showAvatars (theme
+            // snapshot bubbleShowAvatar is legacy, no longer read).
             bubbleShowAvatar:
-                snapshot.bubbleShowAvatar ||
                 AssistantIdentityStore.current.value.showAvatars,
             avatarImagePath: avatarImagePath,
             avatarShape: snapshot.avatarShape,

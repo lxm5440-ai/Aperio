@@ -96,14 +96,16 @@ class CollapsedDrawerContent extends StatelessWidget {
     }
   }
 
-  void _openPackageManager() {
+  /// Workbench hub entry; package management lives inside it, so the
+  /// collapsed rail no longer needs a separate package-manager button.
+  void _openWorkbench() {
     for (final entry in navigationEntries) {
-      if (entry.entryId == 'main.package_manager') {
+      if (entry.entryId == 'main.workbench') {
         onNavigationEntrySelected(entry);
         return;
       }
     }
-    throw StateError('Unknown navigation entry: main.package_manager');
+    throw StateError('Unknown navigation entry: main.workbench');
   }
 
   void _openSettings() {
@@ -214,11 +216,11 @@ class CollapsedDrawerContent extends StatelessWidget {
                 padding: _collapsedItemPadding,
                 child: Center(
                   child: _RoundDrawerButton(
-                    selected: selectedRouteId == _packageManagerRouteId,
+                    selected: selectedRouteId == _workbenchRouteId,
                     appearance: appearance,
-                    icon: Icons.inventory_2_outlined,
-                    tooltip: l10n.packageManager,
-                    onClick: _openPackageManager,
+                    icon: Icons.dashboard_outlined,
+                    tooltip: '工作台',
+                    onClick: _openWorkbench,
                   ),
                 ),
               ),
@@ -258,13 +260,13 @@ class CollapsedDrawerContent extends StatelessWidget {
     );
   }
 
-  String get _packageManagerRouteId {
+  String get _workbenchRouteId {
     for (final entry in navigationEntries) {
-      if (entry.entryId == 'main.package_manager') {
+      if (entry.entryId == 'main.workbench') {
         return entry.routeId;
       }
     }
-    throw StateError('Unknown navigation entry: main.package_manager');
+    throw StateError('Unknown navigation entry: main.workbench');
   }
 
   String get _settingsRouteId {

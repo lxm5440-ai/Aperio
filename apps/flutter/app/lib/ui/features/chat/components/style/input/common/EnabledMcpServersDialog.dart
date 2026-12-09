@@ -157,9 +157,21 @@ class _EnabledMcpServersDialogState extends State<_EnabledMcpServersDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     return AlertDialog(
-      title: Text(
-        chinese ? '已开启的 MCP 服务' : 'Enabled MCP Servers',
-        style: theme.textTheme.titleMedium,
+      // Selection dialog: X only, no bottom 关闭.
+      title: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              chinese ? '已开启的 MCP 服务' : 'Enabled MCP Servers',
+              style: theme.textTheme.titleMedium,
+            ),
+          ),
+          IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            onPressed: () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close),
+          ),
+        ],
       ),
       content: SizedBox(
         width: 440,
@@ -286,10 +298,6 @@ class _EnabledMcpServersDialogState extends State<_EnabledMcpServersDialog> {
         TextButton(
           onPressed: _openPackageManager,
           child: Text(chinese ? '打开包管理' : 'Package Manager'),
-        ),
-        FilledButton.tonal(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(chinese ? '关闭' : 'Close'),
         ),
       ],
     );

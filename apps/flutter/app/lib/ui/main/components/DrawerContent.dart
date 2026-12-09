@@ -97,7 +97,6 @@ class _DrawerContentState extends State<DrawerContent> {
   Set<SidebarDirectory> _pinnedDirectories = const <SidebarDirectory>{};
   bool _searchExpanded = false;
   bool _recentHistoryCollapsed = false;
-  bool _recentHistoryExpanded = false;
   String? _errorMessage;
   bool _groupMutationPending = false;
   List<core_proxy.Workspace> _workspaces = const <core_proxy.Workspace>[];
@@ -838,10 +837,6 @@ class _DrawerContentState extends State<DrawerContent> {
     _recentHistoryCollapsed = !_recentHistoryCollapsed;
   });
 
-  void _toggleRecentPreview() => setState(() {
-    _recentHistoryExpanded = !_recentHistoryExpanded;
-  });
-
   /// Limits native reordering to conversations within the same workspace.
   bool _canMoveConversationRelative(
     core_proxy.ChatHistoryListItem history,
@@ -1022,34 +1017,6 @@ class _DrawerContentState extends State<DrawerContent> {
         : header;
   }
 
-  /// Adds plugin navigation to the native workspace's existing scrolling surface.
-  List<Widget> _pluginNavigationSlivers() => <Widget>[
-    if (!widget.conversationsOnly && widget.pluginEntries.isNotEmpty)
-      SliverToBoxAdapter(child: _pluginNavigationContent()),
-  ];
-
-  /// Sizes plugin navigation to its content for the owning sidebar scroll.
-  Widget _pluginNavigationContent() => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      const SizedBox(height: 10),
-      for (final entry in widget.pluginEntries)
-        PluginNavigationDrawerItem(
-          key: ValueKey(entry.entryId),
-          entry: entry,
-          selected: widget.selectedRouteId == entry.routeId,
-          appearance: widget.appearance,
-          onClick: () => widget.onNavigationEntrySelected(entry),
-          onDockDragChanged: widget.onPluginDockDragChanged,
-        ),
-      SidebarDockEndDropTarget(
-        controller: SidebarDockScope.maybeOf(context),
-        location: SidebarDockLocation.primary,
-        height: 18,
-      ),
-    ],
-  );
-
   /// Uses the original native sliver layout, with no plugin UI route or loading substitution.
   Widget _workspaceContent(BuildContext context, {Widget? tabs}) {
     if (widget.conversationsOnly) {
@@ -1090,6 +1057,13 @@ class _DrawerContentState extends State<DrawerContent> {
                           ),
                         ),
                       ),
+                      _NewChatButton(
+                        appearance: widget.appearance,
+                        onClick: () => unawaited(
+                          _createConversation(inheritWorkspace: true),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
                       _ToolbarIconButton(
                         icon: _searchExpanded
                             ? Icons.search_off_rounded
@@ -1138,7 +1112,6 @@ class _DrawerContentState extends State<DrawerContent> {
                   appearance: widget.appearance,
                 ),
               ),
-            ..._pluginNavigationSlivers(),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
         ),
@@ -1177,10 +1150,10 @@ class _DrawerContentState extends State<DrawerContent> {
             workspaceBuilder: _workspaceContent,
             workspaceWithTabsBuilder: (context, tabs) =>
                 _workspaceContent(context, tabs: tabs),
-            pluginFooter:
-                widget.conversationsOnly || widget.pluginEntries.isEmpty
-                ? null
-                : _pluginNavigationContent(),
+            // No plugin list in the drawer: it keeps only the conversation
+            // list plus the settings/theme footer below. Plugin entries stay
+            // reachable from the bottom navigation / workbench.
+            pluginFooter: null,
             onActivateChat: _activateChat,
             onOpenChatInWindow: operitSupportsDesktopMultiWindow
                 ? _openConversationInWindow
@@ -1377,6 +1350,50 @@ class _BottomThemeToggleButton extends StatelessWidget {
     darkThemeActive: darkThemeActive,
     onToggle: onToggle,
   );
+}
+
+/// Explicit labelled new-chat action for the phone drawer toolbar, so
+/// creating a conversation does not hide behind a workspace menu.
+class _NewChatButton extends StatelessWidget {
+  const _NewChatButton({required this.appearance, required this.onClick});
+
+  final NavigationDrawerAppearance appearance;
+  final VoidCallback onClick;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: appearance.selectedContainerColor,
+      borderRadius: BorderRadius.circular(999),
+      child: InkWell(
+        key: const ValueKey('drawer-new-chat'),
+        borderRadius: BorderRadius.circular(999),
+        onTap: onClick,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Icon(
+                Icons.add_comment_outlined,
+                size: 16,
+                color: appearance.selectedContentColor,
+              ),
+              const SizedBox(width: 5),
+              Text(
+                '新建对话',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: appearance.selectedContentColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ToolbarIconButton extends StatelessWidget {

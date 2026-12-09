@@ -176,6 +176,11 @@ class ChatVoiceInputSession extends ChangeNotifier {
   /// How long the "nothing heard" notice stays before the composer returns.
   static const Duration _emptyNoticeDuration = Duration(milliseconds: 1600);
 
+  /// Silence budget after opening voice input (e.g. right after speaking
+  /// only the wake word): if nothing is recognized within this window the
+  /// card folds away on its own instead of listening forever.
+  static const Duration noSpeechTimeout = Duration(seconds: 9);
+
   /// Time one token takes to fly in and sharpen after it is shown.
   static Duration get _settleDuration =>
       ChatVoiceWave.tokenRevealDelay + ChatVoiceWave.tokenRevealDuration;
@@ -191,6 +196,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
   ChatVoiceInputProblem? _problem;
   Timer? _clock;
   Timer? _emptyTimer;
+  Timer? _noSpeechTimer;
   RuntimeWindowRecording? _capture;
   StreamSubscription<String>? _partialTexts;
   String? _sessionId;
@@ -226,6 +232,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
     }
     final generation = ++_generation;
     _emptyTimer?.cancel();
+    _noSpeechTimer?.cancel();
     _tokens = const <ChatVoiceToken>[];
     _tokensChangedAt = null;
     _problem = null;
@@ -272,6 +279,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
         const Duration(seconds: 1),
         (_) => notifyListeners(),
       );
+      _armNoSpeechTimeout(generation);
       unawaited(
         capture.result.then<void>(
           (_) => _finishCapture(generation),
@@ -285,6 +293,34 @@ class ChatVoiceInputSession extends ChangeNotifier {
       if (generation != _generation) return;
       _fail(ChatVoiceInputProblem.failed(error), stackTrace);
     }
+  }
+
+  /// Folds the card away when [noSpeechTimeout] passes with no recognized
+  /// speech. Loud audio without a partial transcript (ASR lagging behind
+  /// real speech) extends the budget instead of cutting the user off.
+  void _armNoSpeechTimeout(int generation) {
+    _noSpeechTimer?.cancel();
+    _noSpeechTimer = Timer(noSpeechTimeout, () {
+      if (generation != _generation ||
+          _phase != ChatVoiceInputPhase.listening) {
+        return;
+      }
+      if (_tokens.isNotEmpty ||
+          (_recognizedText?.trim().isNotEmpty ?? false)) {
+        return;
+      }
+      if (level > 0.08) {
+        _armNoSpeechTimeout(generation);
+        return;
+      }
+      _generation += 1;
+      _elapsed.stop();
+      _clock?.cancel();
+      unawaited(_capture?.finish(discard: true));
+      _capture = null;
+      unawaited(_releaseCore());
+      _setPhase(ChatVoiceInputPhase.idle);
+    });
   }
 
   /// Stops listening and finalizes the transcript.
@@ -326,6 +362,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
     _generation += 1;
     _clock?.cancel();
     _emptyTimer?.cancel();
+    _noSpeechTimer?.cancel();
     unawaited(_capture?.finish(discard: true));
     unawaited(_releaseCore());
     super.dispose();
@@ -340,6 +377,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
   /// Shows words Core recognized while the user is still speaking.
   void _handlePartialText(String text) {
     if (_phase != ChatVoiceInputPhase.listening) return;
+    if (text.trim().isNotEmpty) _noSpeechTimer?.cancel();
     _showTokens(_tokensFor(text));
   }
 
@@ -400,6 +438,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
   Future<void> _finishCapture(int generation) async {
     if (generation != _generation || _finishing) return;
     _finishing = true;
+    _noSpeechTimer?.cancel();
     _elapsed.stop();
     _clock?.cancel();
     _capture = null;
@@ -494,6 +533,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
         stackTrace: stackTrace,
       );
     }
+    _noSpeechTimer?.cancel();
     _elapsed.stop();
     _clock?.cancel();
     unawaited(_releaseCore());

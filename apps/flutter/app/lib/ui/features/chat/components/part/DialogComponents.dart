@@ -47,7 +47,11 @@ class _ContentDetailDialogState extends State<ContentDetailDialog> {
             ),
             label: Text(_splitView ? 'Unified' : 'Split'),
           ),
-        FilledButton(onPressed: widget.onDismiss, child: const Text('Close')),
+        // Info dialog: single 关闭.
+        FilledButton(
+          onPressed: widget.onDismiss,
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+        ),
       ],
       child: Container(
         width: double.infinity,

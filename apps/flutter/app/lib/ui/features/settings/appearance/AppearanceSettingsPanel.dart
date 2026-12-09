@@ -39,6 +39,7 @@ import '../../../theme/ThemeColorPresets.dart';
 import '../../../theme/OperitThemeAssets.dart';
 import '../../../theme/ThemeVideoAssetLoader.dart';
 import '../components/SettingsAssetTile.dart';
+import '../assistant_identity/AssistantIdentityStore.dart';
 import '../components/SettingsControlStyles.dart';
 import 'BubbleImageAdjustEditor.dart';
 import 'ChatAppearancePreview.dart';
@@ -67,6 +68,9 @@ class AppearanceSettingsPanel extends StatelessWidget {
   /// Opens appearance settings at the visual theme library.
   @override
   Widget build(BuildContext context) {
+    // Avatar switch reads AssistantIdentity; make sure it is loaded
+    // even when appearance is the first settings page opened.
+    unawaited(AssistantIdentityStore.load());
     return ThemeConfigurationControl(
       clients: clients,
       onAppearanceChanged: OperitTheme.of(context).reloadTheme,
@@ -177,17 +181,9 @@ class _AppearanceThemeEditor extends StatelessWidget {
           title: l10n.settingsAppearanceThemeSection,
           icon: Icons.palette_outlined,
           children: <Widget>[
-            _AppearanceFieldBlock(
-              label: l10n.settingsAppearanceThemeMode,
-              badge: _themeModeLabel(l10n, themeController.themeMode),
-              child: _ThemeModeSelector(
-                value: themeController.themeMode,
-                onChanged: (themeMode) {
-                  unawaited(themeController.setThemeMode(themeMode));
-                },
-              ),
-            ),
-            const SizedBox(height: 10),
+            // No 明暗 selector in the editor: the theme library page
+            // (one level up) already has theme-mode quick controls, and
+            // 一键主题 above can also set it — a third copy only confused.
             _AppearanceFieldBlock(
               label: l10n.settingsAppearanceMessageSurface,
               badge: _messageSurfaceLabel(l10n, _surfaceFromSnapshot(snapshot)),
@@ -633,33 +629,47 @@ class _AppearanceThemeEditor extends StatelessWidget {
           title: l10n.settingsAppearanceAvatarSection,
           icon: Icons.account_circle_outlined,
           children: <Widget>[
-            SettingsSwitchRow(
-              icon: Icons.visibility_outlined,
-              title: l10n.settingsAppearanceShowAvatars,
-              value: snapshot.bubbleShowAvatar,
-              onChanged: (value) {
-                unawaited(
-                  themeController.saveThemeSettings(bubbleShowAvatar: value),
-                );
-              },
-            ),
-            if (snapshot.bubbleShowAvatar) ...<Widget>[
-              const SizedBox(height: 8),
-              _AppearanceFieldBlock(
-                label: l10n.settingsAppearanceAvatarShape,
-                badge: _avatarShapeLabel(l10n, snapshot.avatarShape),
-                child: _AvatarShapeSelector(
-                  value: _avatarShapeFromSnapshot(snapshot.avatarShape),
-                  onChanged: (value) {
-                    unawaited(
-                      themeController.saveThemeSettings(
-                        avatarShape: _avatarShapeValue(value),
+            // One field for message avatars: AssistantIdentity
+            // .showAvatars, the same switch as 功能中心「虚拟形象 /
+            // 双头像」. The theme snapshot's bubbleShowAvatar is legacy
+            // (theme packages still carry it) and no longer read.
+            ValueListenableBuilder<AssistantIdentity>(
+              valueListenable: AssistantIdentityStore.current,
+              builder: (context, identity, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SettingsSwitchRow(
+                    icon: Icons.visibility_outlined,
+                    title: l10n.settingsAppearanceShowAvatars,
+                    value: identity.showAvatars,
+                    onChanged: (value) {
+                      unawaited(
+                        AssistantIdentityStore.save(
+                          identity.copyWith(showAvatars: value),
+                        ),
+                      );
+                    },
+                  ),
+                  if (identity.showAvatars) ...<Widget>[
+                    const SizedBox(height: 8),
+                    _AppearanceFieldBlock(
+                      label: l10n.settingsAppearanceAvatarShape,
+                      badge: _avatarShapeLabel(l10n, snapshot.avatarShape),
+                      child: _AvatarShapeSelector(
+                        value: _avatarShapeFromSnapshot(snapshot.avatarShape),
+                        onChanged: (value) {
+                          unawaited(
+                            themeController.saveThemeSettings(
+                              avatarShape: _avatarShapeValue(value),
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  ],
+                ],
               ),
-            ],
+            ),
           ],
         ),
         _AdvancedSection(
@@ -4605,47 +4615,6 @@ String _messageDensityLabel(AppLocalizations l10n, _MessageDensity value) {
     _MessageDensity.comfortable =>
       l10n.settingsAppearanceMessageDensityComfortable,
     _MessageDensity.compact => l10n.settingsAppearanceMessageDensityCompact,
-  };
-}
-
-class _ThemeModeSelector extends StatelessWidget {
-  const _ThemeModeSelector({required this.value, required this.onChanged});
-
-  final ThemeMode value;
-  final ValueChanged<ThemeMode> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return SettingsSegmentedSelector<ThemeMode>(
-      value: value,
-      onChanged: onChanged,
-      segments: <ButtonSegment<ThemeMode>>[
-        ButtonSegment<ThemeMode>(
-          value: ThemeMode.system,
-          icon: const Icon(Icons.brightness_auto_outlined, size: 16),
-          label: Text(l10n.settingsAppearanceThemeSystem),
-        ),
-        ButtonSegment<ThemeMode>(
-          value: ThemeMode.light,
-          icon: const Icon(Icons.light_mode_outlined, size: 16),
-          label: Text(l10n.settingsAppearanceThemeLight),
-        ),
-        ButtonSegment<ThemeMode>(
-          value: ThemeMode.dark,
-          icon: const Icon(Icons.dark_mode_outlined, size: 16),
-          label: Text(l10n.settingsAppearanceThemeDark),
-        ),
-      ],
-    );
-  }
-}
-
-String _themeModeLabel(AppLocalizations l10n, ThemeMode mode) {
-  return switch (mode) {
-    ThemeMode.system => l10n.settingsAppearanceThemeSystem,
-    ThemeMode.light => l10n.settingsAppearanceThemeLight,
-    ThemeMode.dark => l10n.settingsAppearanceThemeDark,
   };
 }
 

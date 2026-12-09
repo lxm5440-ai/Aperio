@@ -39,6 +39,12 @@ import org.json.JSONObject
  * conversation; 停止 cancels the current turn and returns to the chat.
  * The window is draggable and hides automatically when operation ends.
  *
+ * Voice mode (MODE_VOICE) is the wake-word surface: waveform bars,
+ * 在听/识别文字/思考中/回复文字 all render here so a wake hit never has
+ * to jump into the full-screen app; only tapping 全屏 does. Dart drives
+ * it through [updateVoice] phases (listening/thinking/speaking/done/
+ * error); done/error auto-dismiss back to the light dot.
+ *
  * Honest fallback: without the overlay permission, or when the user
  * switched 操作悬浮小窗 off in Settings, [show] is a no-op and operation
  * continues with in-app status only. It never blocks automation.
@@ -54,6 +60,10 @@ class OperationOverlayService : Service() {
     private var dimRunnable: Runnable? = null
     private var screenReceiver: BroadcastReceiver? = null
     private var hiddenByLock = false
+    private var voiceBars: List<View> = emptyList()
+    private var voicePhase: String = PHASE_LISTENING
+    private var voiceActionButton: Button? = null
+    private var voiceDismissRunnable: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,8 +77,8 @@ class OperationOverlayService : Service() {
             }
             ACTION_HIDE_DOT -> {
                 // App came to foreground: hide the idle dot/mini, but
-                // never interrupt an in-progress operation pill.
-                if (mode != MODE_OPERATION) {
+                // never interrupt an operation pill or a voice session.
+                if (mode == MODE_DOT || mode == MODE_MINI) {
                     removeOverlay()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -90,6 +100,12 @@ class OperationOverlayService : Service() {
                 if (!statusText.isNullOrBlank()) lastStatus = statusText
                 ensureOverlay()
                 statusView?.text = statusText ?: DEFAULT_STATUS
+                if (mode == MODE_VOICE) {
+                    applyVoiceUpdate(
+                        phase = intent?.getStringExtra(EXTRA_PHASE) ?: PHASE_LISTENING,
+                        level = intent?.getFloatExtra(EXTRA_LEVEL, 0f) ?: 0f,
+                    )
+                }
             }
         }
         return START_NOT_STICKY
@@ -97,6 +113,7 @@ class OperationOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         // Lock screen hides the dot; unlocking restores it if enabled.
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -130,6 +147,7 @@ class OperationOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         dimRunnable?.let { mainHandler.removeCallbacks(it) }
         screenReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         removeOverlay()
@@ -261,6 +279,94 @@ class OperationOverlayService : Service() {
                     addUpdateListener { dot.alpha = it.animatedValue as Float }
                     start()
                 }
+            } else if (mode == MODE_VOICE) {
+                // Wake voice window: waveform + live transcript/reply.
+                // The whole exchange stays here; 全屏 is the only way in.
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.START
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0xF2FFF6E8.toInt())
+                }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                val bars = (0 until 5).map { i ->
+                    View(this@OperationOverlayService).apply {
+                        layoutParams = LinearLayout.LayoutParams(dp(4), dp(10)).apply {
+                            rightMargin = dp(3)
+                        }
+                        background = GradientDrawable().apply {
+                            cornerRadius = dp(2).toFloat()
+                            setColor(0xFFE8875A.toInt())
+                        }
+                        tag = i
+                    }
+                }
+                voiceBars = bars
+                addView(LinearLayout(this@OperationOverlayService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    bars.forEach { addView(it) }
+                    addView(TextView(this@OperationOverlayService).apply {
+                        text = "Aperio 语音"
+                        setTextColor(0xFF7C4A21.toInt())
+                        textSize = 14f
+                        typeface = android.graphics.Typeface.DEFAULT_BOLD
+                        setPadding(dp(6), 0, 0, 0)
+                    })
+                })
+                status.apply {
+                    text = lastStatus
+                    setTextColor(0xFF3A2A1C.toInt())
+                    textSize = 15f
+                    maxWidth = dp(288)
+                    minWidth = dp(260)
+                    maxLines = 6
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(6), 0, dp(6))
+                }
+                addView(status)
+                addView(LinearLayout(this@OperationOverlayService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    fun voiceButton(label: String, action: () -> Unit) =
+                        Button(this@OperationOverlayService).apply {
+                            text = label
+                            textSize = 13f
+                            setTextColor(0xFF0E7C8C.toInt())
+                            setBackgroundColor(Color.TRANSPARENT)
+                            minWidth = 0
+                            minimumWidth = 0
+                            setPadding(dp(8), dp(4), dp(8), dp(4))
+                            setOnClickListener { action() }
+                        }
+                    // Label flips 取消 (listening) <-> 打断 (speaking).
+                    val actionButton = voiceButton("取消") {
+                        if (voicePhase == PHASE_SPEAKING) {
+                            MainActivity.currentActivity()
+                                ?.requestOverlayVoiceInterrupt()
+                            status.text = "在听，请说话…"
+                        } else {
+                            MainActivity.currentActivity()
+                                ?.requestOverlayVoiceCancel()
+                        }
+                    }
+                    voiceActionButton = actionButton
+                    addView(actionButton)
+                    addView(voiceButton("全屏") {
+                        MainActivity.currentActivity()
+                            ?.requestOverlayFullscreen()
+                        bringChatToFront()
+                        hide(this@OperationOverlayService, bringFront = false)
+                    })
+                    addView(voiceButton("关闭") {
+                        MainActivity.currentActivity()
+                            ?.requestOverlayVoiceCancel(close = true)
+                        if (dotEnabledInSettings(this@OperationOverlayService)) {
+                            showDot(this@OperationOverlayService)
+                        } else {
+                            hide(this@OperationOverlayService, bringFront = false)
+                        }
+                    })
+                })
             } else if (mode == MODE_MINI) {
                 // Dot mini-window: type + send, watch task progress
                 // (last operation status), stop / voice / fullscreen.
@@ -340,8 +446,7 @@ class OperationOverlayService : Service() {
                     }
                     addView(panelButton("发送") { sendInput() })
                     addView(panelButton("说话") {
-                        bringChatToFront(voice = true)
-                        hide(this@OperationOverlayService, bringFront = false)
+                        startVoiceFromOverlay()
                     })
                     addView(panelButton("停止") {
                         MainActivity.currentActivity()?.requestOverlayStop()
@@ -388,10 +493,17 @@ class OperationOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val prefs = getSharedPreferences("operit_overlay", MODE_PRIVATE)
+            if (mode == MODE_VOICE) {
+                // Voice window sits near the top, clear of the dot spot.
+                x = dp(12)
+                y = dp(72)
+            }
             // Clamp into the current screen (rotation/fold safe).
             val metrics = resources.displayMetrics
-            x = prefs.getInt("x", dp(12)).coerceIn(0, maxOf(0, metrics.widthPixels - dp(48)))
-            y = prefs.getInt("y", dp(120)).coerceIn(0, maxOf(0, metrics.heightPixels - dp(48)))
+            if (mode != MODE_VOICE) {
+                x = prefs.getInt("x", dp(12)).coerceIn(0, maxOf(0, metrics.widthPixels - dp(48)))
+                y = prefs.getInt("y", dp(120)).coerceIn(0, maxOf(0, metrics.heightPixels - dp(48)))
+            }
             if (mode == MODE_MINI) {
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
@@ -425,8 +537,7 @@ class OperationOverlayService : Service() {
                         val runnable = Runnable {
                             if (!moved && rootView === view) {
                                 longPressed = true
-                                bringChatToFront(voice = true)
-                                hide(this@OperationOverlayService, bringFront = false)
+                                startVoiceFromOverlay()
                             }
                         }
                         longPressRunnable = runnable
@@ -505,9 +616,59 @@ class OperationOverlayService : Service() {
         }
     }
 
+    /** Dot/mini 说话: talk in the voice overlay, fullscreen only as fallback. */
+    private fun startVoiceFromOverlay() {
+        val activity = MainActivity.currentActivity()
+        if (activity != null && Settings.canDrawOverlays(this)) {
+            showVoice(this, "在听，请说话…")
+            activity.requestWakeVoice(overlay = true)
+        } else {
+            bringChatToFront(voice = true)
+            hide(this, bringFront = false)
+        }
+    }
+
+    /** Applies a Dart-driven voice phase/level update to the window. */
+    private fun applyVoiceUpdate(phase: String, level: Float) {
+        voicePhase = phase
+        voiceDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        voiceDismissRunnable = null
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+        val clamped = level.coerceIn(0f, 1f)
+        voiceBars.forEachIndexed { i, bar ->
+            val shape = 1f - kotlin.math.abs(i - 2) / 3f
+            val height = when (phase) {
+                PHASE_LISTENING -> dp(6) + (clamped * dp(22) * shape).toInt()
+                PHASE_SPEAKING -> dp(10) + (dp(10) * shape).toInt()
+                else -> dp(6)
+            }
+            bar.layoutParams = LinearLayout.LayoutParams(dp(4), height).apply {
+                rightMargin = dp(3)
+            }
+            bar.alpha = if (phase == PHASE_ERROR) 0.35f else 1f
+        }
+        voiceActionButton?.text = if (phase == PHASE_SPEAKING) "打断" else "取消"
+        if (phase == PHASE_DONE || phase == PHASE_ERROR) {
+            // Leave the reply/failure readable, then return to the dot.
+            val runnable = Runnable {
+                if (mode == MODE_VOICE && rootView != null) {
+                    if (dotEnabledInSettings(this)) showDot(this)
+                    else hide(this, bringFront = false)
+                }
+            }
+            voiceDismissRunnable = runnable
+            mainHandler.postDelayed(runnable, if (phase == PHASE_ERROR) 6_000 else 4_000)
+        }
+    }
+
     private fun removeOverlay() {
         breathAnimator?.cancel()
         breathAnimator = null
+        voiceDismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        voiceDismissRunnable = null
+        voiceBars = emptyList()
+        voiceActionButton = null
         val view = rootView ?: return
         rootView = null
         statusView = null
@@ -540,9 +701,20 @@ class OperationOverlayService : Service() {
         private const val ACTION_HIDE_DOT = "app.operit.OVERLAY_HIDE_DOT"
         private const val EXTRA_STATUS = "status"
         private const val EXTRA_MODE = "mode"
+        private const val EXTRA_PHASE = "phase"
+        private const val EXTRA_LEVEL = "level"
         private const val MODE_OPERATION = "operation"
         private const val MODE_DOT = "dot"
         private const val MODE_MINI = "mini"
+        private const val MODE_VOICE = "voice"
+        const val PHASE_LISTENING = "listening"
+        const val PHASE_THINKING = "thinking"
+        const val PHASE_SPEAKING = "speaking"
+        const val PHASE_DONE = "done"
+        const val PHASE_ERROR = "error"
+
+        /** Running instance, for cheap in-process voice updates. */
+        @Volatile private var instance: OperationOverlayService? = null
 
         /** Latest task status, shown as progress in the dot mini-window. */
         @Volatile var lastStatus: String = "小欧在听候…"
@@ -594,6 +766,63 @@ class OperationOverlayService : Service() {
 
         fun showMini(context: Context): Boolean =
             startMode(context, MODE_MINI, lastStatus)
+
+        /** Wake voice window with 在听 text; false without overlay permission. */
+        fun showVoice(context: Context, status: String): Boolean =
+            updateVoice(context, PHASE_LISTENING, status, 0f)
+
+        /**
+         * Drives the voice window from Dart (transcript, thinking,
+         * reply text, failure). Creates the window when missing so a
+         * late update never leaves the user without feedback.
+         */
+        fun updateVoice(
+            context: Context,
+            phase: String,
+            status: String,
+            level: Float,
+        ): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
+            // Level/transcript updates arrive several times a second;
+            // apply them in-process instead of restarting the service.
+            val running = instance
+            if (running != null && running.mode == MODE_VOICE &&
+                running.rootView != null
+            ) {
+                lastStatus = status
+                running.mainHandler.post {
+                    running.statusView?.text = status
+                    running.applyVoiceUpdate(phase, level)
+                }
+                return true
+            }
+            return try {
+                val intent = Intent(context, OperationOverlayService::class.java)
+                    .setAction(ACTION_SHOW)
+                    .putExtra(EXTRA_MODE, MODE_VOICE)
+                    .putExtra(EXTRA_STATUS, status)
+                    .putExtra(EXTRA_PHASE, phase)
+                    .putExtra(EXTRA_LEVEL, level)
+                if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Voice overlay update failed", error)
+                false
+            }
+        }
+
+        /** Hides only the voice window (back to dot when enabled). */
+        fun hideVoice(context: Context) {
+            if (dotEnabledInSettings(context)) {
+                showDot(context)
+            } else {
+                hide(context, bringFront = false)
+            }
+        }
         private const val DEFAULT_STATUS = "正在操作…"
 
         /** True when the user left 操作悬浮小窗 on (default) in Settings. */

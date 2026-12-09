@@ -101,12 +101,16 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
                         ? '仅 Shizuku 模式已开：全走 Shizuku，不再提示无障碍关闭。'
                         : '双后端：优先 Shizuku，读不到时改用无障碍伴侣（仅读取）。',
                   ),
-                  SwitchListTile(
+                  // Read-only here: the switch itself lives in
+                  // 工作台 · 功能中心, this card is the detailed test.
+                  ListTile(
                     contentPadding: EdgeInsets.zero,
+                    dense: true,
                     title: const Text('仅 Shizuku 模式'),
-                    value: identity.shizukuOnlyMode,
-                    onChanged: (value) => AssistantIdentityStore.save(
-                      identity.copyWith(shizukuOnlyMode: value),
+                    subtitle: const Text('开关在工作台 · 功能中心，这里只看状态、做检测。'),
+                    trailing: Chip(
+                      label: Text(identity.shizukuOnlyMode ? '已开' : '已关'),
+                      visualDensity: VisualDensity.compact,
                     ),
                   ),
                 ],

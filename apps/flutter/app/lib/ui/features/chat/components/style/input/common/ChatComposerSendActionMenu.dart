@@ -7,7 +7,8 @@ import '../../../../../../../l10n/generated/app_localizations.dart';
 /// Delivery choices for a draft submitted while the current turn is still busy.
 enum ChatComposerSendAction { queue, guide, sendNow }
 
-/// Keeps one-tap queueing on the primary action and exposes explicit alternatives.
+/// Alternatives to the primary action. Queueing lives only on the primary
+/// send button while busy, so it is not repeated as a menu item here.
 class ChatComposerSendActionMenu extends StatelessWidget {
   const ChatComposerSendActionMenu({
     super.key,
@@ -31,14 +32,6 @@ class ChatComposerSendActionMenu extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 280, maxWidth: 340),
       onSelected: onAction,
       itemBuilder: (context) => <PopupMenuEntry<ChatComposerSendAction>>[
-        _SendActionMenuItem(
-          value: ChatComposerSendAction.queue,
-          itemKey: const ValueKey<String>('chat.send-option.queue'),
-          icon: Icons.schedule,
-          title: l10n.chatQueueAddMessage,
-          description: l10n.chatQueueAddMessageDescription,
-          color: colorScheme.onSurfaceVariant,
-        ),
         _SendActionMenuItem(
           value: ChatComposerSendAction.guide,
           itemKey: const ValueKey<String>('chat.send-option.guide'),

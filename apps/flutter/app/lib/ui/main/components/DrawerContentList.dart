@@ -18,15 +18,32 @@ extension _LazyWorkspaceContent on _DrawerContentState {
     bool searching, {
     List<core_proxy.ChatHistoryListItem> recent = const [],
   }) {
+    // Recent shortcuts must not duplicate the project rows below: while the
+    // recent section is visible, its chats are excluded from the sections.
+    // Searching drops the recent section entirely (sections already filter
+    // to matches), and collapsing it restores the full section lists, so no
+    // conversation ever becomes unreachable.
+    final showRecent = recent.isNotEmpty && !searching;
+    final recentShownIds = showRecent && !_recentHistoryCollapsed
+        ? recent
+              .take(_DrawerContentState._previewLimit)
+              .map((chat) => chat.id)
+              .toSet()
+        : const <String>{};
     final rows = <_SidebarRow>[
-      if (recent.isNotEmpty) ..._recentHistoryRows(recent, searching),
+      if (showRecent) ..._recentHistoryRows(recent),
       for (var index = 0; index < sections.length; index++)
         ..._workspaceSectionRows(
-          sections[index],
+          _sectionWithout(sections[index], recentShownIds),
           searching,
           topPadding: widget.conversationsOnly
-              ? (index == 0 && recent.isEmpty ? 2 : 12)
+              ? (index == 0 && !showRecent ? 2 : 12)
               : 0,
+          suppressEmpty:
+              sections[index].histories.isNotEmpty &&
+              sections[index].histories.every(
+                (chat) => recentShownIds.contains(chat.id),
+              ),
         ),
     ];
     final indices = <String, int>{
@@ -47,11 +64,29 @@ extension _LazyWorkspaceContent on _DrawerContentState {
     );
   }
 
+  /// Copies [section] without the chats already shown as recent shortcuts.
+  _WorkspaceSection _sectionWithout(
+    _WorkspaceSection section,
+    Set<String> excludedIds,
+  ) {
+    if (excludedIds.isEmpty) return section;
+    return _WorkspaceSection(
+      key: section.key,
+      label: section.label,
+      workspaceId: section.workspaceId,
+      subtitle: section.subtitle,
+      canCreate: section.canCreate,
+    )..histories.addAll(
+      section.histories.where((chat) => !excludedIds.contains(chat.id)),
+    );
+  }
+
   /// Flattens a project header and only its currently expanded groups.
   Iterable<_SidebarRow> _workspaceSectionRows(
     _WorkspaceSection section,
     bool searching, {
     required double topPadding,
+    bool suppressEmpty = false,
   }) sync* {
     final expanded =
         searching && widget.conversationsOnly ||
@@ -89,7 +124,9 @@ extension _LazyWorkspaceContent on _DrawerContentState {
     );
     if (!expanded) return;
     if (section.histories.isEmpty) {
-      if (widget.conversationsOnly) {
+      // A section emptied only by recent-shortcut deduplication is not
+      // actually empty; its chats are listed under 最近会话 above.
+      if (widget.conversationsOnly && !suppressEmpty) {
         yield _SidebarRow(
           'empty:${section.key}',
           () => SidebarStatusText(text: '暂无会话', appearance: widget.appearance),
@@ -229,37 +266,18 @@ extension _LazyWorkspaceContent on _DrawerContentState {
     }
   }
 
-  /// Virtualizes recent shortcuts independently of the same chats in their projects.
+  /// Recent shortcuts, capped at the preview limit. There is deliberately
+  /// no expand-all row: expanding used to repeat every conversation that
+  /// the project sections below already list.
   Iterable<_SidebarRow> _recentHistoryRows(
     List<core_proxy.ChatHistoryListItem> histories,
-    bool searching,
   ) sync* {
     yield _SidebarRow('recent:header', _desktopRecentHeader);
-    if (!searching && _recentHistoryCollapsed) return;
-    final expanded = searching || _recentHistoryExpanded;
-    for (final chat
-        in expanded
-            ? histories
-            : histories.take(_DrawerContentState._previewLimit)) {
+    if (_recentHistoryCollapsed) return;
+    for (final chat in histories.take(_DrawerContentState._previewLimit)) {
       yield _SidebarRow(
         'recent:${chat.id}',
         () => _historyRow(chat, recent: true),
-      );
-    }
-    if (!searching && histories.length > _DrawerContentState._previewLimit) {
-      yield _SidebarRow(
-        'recent:limit',
-        () => _HistoryLimitButton(
-          key: const ValueKey('recent-history-limit'),
-          icon: expanded ? Icons.expand_less : Icons.expand_more,
-          label: expanded
-              ? '收起'
-              : '展开更多 ${histories.length - _DrawerContentState._previewLimit}',
-          workspaceStyle: true,
-          flat: true,
-          appearance: widget.appearance,
-          onClick: _toggleRecentPreview,
-        ),
       );
     }
   }

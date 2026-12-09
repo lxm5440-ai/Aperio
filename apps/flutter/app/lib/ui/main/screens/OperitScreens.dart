@@ -257,27 +257,35 @@ class MarketCreatorScreenRoute extends OperitScreen {
 }
 
 class SettingsScreenRoute extends OperitScreen {
-  const SettingsScreenRoute({this.category})
+  const SettingsScreenRoute({this.category, this.anchor})
     : super(routeTypeName: 'Settings', title: '设置', keepAlive: true);
 
   final SettingsCategory? category;
 
+  /// Optional section inside [category] to scroll to on open.
+  final SettingsAnchor? anchor;
+
   @override
   Map<String, Object?> routeArgs() {
     final selectedCategory = category;
+    final selectedAnchor = anchor;
     return <String, Object?>{
       if (selectedCategory != null) 'category': selectedCategory.name,
+      if (selectedAnchor != null) 'anchor': selectedAnchor.name,
     };
   }
 
   @override
   String? stableScreenKey() {
-    return 'Settings:${category?.name ?? 'root'}';
+    // The anchor is part of the key so an anchored deep link builds a
+    // fresh settings screen that actually performs the scroll, instead
+    // of reusing a kept-alive unanchored one.
+    return 'Settings:${category?.name ?? 'root'}:${anchor?.name ?? '-'}';
   }
 
   @override
   Widget build(BuildContext context) {
-    return SettingsScreen(initialCategory: category);
+    return SettingsScreen(initialCategory: category, initialAnchor: anchor);
   }
 }
 

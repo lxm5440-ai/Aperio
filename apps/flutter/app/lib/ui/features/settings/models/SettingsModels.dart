@@ -20,6 +20,17 @@ enum SettingsCategory {
   about,
 }
 
+/// A named section inside a settings category that a deep link can scroll
+/// straight to, so direct-entry cards （功能中心's 专属助手 / Shizuku 测试）
+/// land on their controls instead of the top of the category page.
+/// Both current anchors live in [SettingsCategory.globalBehavior]:
+/// [assistant] is the 专属助手 section, [shizukuProbe] is the Shizuku
+/// 读界面测试 card at the end of that same section.
+enum SettingsAnchor {
+  assistant,
+  shizukuProbe,
+}
+
 class SettingsCategorySpec {
   const SettingsCategorySpec({
     required this.title,

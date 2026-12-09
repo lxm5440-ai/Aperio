@@ -74,6 +74,9 @@ class AssistantIdentity {
 
   /// WeChat-style dual avatars in chat (AI left, user right). Default on;
   /// turning it off hides both message avatars and the floating face.
+  /// This is the single avatar-visibility field: 功能中心「虚拟形象 /
+  /// 双头像」 and 外观「显示消息头像」 both read/write it. The theme
+  /// snapshot's bubbleShowAvatar is legacy and no longer read.
   final bool showAvatars;
 
   /// AI avatar preset index into [assistantAvatarPresetNames].
@@ -86,7 +89,11 @@ class AssistantIdentity {
   /// Takes precedence over the preset and theme avatar when set.
   final String aiAvatarImagePath;
 
-  /// Custom user avatar image copied into app documents; empty = preset.
+  /// Legacy custom user avatar image (formerly picked in 全局行为).
+  /// The user avatar image now lives only in 设置 → 个人资料 (theme
+  /// customUserAvatarUri); this path is kept in the file so an old pick
+  /// still displays until the user picks/clears one there, which
+  /// clears it. Nothing writes a new value here.
   final String userAvatarImagePath;
 
   /// Translucent floating mini-window while the assistant operates
@@ -196,15 +203,48 @@ class AssistantIdentity {
   /// If [transcript] starts with a configured wake word, returns the rest
   /// of the sentence (possibly empty when only the wake word was spoken).
   /// Returns null when no wake word matches.
+  /// Homophone aliases ASR commonly produces for the default wake word
+  /// 「小欧」. Only applied when a configured wake word contains 小欧, so a
+  /// custom wake word never gains surprise aliases.
+  static const List<String> _xiaoOuAliases = <String>[
+    '小鸥',
+    '小藕',
+    '小呕',
+    '小偶',
+    '晓欧',
+    '晓鸥',
+    '小欧',
+    '小欧小欧',
+    '小鸥小鸥',
+    '小藕小藕',
+  ];
+
   String? stripWakeWord(String transcript) {
-    final text = transcript.trim();
+    // ASR often prefixes punctuation or filler （嗯/啊/那个…） before the
+    // wake word; drop those (repeatedly) before matching.
+    var text = transcript.trim();
+    final filler = RegExp(
+      r'^[\s，,。！!？?、:：;；~～·…\-—_"“”‘’]+'
+      r'|^(嗯+|啊+|哦+|呃+|额+|那个|就是|然后|哎+|喂+)[\s，,。！!？?、:：;；~～]*',
+    );
+    while (true) {
+      final stripped = text.replaceFirst(filler, '').trim();
+      if (stripped == text) break;
+      text = stripped;
+    }
     if (text.isEmpty) return null;
-    for (final word in wakeWords) {
-      if (word.isEmpty) continue;
+    // Longest first so 小欧小欧 wins over 小欧.
+    final candidates = <String>{
+      for (final word in wakeWords)
+        if (word.trim().isNotEmpty) word.trim(),
+      if (wakeWords.any((word) => word.contains('小欧'))) ..._xiaoOuAliases,
+    }.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final word in candidates) {
       if (text.startsWith(word)) {
         return text
             .substring(word.length)
-            .replaceFirst(RegExp(r'^[\s，,。！!？?、:：;；]+'), '')
+            .replaceFirst(RegExp(r'^[\s，,。！!？?、:：;；~～]+'), '')
             .trim();
       }
     }

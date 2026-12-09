@@ -20,9 +20,7 @@ import 'FeatureCenter.dart';
 /// [routeIdCandidates] are tried in order against the live route catalog;
 /// the first registered one wins. If none is registered (plugin disabled
 /// or not installed yet) the tap explains that and opens the package
-/// manager instead of landing on a dead page. A module with
-/// [anchorFeatureCenter] instead scrolls to the 功能中心 section embedded
-/// below on this page — its only host — rather than opening a route.
+/// manager instead of landing on a dead page.
 class _WorkbenchModule {
   const _WorkbenchModule({
     required this.title,
@@ -30,7 +28,6 @@ class _WorkbenchModule {
     required this.icon,
     required this.accent,
     this.routeIdCandidates = const <String>[],
-    this.anchorFeatureCenter = false,
     this.settingsCategory,
   });
 
@@ -39,7 +36,6 @@ class _WorkbenchModule {
   final IconData icon;
   final Color accent;
   final List<String> routeIdCandidates;
-  final bool anchorFeatureCenter;
 
   /// When set, the card deep-links into that settings category instead of
   /// opening the settings home — e.g. Token 用量 goes straight to the
@@ -48,13 +44,16 @@ class _WorkbenchModule {
   final SettingsCategory? settingsCategory;
 }
 
+/// Core modules only carry destinations that have no other entry on this
+/// page: 工作流 is reached from the 新建对话 dialog's two-way choice, and
+/// 功能中心 is embedded right below — neither gets a duplicate card here.
 const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
   _WorkbenchModule(
-    title: '工作流',
-    subtitle: '自动化流程与执行记录',
-    icon: Icons.account_tree_outlined,
+    title: 'Token 用量',
+    subtitle: '消耗统计与额度',
+    icon: Icons.data_usage_outlined,
     accent: Color(0xFFD97706),
-    routeIdCandidates: <String>['toolpkg:com.operit.workflow:ui:workflow'],
+    settingsCategory: SettingsCategory.usage,
   ),
   _WorkbenchModule(
     title: '包管理',
@@ -63,14 +62,18 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     accent: Color(0xFF92400E),
     routeIdCandidates: <String>['native.package_manager'],
   ),
-  _WorkbenchModule(
-    title: '功能中心',
-    subtitle: '常用开关就在下方',
-    icon: Icons.tune_outlined,
-    accent: Color(0xFFC2410C),
-    anchorFeatureCenter: true,
-  ),
 ];
+
+/// The workflow destination behind the 新建对话 dialog's 工作流 option.
+/// Kept out of [_coreModules] so the dialog stays the single workflow
+/// entry on this page.
+const _WorkbenchModule _workflowModule = _WorkbenchModule(
+  title: '工作流',
+  subtitle: '自动化流程与执行记录',
+  icon: Icons.account_tree_outlined,
+  accent: Color(0xFFD97706),
+  routeIdCandidates: <String>['toolpkg:com.operit.workflow:ui:workflow'],
+);
 
 /// Native workbench hub: start a chat, jump into a core module, or reopen
 /// a recent conversation. Recent conversations come straight from the chat
@@ -88,16 +91,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     ProxyCoreRuntimeBridge(),
   );
 
-  final TextEditingController _searchController = TextEditingController();
-  final GlobalKey _featureCenterKey = GlobalKey();
-  String _query = '';
   bool _creatingChat = false;
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
 
   void _showMessage(String message) {
     if (!mounted) {
@@ -114,10 +108,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   /// back returns here. Unregistered routes fall back to the package
   /// manager with an explanation instead of failing silently.
   void _openModule(_WorkbenchModule module) {
-    if (module.anchorFeatureCenter) {
-      _scrollToFeatureCenter();
-      return;
-    }
     final category = module.settingsCategory;
     if (category != null) {
       final entry = ScreenRouteRegistry.toEntry(
@@ -138,23 +128,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     }
     _showMessage('「${module.title}」尚未启用，已为你打开包管理');
     AppRouterGateway.navigate(routeId: 'native.package_manager');
-  }
-
-  /// Scrolls to the embedded 功能中心 section (its only host) instead of
-  /// opening a second copy of it somewhere else.
-  void _scrollToFeatureCenter() {
-    final targetContext = _featureCenterKey.currentContext;
-    if (targetContext == null) {
-      return;
-    }
-    unawaited(
-      Scrollable.ensureVisible(
-        targetContext,
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOut,
-        alignment: 0.05,
-      ),
-    );
   }
 
   /// Creates a fresh conversation (reusing an existing empty one first, so
@@ -202,7 +175,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       await _createNewChat();
       return;
     }
-    _openModule(_coreModules.first);
+    _openModule(_workflowModule);
   }
 
   Future<void> _createNewChat() async {
@@ -252,11 +225,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     }
   }
 
-  bool _matches(String text) {
-    final query = _query.trim().toLowerCase();
-    return query.isEmpty || text.toLowerCase().contains(query);
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -275,10 +243,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       ),
       colorScheme.surfaceContainerLow,
     );
-    final modules = _coreModules
-        .where((module) => _matches('${module.title} ${module.subtitle}'))
-        .toList(growable: false);
-
     return ColoredBox(
       color: pageBackground,
       child: ListView(
@@ -292,7 +256,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '工作流、插件与常用开关，一处直达',
+            '用量、插件与常用开关，一处直达',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: colorScheme.onSurfaceVariant,
             ),
@@ -319,31 +283,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 16),
-          SearchBar(
-            controller: _searchController,
-            hintText: '搜索模块',
-            leading: const Icon(Icons.search),
-            trailing: <Widget>[
-              if (_query.isNotEmpty)
-                IconButton(
-                  icon: const Icon(Icons.clear),
-                  tooltip: '清除搜索',
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() => _query = '');
-                  },
-                ),
-            ],
-            elevation: const WidgetStatePropertyAll<double>(0),
-            backgroundColor: WidgetStatePropertyAll<Color>(cardColor),
-            shape: WidgetStatePropertyAll<OutlinedBorder>(
-              RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(16),
-              ),
-            ),
-            onChanged: (value) => setState(() => _query = value),
-          ),
           const SizedBox(height: 20),
           Text(
             '核心模块',
@@ -352,35 +291,30 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          if (modules.isEmpty)
-            _EmptyHint(cardColor: cardColor, text: '没有匹配的模块')
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final columns = constraints.maxWidth >= 700 ? 4 : 2;
-                return GridView.count(
-                  crossAxisCount: columns,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 10,
-                  crossAxisSpacing: 10,
-                  childAspectRatio: columns == 4 ? 1.35 : 1.5,
-                  children: <Widget>[
-                    for (final module in modules)
-                      _ModuleCard(
-                        module: module,
-                        cardColor: cardColor,
-                        isDark: isDark,
-                        onTap: () => _openModule(module),
-                      ),
-                  ],
-                );
-              },
-            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              return GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: constraints.maxWidth >= 700 ? 2.6 : 1.5,
+                children: <Widget>[
+                  for (final module in _coreModules)
+                    _ModuleCard(
+                      module: module,
+                      cardColor: cardColor,
+                      isDark: isDark,
+                      onTap: () => _openModule(module),
+                    ),
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 20),
           Text(
             '功能中心',
-            key: _featureCenterKey,
             style: theme.textTheme.titleMedium?.copyWith(
               fontWeight: FontWeight.w700,
             ),
@@ -462,29 +396,3 @@ class _ModuleCard extends StatelessWidget {
   }
 }
 
-class _EmptyHint extends StatelessWidget {
-  const _EmptyHint({required this.cardColor, required this.text});
-
-  final Color cardColor;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      decoration: BoxDecoration(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
-  }
-}

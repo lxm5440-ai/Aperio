@@ -268,14 +268,20 @@ class ScreenRouteRegistry {
 
   static OperitScreen _buildSettingsScreen(Map<String, Object?> args) {
     final category = args['category'];
-    if (category == null) {
-      return const SettingsScreenRoute();
-    }
-    if (category is! String) {
+    final anchor = args['anchor'];
+    if (category != null && category is! String) {
       throw StateError('Invalid Settings.category: $category');
     }
+    if (anchor != null && anchor is! String) {
+      throw StateError('Invalid Settings.anchor: $anchor');
+    }
     return SettingsScreenRoute(
-      category: _enumByName(SettingsCategory.values, category),
+      category: category == null
+          ? null
+          : _enumByName(SettingsCategory.values, category as String),
+      anchor: anchor == null
+          ? null
+          : _enumByName(SettingsAnchor.values, anchor as String),
     );
   }
 

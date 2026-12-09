@@ -11,8 +11,17 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.provider.Settings
+import android.widget.Toast
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
@@ -28,9 +37,17 @@ import org.json.JSONObject
  * (assets/wake, packaged at build time by the fetchWakeWordModel Gradle
  * task). The wake word comes from assistant_identity.json (Settings,
  * user-editable; default 小欧小欧) and is converted to pinyin keyword
- * tokens. On a hit the microphone is released first, then MainActivity
- * is launched with [MainActivity.ASSISTANT_LAUNCH_EXTRA] so the existing
- * voice flow (listen -> auto-send -> spoken reply) takes over.
+ * tokens. On a hit the user gets immediate feedback (short vibration +
+ * beep) and the voice overlay (在听 + live transcript + reply text)
+ * opens on top of whatever app is showing: MainActivity is NOT brought
+ * to the foreground when the overlay permission is granted, so the
+ * whole listen -> answer -> spoken-reply exchange stays in the
+ * floating window until the user taps 全屏. This service stays in the
+ * foreground (microphone type) for the duration of that session so
+ * background speech capture stays legal, then re-arms wake listening
+ * when the session ends and background wake is still enabled. Only
+ * without the overlay permission does a hit fall back to launching
+ * MainActivity full-screen, and it says so in a toast.
  *
  * Honest states: missing model, unsupported wake-word characters, or a
  * busy microphone all surface in the notification and stop the service
@@ -39,6 +56,10 @@ import org.json.JSONObject
  */
 class WakeWordService : Service() {
     @Volatile private var listening = false
+    /** True between a wake hit and Dart reporting the voice session over. */
+    @Volatile private var voiceSessionActive = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var voiceTimeout: Runnable? = null
     private var worker: Thread? = null
     private var recorder: AudioRecord? = null
     private var spotter: KeywordSpotter? = null
@@ -50,7 +71,11 @@ class WakeWordService : Service() {
             shutdown()
             return START_NOT_STICKY
         }
-        if (listening) return START_NOT_STICKY
+        if (intent?.action == ACTION_VOICE_DONE) {
+            onVoiceSessionDone()
+            return START_NOT_STICKY
+        }
+        if (listening || voiceSessionActive) return START_NOT_STICKY
         val identity = readIdentity()
         var wakeWord = identity.first
         var keywordLine = keywordLineFor(wakeWord, identity.second)
@@ -91,6 +116,39 @@ class WakeWordService : Service() {
             start()
         }
         return START_NOT_STICKY
+    }
+
+    /** Re-arms wake listening after a voice session, if still enabled. */
+    private fun restartListeningIfEnabled() {
+        if (!backgroundWakeEnabled()) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        // Full start path again (identity, model, foreground, worker);
+        // the voiceSessionActive guard above must not block it.
+        voiceSessionActive = false
+        onStartCommand(Intent(this, WakeWordService::class.java), 0, 0)
+        if (!listening) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun backgroundWakeEnabled(): Boolean {
+        val candidates = listOf(
+            File(filesDir, "assistant_identity.json"),
+            File(filesDir, "app_flutter/assistant_identity.json"),
+        )
+        for (file in candidates) {
+            try {
+                if (!file.exists()) continue
+                return JSONObject(file.readText())
+                    .optBoolean("backgroundWakeEnabled", false)
+            } catch (_: Exception) {
+            }
+        }
+        return false
     }
 
     override fun onDestroy() {
@@ -286,6 +344,79 @@ class WakeWordService : Service() {
     private fun onWakeHit() {
         listening = false
         releaseAudio()
+        // Immediate, unmissable confirmation that the call landed:
+        // vibration + beep + the voice overlay showing 在听. The user
+        // must never be left guessing whether the wake word worked.
+        feedback(success = true)
+        writeDiagnostics("唤醒命中，正在打开语音小窗")
+        voiceSessionActive = true
+        // Safety net: if Dart never reports the session over (crash,
+        // killed engine), do not hold the microphone foreground
+        // service forever.
+        voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable {
+            if (voiceSessionActive) {
+                android.util.Log.w(TAG, "Voice session timed out; re-arming wake")
+                onVoiceSessionDone()
+            }
+        }
+        voiceTimeout = timeout
+        mainHandler.postDelayed(timeout, VOICE_SESSION_TIMEOUT_MS)
+
+        val activity = MainActivity.currentActivity()
+        val canOverlay = Settings.canDrawOverlays(this)
+        if (canOverlay) {
+            // Stay in the floating window: show 在听 now, let the
+            // existing voice flow drive transcript/reply updates.
+            OperationOverlayService.showVoice(this, "在听，请说话…")
+            updateForegroundNotification("语音小窗进行中，点全屏可打开应用")
+            if (activity != null && !MainActivity.isForeground()) {
+                // Engine alive in background: talk through the overlay
+                // channel, never bring the app to the front.
+                activity.requestWakeVoice(overlay = true)
+                return
+            }
+            if (activity != null) {
+                // Already inside the app: in-app waveform is the UI,
+                // no overlay session needed.
+                OperationOverlayService.hideVoice(this)
+                // Keep voiceSessionActive (and the timeout backstop):
+                // re-arming KWS now would fight the in-app STT for the
+                // microphone. Dart reports wakeVoiceDone when the
+                // exchange ends, which re-arms wake listening.
+                activity.requestWakeVoice(overlay = false)
+                return
+            }
+            // Cold start: launch only to create the engine; Dart acks
+            // the overlay session and MainActivity then moves its task
+            // to the back, leaving just the voice overlay visible.
+            val launch = Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_ASSIST)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
+                .putExtra(MainActivity.ASSISTANT_LAUNCH_EXTRA, true)
+                .putExtra(MainActivity.WAKE_OVERLAY_EXTRA, true)
+            try {
+                startActivity(launch)
+                return
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Cold overlay launch failed", error)
+                // Fall through to the honest full-screen attempt below.
+            }
+        }
+        // No overlay permission (or cold launch failed): say so plainly
+        // and open the app full-screen instead of silently doing less.
+        mainHandler.post {
+            Toast.makeText(
+                this,
+                if (canOverlay) "已唤醒，语音小窗打开失败，正在打开应用"
+                else "已唤醒；未开启悬浮窗权限，正在打开应用",
+                Toast.LENGTH_LONG,
+            ).show()
+        }
         val launch = Intent(this, MainActivity::class.java)
             .setAction(Intent.ACTION_ASSIST)
             .addFlags(
@@ -296,11 +427,83 @@ class WakeWordService : Service() {
             .putExtra(MainActivity.ASSISTANT_LAUNCH_EXTRA, true)
         try {
             startActivity(launch)
+            // Dart reports wakeVoiceDone when the exchange ends; until
+            // then this service stays foreground as microphone cover.
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Could not launch assistant on wake hit", error)
+            feedback(success = false)
+            voiceSessionActive = false
+            voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+            notifyAndStop("已唤醒，但打开应用失败，请手动打开 Aperio 后重试")
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+    }
+
+    /** Dart finished the wake voice exchange (reply read, cancelled, or failed). */
+    private fun onVoiceSessionDone() {
+        voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+        voiceTimeout = null
+        if (!voiceSessionActive && !listening) {
+            // Session ran full-screen after this service had stopped;
+            // still honour re-arming when background wake is enabled.
+            restartListeningIfEnabled()
+            return
+        }
+        voiceSessionActive = false
+        writeDiagnostics("语音小窗结束，恢复唤醒聆听")
+        restartListeningIfEnabled()
+    }
+
+    private fun updateForegroundNotification(text: String) {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification(text),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification(text))
+            }
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Foreground notification update failed", error)
+        }
+    }
+
+    /** Short vibration + beep on a hit; double buzz + low tone on failure. */
+    private fun feedback(success: Boolean) {
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= 31) {
+                getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Vibrator::class.java)
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                vibrator?.vibrate(
+                    if (success) {
+                        VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE)
+                    } else {
+                        VibrationEffect.createWaveform(longArrayOf(0, 90, 80, 90), -1)
+                    },
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(if (success) 70 else 200)
+            }
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Wake vibration failed", error)
+        }
+        try {
+            val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
+            tone.startTone(
+                if (success) ToneGenerator.TONE_PROP_BEEP
+                else ToneGenerator.TONE_PROP_NACK,
+                180,
+            )
+            mainHandler.postDelayed({ try { tone.release() } catch (_: Exception) {} }, 400)
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Wake beep failed", error)
+        }
     }
 
     private fun releaseAudio() {
@@ -316,6 +519,9 @@ class WakeWordService : Service() {
 
     private fun shutdown() {
         listening = false
+        voiceSessionActive = false
+        voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+        voiceTimeout = null
         releaseAudio()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -422,6 +628,8 @@ class WakeWordService : Service() {
         private const val SAMPLE_RATE = 16000
         const val DEFAULT_WAKE_WORD = "小欧小欧"
         const val ACTION_STOP = "app.operit.wake.STOP"
+        const val ACTION_VOICE_DONE = "app.operit.wake.VOICE_DONE"
+        private const val VOICE_SESSION_TIMEOUT_MS = 3 * 60 * 1000L
 
         /** True while TTS speaks; KWS drops samples (anti self-trigger). */
         @Volatile var ttsSpeaking = false
@@ -435,6 +643,18 @@ class WakeWordService : Service() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, WakeWordService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Voice exchange over: re-arm wake listening if still enabled. */
+        fun voiceDone(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, WakeWordService::class.java)
+                        .setAction(ACTION_VOICE_DONE),
+                )
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "voiceDone failed", error)
+            }
         }
 
         /**

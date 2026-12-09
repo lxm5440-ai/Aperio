@@ -19,9 +19,15 @@ class MainActivity : FlutterActivity() {
         const val NOTIFICATION_ACTIVATION_EXTRA = "app.operit.notificationActivation"
         const val ASSISTANT_LAUNCH_EXTRA = "app.operit.assistantLaunch"
         const val OVERLAY_SEND_EXTRA = "app.operit.overlaySendText"
+        /** Wake hit wants the floating voice window, not full-screen. */
+        const val WAKE_OVERLAY_EXTRA = "app.operit.wakeOverlay"
         @Volatile private var activeActivity: MainActivity? = null
+        @Volatile private var foreground = false
 
         fun currentActivity(): MainActivity? = activeActivity
+
+        /** True while the app itself is on screen (no overlay needed). */
+        fun isForeground(): Boolean = foreground
     }
 
     private lateinit var runtimeHost: AndroidRuntimeHost
@@ -34,6 +40,9 @@ class MainActivity : FlutterActivity() {
     private var notificationActivationReceiverReady = false
     private var assistantChannel: MethodChannel? = null
     private var pendingAssistantLaunch = false
+    private var pendingWakeOverlay = false
+    /** Floating voice session running: onStop must not show the dot over it. */
+    @Volatile private var wakeOverlaySessionActive = false
     private var pendingOverlayText: String? = null
 
     /** Initializes the runtime host while Flutter owns the system bar layout. */
@@ -54,6 +63,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         activeActivity = this
+        foreground = true
         requestHighestRefreshRate()
         pendingDotShow?.let { dotHandler.removeCallbacks(it) }
         // Resident light dot: hidden while the app is foreground.
@@ -62,10 +72,13 @@ class MainActivity : FlutterActivity() {
 
     override fun onStop() {
         super.onStop()
+        foreground = false
         // ...and it comes back by itself when the user leaves the app,
         // instead of vanishing after one trip back into the chat.
         // 300ms delay avoids flicker on quick window switches.
-        if (OperationOverlayService.dotEnabledInSettings(this)) {
+        if (!wakeOverlaySessionActive &&
+            OperationOverlayService.dotEnabledInSettings(this)
+        ) {
             val runnable = Runnable { OperationOverlayService.showDot(this) }
             pendingDotShow = runnable
             dotHandler.postDelayed(runnable, 300)
@@ -142,6 +155,34 @@ class MainActivity : FlutterActivity() {
                         pendingAssistantLaunch = false
                         result.success(pending)
                     }
+                    "takeWakeOverlay" -> {
+                        val pending = pendingWakeOverlay
+                        pendingWakeOverlay = false
+                        result.success(pending)
+                    }
+                    "updateVoiceOverlay" -> {
+                        // Dart drives the floating voice window:
+                        // 在听/识别文字/思考中/回复文字/失败提示.
+                        val phase = call.argument<String>("phase") ?: "listening"
+                        val text = call.argument<String>("text") ?: ""
+                        val level = call.argument<Double>("level")?.toFloat() ?: 0f
+                        result.success(
+                            OperationOverlayService.updateVoice(
+                                this, phase, text, level,
+                            ),
+                        )
+                    }
+                    "hideVoiceOverlay" -> {
+                        OperationOverlayService.hideVoice(this)
+                        result.success(true)
+                    }
+                    "wakeVoiceDone" -> {
+                        // Exchange over: WakeWordService re-arms wake
+                        // listening when background wake stays enabled.
+                        wakeOverlaySessionActive = false
+                        WakeWordService.voiceDone(this)
+                        result.success(true)
+                    }
                     "startBackgroundWake" -> {
                         try { WakeWordService.start(this); result.success(true) }
                         catch (e: Exception) { result.error("WAKE_START_FAILED", e.message, null) }
@@ -217,11 +258,25 @@ class MainActivity : FlutterActivity() {
                         }.start()
                     }
                     "openBatterySettings" -> {
-                        try {
-                            val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                                .setData(android.net.Uri.parse("package:$packageName"))
-                            startActivity(intent); result.success(true)
-                        } catch (e: Exception) { result.error("BATTERY_SETTINGS_FAILED", e.message, null) }
+                        // Samsung guide entry (see SamsungBatteryGuide):
+                        // exemption prompt first, then the per-app battery
+                        // page （不受限制/永不休眠）, then generic fallbacks.
+                        var lastError: Exception? = null
+                        var opened = false
+                        for (intent in batteryWhitelistIntents(this)) {
+                            try {
+                                startActivity(intent); opened = true; break
+                            } catch (e: Exception) { lastError = e }
+                        }
+                        if (opened) result.success(true)
+                        else result.error(
+                            "BATTERY_SETTINGS_FAILED",
+                            lastError?.message ?: "no battery settings page",
+                            null,
+                        )
+                    }
+                    "isBatteryWhitelisted" -> {
+                        result.success(isIgnoringBatteryOptimizations(this))
                     }
                     else -> result.notImplemented()
                 }
@@ -268,6 +323,69 @@ class MainActivity : FlutterActivity() {
     private fun recordOverlaySend(intent: Intent?) {
         val text = intent?.getStringExtra(OVERLAY_SEND_EXTRA)?.trim()
         if (!text.isNullOrEmpty()) requestOverlaySend(text)
+    }
+
+    /**
+     * Wake hit / dot long-press / mini 说话: start listening in Dart.
+     * With [overlay] the exchange stays in the floating voice window
+     * and this activity is never brought to the front.
+     */
+    fun requestWakeVoice(overlay: Boolean) {
+        pendingAssistantLaunch = true
+        pendingWakeOverlay = overlay
+        if (overlay) wakeOverlaySessionActive = true
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod(
+                    "wakeVoice",
+                    mapOf("overlay" to overlay),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) {
+                            pendingAssistantLaunch = false
+                            pendingWakeOverlay = false
+                        }
+                        override fun error(c: String, m: String?, d: Any?) {}
+                        override fun notImplemented() {}
+                    },
+                )
+            } catch (_: Exception) {
+                // Keep pending; takeAssistantLaunch delivers on bind.
+            }
+        }
+    }
+
+    /** Voice overlay 取消: stop listening/speaking/processing in Dart. */
+    fun requestOverlayVoiceCancel(close: Boolean = false) {
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod(
+                    "overlayVoiceCancel",
+                    mapOf("close" to close),
+                )
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Voice overlay 打断: stop TTS and listen for a new command. */
+    fun requestOverlayVoiceInterrupt() {
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod("overlayVoiceInterrupt", null)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** Voice overlay 全屏: Dart stops driving the floating window. */
+    fun requestOverlayFullscreen() {
+        wakeOverlaySessionActive = false
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod("overlayFullscreen", null)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     /** Floating mini-window 停止: cancel the current turn in Flutter. */
@@ -342,6 +460,12 @@ class MainActivity : FlutterActivity() {
             intent.getBooleanExtra(ASSISTANT_LAUNCH_EXTRA, false) ||
             intent.getStringExtra(ASSISTANT_LAUNCH_EXTRA) == "true"
         if (!isAssistantLaunch) return
+        val wakeOverlay = intent.getBooleanExtra(WAKE_OVERLAY_EXTRA, false) &&
+            android.provider.Settings.canDrawOverlays(this)
+        if (wakeOverlay) {
+            pendingWakeOverlay = true
+            wakeOverlaySessionActive = true
+        }
         // Keep the launch pending until Dart acknowledges it: the channel
         // may exist before the chat page has bound its handler, and a
         // fire-and-forget invoke would be lost in that window. The chat
@@ -351,10 +475,21 @@ class MainActivity : FlutterActivity() {
         try {
             channel.invokeMethod(
                 "assistantLaunch",
-                null,
+                mapOf("overlay" to wakeOverlay),
                 object : MethodChannel.Result {
                     override fun success(result: Any?) {
                         pendingAssistantLaunch = false
+                        pendingWakeOverlay = false
+                        if (wakeOverlay) {
+                            // Cold wake start: the engine exists only to
+                            // serve the floating voice window. Step back
+                            // behind the user's previous app; the overlay
+                            // (already showing 在听) stays on top. If the
+                            // system refuses, we simply stay full-screen.
+                            dotHandler.postDelayed({
+                                try { moveTaskToBack(true) } catch (_: Exception) {}
+                            }, 500)
+                        }
                     }
 
                     override fun error(
