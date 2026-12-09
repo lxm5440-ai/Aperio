@@ -39,6 +39,11 @@ internal class AndroidUiServer(private val context: Context) {
     private var distinctSuccess = mutableSetOf<String>()
     private var lastSuccessAtMs = 0L
     private var lastOverlayUpdateMs = 0L
+    // Dead-loop detection (Open-AutoGLM community idea, Apache-2.0):
+    // same action signature + unchanged screen hash, 3rd time blocked.
+    private var repeatSignature: String? = null
+    private var repeatScreenHash = 0
+    private var repeatCount = 0
 
     /** Selects the already-authorized platform capability without requesting permissions. */
     fun isAuthorized(): Boolean = Build.VERSION.SDK_INT >= 30 && (liveServer() != null ||
@@ -183,8 +188,43 @@ internal class AndroidUiServer(private val context: Context) {
             }
             stepCount
         }
+        val operation = request.optString("operation")
+        val isInput = operation in INPUT_OPERATIONS
+        // Snapshot before input for dead-loop/danger checks and the
+        // after-action verification summary. Best-effort: a failed
+        // snapshot never blocks the action itself.
+        val beforePage = if (isInput) {
+            try {
+                executeAutomationRaw(
+                    JSONObject().put("operation", "get_page_info")
+                        .put("parameters", JSONObject()),
+                )
+            } catch (_: Exception) { null }
+        } else null
+        if (isInput && beforePage != null) {
+            checkSensitiveAction(request, beforePage)
+            val hash = screenHash(beforePage)
+            synchronized(this) {
+                if (signature == repeatSignature && hash == repeatScreenHash) {
+                    repeatCount += 1
+                } else {
+                    repeatSignature = signature
+                    repeatScreenHash = hash
+                    repeatCount = 1
+                }
+                check(repeatCount < 3) {
+                    "防打转：同一动作已连续执行且界面无变化，已硬拦截。请换一种方法，或停下向用户汇报卡点，不要再重复同一动作。"
+                }
+            }
+        }
         try {
             val response = executeAutomationRaw(request)
+            if (operation == "get_page_info") {
+                addTextSummary(response)
+            }
+            if (isInput) {
+                addVerification(response, beforePage)
+            }
             synchronized(this) {
                 failedSignature = null
                 failedCount = 0
@@ -207,6 +247,154 @@ internal class AndroidUiServer(private val context: Context) {
                 }
             }
             throw error
+        }
+    }
+
+    /** Visible texts of a page snapshot, de-duplicated (order kept). */
+    private fun pageTexts(page: JSONObject): List<String> {
+        val texts = LinkedHashSet<String>()
+        fun walk(node: JSONObject?) {
+            if (node == null || texts.size >= 400) return
+            val text = node.optString("text").trim()
+            val desc = node.optString("contentDesc").trim()
+            if (text.isNotEmpty()) texts.add(text)
+            if (desc.isNotEmpty() && desc != text) texts.add(desc)
+            val children = node.optJSONArray("children") ?: return
+            for (index in 0 until children.length()) walk(children.optJSONObject(index))
+        }
+        walk(page.optJSONObject("uiElements"))
+        return texts.toList()
+    }
+
+    /** Cheap screen fingerprint: package + visible-text hash. */
+    private fun screenHash(page: JSONObject): Int =
+        (page.optString("packageName") + "|" + pageTexts(page).joinToString("|")).hashCode()
+
+    /**
+     * Node de-noise subset: merged de-duplicated texts sorted top to
+     * bottom (by bounds when parseable), capped, added alongside the
+     * full tree so weak free models get a readable summary first.
+     */
+    private fun addTextSummary(page: JSONObject) {
+        try {
+            val rows = mutableListOf<Pair<Int, String>>()
+            val seen = HashSet<String>()
+            fun walk(node: JSONObject?) {
+                if (node == null || rows.size >= 200) return
+                val text = node.optString("text").trim()
+                    .ifEmpty { node.optString("contentDesc").trim() }
+                if (text.isNotEmpty() && seen.add(text)) {
+                    val numbers = Regex("-?\\d+").findAll(node.optString("bounds"))
+                        .map { it.value.toIntOrNull() ?: 0 }.toList()
+                    rows.add((if (numbers.size >= 2) numbers[1] else Int.MAX_VALUE) to text)
+                }
+                val children = node.optJSONArray("children") ?: return
+                for (index in 0 until children.length()) walk(children.optJSONObject(index))
+            }
+            walk(page.optJSONObject("uiElements"))
+            val summary = JSONArray()
+            rows.sortedBy { it.first }.take(120).forEach { summary.put(it.second) }
+            page.put("textSummary", summary)
+        } catch (_: Exception) {
+            // Summary is a bonus; the full tree is already in the reply.
+        }
+    }
+
+    /**
+     * Sensitive-action guard (Open-AutoGLM confirmation/take-over idea,
+     * Apache-2.0): payment/delete/send/authorize taps need explicit
+     * user confirmation (parameters.user_confirmed=true after asking);
+     * login/captcha input stops for human take-over.
+     */
+    private fun checkSensitiveAction(request: JSONObject, page: JSONObject) {
+        val operation = request.optString("operation")
+        val parameters = request.optJSONObject("parameters") ?: JSONObject()
+        val texts = pageTexts(page)
+        if (operation == "set_input_text" &&
+            texts.any { it.contains("验证码") }
+        ) {
+            throw IllegalStateException(
+                "检测到验证码界面，已停下：请提示用户本人接管输入，不要代填验证码。",
+            )
+        }
+        if (operation != "tap" && operation != "long_press") return
+        if (parameters.optBoolean("user_confirmed", false)) return
+        val x = parameters.optDouble("x", -1.0)
+        val y = parameters.optDouble("y", -1.0)
+        var targetText = ""
+        fun walk(node: JSONObject?) {
+            if (node == null || targetText.isNotEmpty()) return
+            val numbers = Regex("-?\\d+").findAll(node.optString("bounds"))
+                .map { it.value.toDoubleOrNull() ?: 0.0 }.toList()
+            if (numbers.size >= 4 && x >= numbers[0] && x <= numbers[2] &&
+                y >= numbers[1] && y <= numbers[3]
+            ) {
+                val text = node.optString("text").trim()
+                    .ifEmpty { node.optString("contentDesc").trim() }
+                if (text.isNotEmpty()) { targetText = text; return }
+            }
+            val children = node.optJSONArray("children") ?: return
+            for (index in 0 until children.length()) walk(children.optJSONObject(index))
+        }
+        walk(page.optJSONObject("uiElements"))
+        val danger = listOf(
+            "支付", "付款", "删除", "发送", "授权", "转账", "确认订单",
+            "立即购买", "下单", "注销", "解绑",
+        )
+        if (danger.any { targetText.contains(it) }) {
+            throw IllegalStateException(
+                "敏感操作确认：即将点击「$targetText」，已拦截。请先向用户说明并取得明确同意，" +
+                    "同意后重试并在 parameters 里带 user_confirmed=true。",
+            )
+        }
+        if (targetText.contains("登录") || targetText.contains("验证码")) {
+            throw IllegalStateException(
+                "检测到登录/验证码入口「$targetText」，已停下：请提示用户本人接管，不要代操作登录。",
+            )
+        }
+    }
+
+    /**
+     * After-action verification: re-read the node tree and attach a
+     * change summary so the model need not spend another round-trip,
+     * and unverified success is labelled as possibly not effective.
+     */
+    private fun addVerification(response: JSONObject, beforePage: JSONObject?) {
+        try {
+            Thread.sleep(350)
+            val afterPage = executeAutomationRaw(
+                JSONObject().put("operation", "get_page_info")
+                    .put("parameters", JSONObject()),
+            )
+            val beforeTexts = beforePage?.let { pageTexts(it).toSet() } ?: emptySet()
+            val afterTexts = pageTexts(afterPage).toSet()
+            val added = (afterTexts - beforeTexts).take(8)
+            val removed = (beforeTexts - afterTexts).take(8)
+            val beforePkg = beforePage?.optString("packageName") ?: ""
+            val afterPkg = afterPage.optString("packageName")
+            val changed = added.isNotEmpty() || removed.isNotEmpty() ||
+                (beforePkg.isNotEmpty() && beforePkg != afterPkg)
+            response.put("pageChanged", changed)
+            response.put(
+                "verification",
+                when {
+                    beforePage == null -> "操作已执行（无操作前快照，未做变化对比）"
+                    !changed -> "操作已执行，但界面无变化，可能未生效：请换方法或检查坐标/节点，不要假报成功"
+                    else -> buildString {
+                        append("操作后界面已变化")
+                        if (beforePkg.isNotEmpty() && beforePkg != afterPkg) {
+                            append("；前台应用 $beforePkg → $afterPkg")
+                        }
+                        if (added.isNotEmpty()) append("；新出现：${added.joinToString("、")}")
+                        if (removed.isNotEmpty()) append("；消失：${removed.joinToString("、")}")
+                    }
+                },
+            )
+        } catch (error: Exception) {
+            response.put(
+                "verification",
+                "操作已执行，验证读取失败（${error.message ?: error.javaClass.simpleName}），请自行读界面确认",
+            )
         }
     }
 
@@ -520,6 +708,11 @@ internal class AndroidUiServer(private val context: Context) {
         /** Operations safe to replay once after a dead-Binder reconnect. */
         private val READ_ONLY_OPERATIONS = setOf(
             "get_page_info", "list_windows", "list_displays", "get_window_frame",
+        )
+
+        /** Input operations that get snapshot/verify/danger checks. */
+        private val INPUT_OPERATIONS = setOf(
+            "tap", "long_press", "swipe", "set_input_text", "press_key",
         )
 
         @Volatile private var sharedInstance: AndroidUiServer? = null

@@ -837,7 +837,7 @@ class _TtsConfigDialogState extends State<_TtsConfigDialog> {
     _formatController = TextEditingController(
       text: catalog.defaultResponseFormat,
     );
-    _speedController = TextEditingController(text: '1.0');
+    _speedController = TextEditingController(text: '1.1');
     _httpMethodController = TextEditingController(
       text: catalog.defaultHttpMethod,
     );

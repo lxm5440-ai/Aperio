@@ -3912,6 +3912,16 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
                       style: const TextStyle(color: Colors.white, fontSize: 14),
                     ),
                   ),
+                  if (!listening)
+                    TextButton(
+                      onPressed: () {
+                        unawaited(TtsPlaybackController.instance.stop());
+                      },
+                      child: const Text(
+                        '停止',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                    ),
                   TextButton(
                     onPressed: () {
                       if (listening) {

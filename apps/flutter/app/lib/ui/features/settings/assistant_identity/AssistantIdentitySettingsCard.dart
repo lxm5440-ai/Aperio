@@ -413,16 +413,57 @@ class _AssistantIdentitySettingsCardState
         ),
         Align(
           alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _loaded
-                ? () => unawaited(
-                      _assistantChannel
-                          .invokeMethod<bool>('openBatterySettings')
-                          .catchError((Object _) => false),
-                    )
-                : null,
-            icon: const Icon(Icons.battery_saver_outlined),
-            label: const Text('电池不受限制设置'),
+          child: Wrap(
+            spacing: 8,
+            children: <Widget>[
+              TextButton.icon(
+                onPressed: _loaded
+                    ? () => unawaited(
+                          _assistantChannel
+                              .invokeMethod<bool>('openBatterySettings')
+                              .catchError((Object _) => false),
+                        )
+                    : null,
+                icon: const Icon(Icons.battery_saver_outlined),
+                label: const Text('电池不受限制设置'),
+              ),
+              TextButton.icon(
+                onPressed: _loaded
+                    ? () async {
+                        await _save();
+                        await _assistantChannel
+                            .invokeMethod<bool>('startBackgroundWake')
+                            .catchError((Object _) => false);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('已启动唤醒聆听，息屏说唤醒词试试；失败看通知或复制日志'),
+                          ),
+                        );
+                      }
+                    : null,
+                icon: const Icon(Icons.mic_outlined),
+                label: const Text('测试唤醒'),
+              ),
+              TextButton.icon(
+                onPressed: _loaded
+                    ? () async {
+                        final log = await _assistantChannel
+                            .invokeMethod<String>('getWakeDiagnostics')
+                            .catchError((Object _) => '读取日志失败');
+                        await Clipboard.setData(
+                          ClipboardData(text: log ?? '暂无唤醒日志'),
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('唤醒日志已复制，可粘贴反馈')),
+                        );
+                      }
+                    : null,
+                icon: const Icon(Icons.copy_outlined),
+                label: const Text('复制唤醒日志'),
+              ),
+            ],
           ),
         ),
         SwitchListTile(

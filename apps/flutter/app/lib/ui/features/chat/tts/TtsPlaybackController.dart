@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/bridge/OperitRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
@@ -573,9 +574,23 @@ class TtsPlaybackController extends ChangeNotifier {
   }
 
   /// Publishes one immutable playback snapshot.
+  static const MethodChannel _assistantChannel = MethodChannel(
+    'app.operit/assistant',
+  );
+
   void _publish(TtsPlaybackState state) {
     _state = state;
     notifyListeners();
+    // Tell the wake-word service to pause KWS decoding while speaking,
+    // so the assistant never wakes itself with its own voice.
+    final speaking =
+        state.phase == TtsPlaybackPhase.playing ||
+        state.phase == TtsPlaybackPhase.preparing;
+    _assistantChannel
+        .invokeMethod<bool>('setTtsSpeaking', <String, bool>{
+          'speaking': speaking,
+        })
+        .catchError((Object _) => false);
   }
 
   /// Publishes a terminal playback error.

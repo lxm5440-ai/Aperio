@@ -6,14 +6,18 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.animation.ValueAnimator
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
@@ -43,6 +47,10 @@ class OperationOverlayService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var mode: String = MODE_OPERATION
     private var breathAnimator: ValueAnimator? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dimRunnable: Runnable? = null
+    private var screenReceiver: BroadcastReceiver? = null
+    private var hiddenByLock = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -83,10 +91,68 @@ class OperationOverlayService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onCreate() {
+        super.onCreate()
+        // Lock screen hides the dot; unlocking restores it if enabled.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        if (mode == MODE_DOT && rootView != null) {
+                            hiddenByLock = true
+                            removeOverlay()
+                        }
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        if (hiddenByLock) {
+                            hiddenByLock = false
+                            if (dotEnabledInSettings(this@OperationOverlayService)) {
+                                mode = MODE_DOT
+                                ensureOverlay()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        screenReceiver = receiver
+        registerReceiver(
+            receiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            },
+        )
+    }
+
     override fun onDestroy() {
+        dimRunnable?.let { mainHandler.removeCallbacks(it) }
+        screenReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         removeOverlay()
         super.onDestroy()
     }
+
+    /** After 3s idle at the edge, dim to 40% and tuck 1/3 off-screen. */
+    private fun scheduleDotDim(view: View, params: WindowManager.LayoutParams) {
+        dimRunnable?.let { mainHandler.removeCallbacks(it) }
+        if (mode != MODE_DOT) return
+        val runnable = Runnable {
+            if (mode == MODE_DOT && rootView === view) {
+                val density = resources.displayMetrics.density
+                val width = resources.displayMetrics.widthPixels
+                view.alpha = 0.4f
+                params.x = if (params.x + view.width / 2 < width / 2) {
+                    -(view.width / 3)
+                } else {
+                    width - view.width * 2 / 3
+                }
+                try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+            }
+        }
+        dimRunnable = runnable
+        mainHandler.postDelayed(runnable, 3_000)
+    }
+
 
     private fun startForegroundWithNotification(status: String) {
         val manager = getSystemService(NotificationManager::class.java)
@@ -225,8 +291,10 @@ class OperationOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val prefs = getSharedPreferences("operit_overlay", MODE_PRIVATE)
-            x = prefs.getInt("x", dp(12))
-            y = prefs.getInt("y", dp(120))
+            // Clamp into the current screen (rotation/fold safe).
+            val metrics = resources.displayMetrics
+            x = prefs.getInt("x", dp(12)).coerceIn(0, maxOf(0, metrics.widthPixels - dp(48)))
+            y = prefs.getInt("y", dp(120)).coerceIn(0, maxOf(0, metrics.heightPixels - dp(48)))
         }
         layoutParams = params
 
@@ -236,6 +304,10 @@ class OperationOverlayService : Service() {
         var startX = 0
         var startY = 0
         var moved = false
+        var longPressed = false
+        var lastTapAtMs = 0L
+        var pendingSingleTap: Runnable? = null
+        var longPressRunnable: Runnable? = null
         container.setOnTouchListener { view, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -244,6 +316,21 @@ class OperationOverlayService : Service() {
                     startX = params.x
                     startY = params.y
                     moved = false
+                    longPressed = false
+                    view.alpha = 1f
+                    dimRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (mode == MODE_DOT) {
+                        // Long-press the dot: straight into voice.
+                        val runnable = Runnable {
+                            if (!moved && rootView === view) {
+                                longPressed = true
+                                bringChatToFront(voice = true)
+                                hide(this@OperationOverlayService, bringFront = false)
+                            }
+                        }
+                        longPressRunnable = runnable
+                        mainHandler.postDelayed(runnable, 600)
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -252,8 +339,9 @@ class OperationOverlayService : Service() {
                     if (kotlin.math.abs(dx) > dp(8) || kotlin.math.abs(dy) > dp(8)) {
                         moved = true
                     }
-                    params.x = startX + dx
-                    params.y = startY + dy
+                    val metrics = resources.displayMetrics
+                    params.x = (startX + dx).coerceIn(-view.width / 3, metrics.widthPixels - view.width * 2 / 3)
+                    params.y = (startY + dy).coerceIn(0, maxOf(0, metrics.heightPixels - view.height))
                     try {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
@@ -261,14 +349,31 @@ class OperationOverlayService : Service() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (!moved && !longPressed) {
                         if (mode == MODE_DOT) {
-                            showMini(this@OperationOverlayService)
+                            val now = System.currentTimeMillis()
+                            if (now - lastTapAtMs < 300) {
+                                // Double-tap the dot: back to chat.
+                                pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
+                                lastTapAtMs = 0L
+                                bringChatToFront()
+                                hide(this@OperationOverlayService, bringFront = false)
+                            } else {
+                                lastTapAtMs = now
+                                val runnable = Runnable {
+                                    if (rootView === view) {
+                                        showMini(this@OperationOverlayService)
+                                    }
+                                }
+                                pendingSingleTap = runnable
+                                mainHandler.postDelayed(runnable, 300)
+                            }
                         } else if (mode == MODE_OPERATION) {
                             bringChatToFront()
                             hide(this@OperationOverlayService, bringFront = false)
                         }
-                    } else {
+                    } else if (moved) {
                         // Snap to nearest edge and remember position.
                         val width = resources.displayMetrics.widthPixels
                         params.x = if (params.x + view.width / 2 < width / 2) dp(8)
@@ -276,7 +381,13 @@ class OperationOverlayService : Service() {
                         try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
                         getSharedPreferences("operit_overlay", MODE_PRIVATE).edit()
                             .putInt("x", params.x).putInt("y", params.y).apply()
+                        scheduleDotDim(view, params)
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    scheduleDotDim(view, params)
                     true
                 }
                 else -> false
@@ -286,6 +397,7 @@ class OperationOverlayService : Service() {
         try {
             wm.addView(container, params)
             rootView = container
+            scheduleDotDim(container, params)
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Overlay add failed; in-app status only", error)
             rootView = null

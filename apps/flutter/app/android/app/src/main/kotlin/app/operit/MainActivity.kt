@@ -45,10 +45,14 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Refreshes host activity state without overriding Flutter system bars. */
+    private val dotHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var pendingDotShow: Runnable? = null
+
     override fun onResume() {
         super.onResume()
         activeActivity = this
         requestHighestRefreshRate()
+        pendingDotShow?.let { dotHandler.removeCallbacks(it) }
         // Resident light dot: hidden while the app is foreground.
         OperationOverlayService.hideDotIfIdle(this)
     }
@@ -57,8 +61,11 @@ class MainActivity : FlutterActivity() {
         super.onStop()
         // ...and it comes back by itself when the user leaves the app,
         // instead of vanishing after one trip back into the chat.
+        // 300ms delay avoids flicker on quick window switches.
         if (OperationOverlayService.dotEnabledInSettings(this)) {
-            OperationOverlayService.showDot(this)
+            val runnable = Runnable { OperationOverlayService.showDot(this) }
+            pendingDotShow = runnable
+            dotHandler.postDelayed(runnable, 300)
         }
     }
 
@@ -134,6 +141,18 @@ class MainActivity : FlutterActivity() {
                     "stopBackgroundWake" -> {
                         try { WakeWordService.stop(this); result.success(true) }
                         catch (e: Exception) { result.error("WAKE_STOP_FAILED", e.message, null) }
+                    }
+                    "setTtsSpeaking" -> {
+                        WakeWordService.ttsSpeaking =
+                            call.argument<Boolean>("speaking") ?: false
+                        result.success(true)
+                    }
+                    "getWakeDiagnostics" -> {
+                        val file = java.io.File(filesDir, "wake_diagnostics.txt")
+                        result.success(
+                            if (file.exists()) file.readText().take(2000)
+                            else "暂无唤醒日志",
+                        )
                     }
                     "openOverlaySettings" -> {
                         try {

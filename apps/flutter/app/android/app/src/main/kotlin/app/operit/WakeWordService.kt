@@ -102,10 +102,13 @@ class WakeWordService : Service() {
     private fun listenLoop(modelDir: File, sensitivity: Int, keywordLine: String) {
         var dir = modelDir
         var lastError: Throwable? = null
-        // Two attempts: the second one re-copies the model from assets,
-        // which heals a truncated/corrupt filesDir/wake left by an older
-        // build (the old code trusted any non-empty file forever).
-        for (attempt in 0..1) {
+        // Self-healing watchdog (idea from Shizuku community watchdog):
+        // first failure re-copies the model from assets (heals a
+        // truncated filesDir/wake), then backoff retries 5s/15s/45s so a
+        // briefly busy microphone does not kill wake-up for good.
+        // Bounded: 4 attempts total, never an infinite loop.
+        val backoffMs = longArrayOf(5_000, 15_000, 45_000)
+        for (attempt in 0..3) {
             try {
                 listenOnce(dir, sensitivity)
                 return
@@ -120,8 +123,16 @@ class WakeWordService : Service() {
                         dir = prepareModelDir(keywordLine)
                     } catch (copyError: Throwable) {
                         lastError = copyError
-                        break
                     }
+                }
+                if (attempt < 3) {
+                    writeDiagnostics("唤醒重试 ${attempt + 1}/3，${backoffMs[attempt] / 1000}秒后重试：${error.javaClass.simpleName}")
+                    var waited = 0L
+                    while (listening && waited < backoffMs[attempt]) {
+                        Thread.sleep(250)
+                        waited += 250
+                    }
+                    if (!listening) return
                 }
             }
         }
@@ -130,6 +141,7 @@ class WakeWordService : Service() {
             val detail = lastError?.let {
                 "${it.javaClass.simpleName}: ${it.message?.take(80) ?: ""}"
             } ?: "未知错误"
+            writeDiagnostics("后台唤醒启动失败（$detail）")
             notifyAndStop("后台唤醒启动失败（$detail），未生效；请在设置里重试")
         }
     }
@@ -161,18 +173,52 @@ class WakeWordService : Service() {
         spotter = kws
         val stream = kws.createStream()
         try {
-            val record = openRecorder()
+            // AudioRecord handling follows the sherpa-onnx KWS Android
+            // example (k2-fsa/sherpa-onnx, Apache-2.0): MIC source,
+            // 16kHz mono PCM16, 100ms buffers.
+            var record = openRecorder()
             recorder = record
+            writeDiagnostics("唤醒聆听已启动")
             val buffer = ShortArray(SAMPLE_RATE / 10)
+            var rebuilt = false
+            var badReadSinceMs = 0L
             while (listening) {
                 val read = record.read(buffer, 0, buffer.size)
-                if (read <= 0) continue
+                if (read <= 0) {
+                    // ERROR_INVALID_OPERATION etc.: rebuild the recorder
+                    // once; continuous bad reads over 2s mean the mic is
+                    // held by someone else -> fail into watchdog retry.
+                    val now = System.currentTimeMillis()
+                    if (badReadSinceMs == 0L) badReadSinceMs = now
+                    if (!rebuilt) {
+                        rebuilt = true
+                        try { record.stop() } catch (_: Exception) {}
+                        record.release()
+                        record = openRecorder()
+                        recorder = record
+                        badReadSinceMs = 0L
+                        continue
+                    }
+                    if (now - badReadSinceMs > 2_000) {
+                        throw IllegalStateException("microphone read failing ($read)")
+                    }
+                    Thread.sleep(50)
+                    continue
+                }
+                badReadSinceMs = 0L
+                // While TTS is speaking, drop samples instead of decoding
+                // so the assistant never wakes itself with its own voice.
+                if (ttsSpeaking) continue
                 val samples = FloatArray(read) { buffer[it] / 32768.0f }
                 stream.acceptWaveform(samples, SAMPLE_RATE)
                 while (kws.isReady(stream)) {
                     kws.decode(stream)
                     val keyword = kws.getResult(stream).keyword
                     if (keyword.isNotEmpty()) {
+                        // 1.5s hit cooldown against double triggers.
+                        val now = System.currentTimeMillis()
+                        if (now - lastWakeHitAtMs < 1_500) continue
+                        lastWakeHitAtMs = now
                         onWakeHit()
                         return
                     }
@@ -197,7 +243,11 @@ class WakeWordService : Service() {
         }
     }
 
-    /** VOICE_RECOGNITION first, plain MIC as fallback (busy/denied). */
+    /**
+     * Plain MIC first (sherpa-onnx official KWS example, Apache-2.0);
+     * VOICE_RECOGNITION can be claimed/processed by the system voice
+     * service on Samsung and fail or go silent. It stays as fallback.
+     */
     private fun openRecorder(): AudioRecord {
         val minBuffer = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
@@ -206,8 +256,8 @@ class WakeWordService : Service() {
         )
         var lastError: Throwable? = null
         for (source in intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
             MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
         )) {
             try {
                 val record = AudioRecord(
@@ -315,6 +365,16 @@ class WakeWordService : Service() {
         return DEFAULT_WAKE_WORD to 1
     }
 
+    /** Last wake state/error, copyable from Settings for feedback. */
+    private fun writeDiagnostics(text: String) {
+        try {
+            File(filesDir, "wake_diagnostics.txt").writeText(
+                "${java.util.Date()} $text\n",
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     private fun notifyAndStop(text: String) {
         listening = false
         val manager = getSystemService(NotificationManager::class.java)
@@ -362,6 +422,10 @@ class WakeWordService : Service() {
         private const val SAMPLE_RATE = 16000
         const val DEFAULT_WAKE_WORD = "小欧小欧"
         const val ACTION_STOP = "app.operit.wake.STOP"
+
+        /** True while TTS speaks; KWS drops samples (anti self-trigger). */
+        @Volatile var ttsSpeaking = false
+        @Volatile private var lastWakeHitAtMs = 0L
 
         fun start(context: Context) {
             val intent = Intent(context, WakeWordService::class.java)
