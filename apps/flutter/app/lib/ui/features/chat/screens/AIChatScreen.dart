@@ -57,6 +57,10 @@ import '../components/MessageContextMenu.dart' show cleanMessageContent;
 import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
 import '../../settings/assistant_identity/AssistantIdentityStore.dart';
+import '../../settings/models/SettingsModels.dart';
+import '../../../main/navigation/AppNavigationModels.dart';
+import '../../../main/screens/OperitScreens.dart';
+import '../../../main/screens/ScreenRouteRegistry.dart';
 import '../voice_input/CoreChatVoiceInput.dart';
 import '../viewmodel/ChatSelectionTransition.dart';
 import '../viewmodel/ChatViewModel.dart';
@@ -3874,6 +3878,22 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           viewModel: _viewModel,
           currentChatId: _currentChatId,
           processingStateListenable: _topBarProcessingStateNotifier,
+        ),
+        IconButton(
+          icon: const Icon(Icons.data_usage_outlined),
+          tooltip: 'Token 用量',
+          onPressed: () {
+            final entry = ScreenRouteRegistry.toEntry(
+              screen: const SettingsScreenRoute(
+                category: SettingsCategory.usage,
+              ),
+            );
+            AppRouterGateway.navigate(
+              routeId: entry.routeId,
+              args: entry.args,
+              source: entry.source,
+            );
+          },
         ),
         WorkspaceTopBarButton(
           open: _workspaceOpen,

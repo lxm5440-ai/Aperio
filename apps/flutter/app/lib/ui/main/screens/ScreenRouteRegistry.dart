@@ -88,14 +88,6 @@ class ScreenRouteRegistry {
         order: 10,
       ),
       NavigationEntrySpec(
-        entryId: 'main.workbench',
-        routeId: routeIdOf(workbench),
-        surface: NavigationSurface.mainSidebarAi,
-        title: '工作台',
-        icon: Icons.dashboard_outlined,
-        order: 15,
-      ),
-      NavigationEntrySpec(
         entryId: 'main.package_manager',
         routeId: routeIdOf(packageManager),
         surface: NavigationSurface.mainSidebarAi,

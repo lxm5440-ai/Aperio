@@ -284,10 +284,15 @@ class OperationOverlayService : Service() {
                 // The whole exchange stays here; 全屏 is the only way in.
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.START
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0xF2FFF6E8.toInt())
+                // 流光玻璃：半透明渐变+描边，能看到底下对话内容。
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0x99FFF6E8.toInt(), 0x66FFE3C2, 0x80E8F4FF.toInt()),
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), 0x99FFFFFF.toInt())
                 }
+                elevation = dp(12).toFloat()
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 val bars = (0 until 5).map { i ->
                     View(this@OperationOverlayService).apply {
@@ -372,10 +377,16 @@ class OperationOverlayService : Service() {
                 // (last operation status), stop / voice / fullscreen.
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.START
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(20).toFloat()
-                    setColor(0xF2FFF6E8.toInt())
+                // 流光玻璃小窗：半透明渐变+高光描边，透出底下对话页，
+                // 状态区显示对话内容，可直接打字输入发送。
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0x99FFF6E8.toInt(), 0x66FFE3C2, 0x80E8F4FF.toInt()),
+                ).apply {
+                    cornerRadius = dp(24).toFloat()
+                    setStroke(dp(1), 0x99FFFFFF.toInt())
                 }
+                elevation = dp(12).toFloat()
                 setPadding(dp(14), dp(10), dp(14), dp(10))
                 addView(TextView(this@OperationOverlayService).apply {
                     text = "Aperio 小窗"
@@ -385,8 +396,11 @@ class OperationOverlayService : Service() {
                 })
                 status.apply {
                     text = lastStatus
-                    setTextColor(0xFF5B4632.toInt())
-                    maxWidth = dp(260)
+                    setTextColor(0xFF3A2A1C.toInt())
+                    maxWidth = dp(280)
+                    minWidth = dp(260)
+                    maxLines = 8
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, dp(4), 0, dp(6))
                 }
                 addView(status)
@@ -400,7 +414,7 @@ class OperationOverlayService : Service() {
                     imeOptions = EditorInfo.IME_ACTION_SEND
                     background = GradientDrawable().apply {
                         cornerRadius = dp(12).toFloat()
-                        setColor(0xFFFFFFFF.toInt())
+                        setColor(0xB3FFFFFF.toInt())
                     }
                     setPadding(dp(10), dp(8), dp(10), dp(8))
                 }

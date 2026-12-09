@@ -15,6 +15,7 @@ import '../components/SettingsCategoryList.dart';
 import '../components/SettingsDetailView.dart';
 import '../components/SettingsLayoutMetrics.dart';
 import '../models/SettingsModels.dart';
+import '../../workbench/FeatureCenter.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.initialCategory, this.initialAnchor});
@@ -86,9 +87,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         final selectedCategory = _phoneSelectedCategory;
         if (selectedCategory == null) {
-          return SettingsCategoryList(
-            selectedCategory: null,
-            onCategorySelected: _openPhoneCategory,
+          // 工作台已取消：功能中心并入设置首页，一个板块一种类型。
+          return ListView(
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: Text('功能中心', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              ),
+              const FeatureCenter(),
+              SizedBox(
+                height: MediaQuery.sizeOf(context).height * 0.9,
+                child: SettingsCategoryList(
+                  selectedCategory: null,
+                  onCategorySelected: _openPhoneCategory,
+                ),
+              ),
+            ],
           );
         }
 

@@ -1129,6 +1129,44 @@ class _DrawerContentState extends State<DrawerContent> {
     );
   }
 
+
+  /// 工作流 / 角色 / 记忆：只在侧边栏出现一处（底部导航已去掉）。
+  Widget _sidebarPluginEntries() {
+    const wanted = <({String id, String label, IconData icon})>[
+      (id: 'toolpkg:com.operit.workflow:sidebar', label: '工作流', icon: Icons.account_tree_outlined),
+      (id: 'toolpkg:com.operit.character_cards:sidebar', label: '角色', icon: Icons.person_outline),
+      (id: 'toolpkg:com.operit.character_cards:memory-settings', label: '记忆', icon: Icons.psychology_outlined),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      child: Row(
+        children: <Widget>[
+          for (final item in wanted) ...<Widget>[
+            Expanded(
+              child: BottomSidebarAction(
+                icon: item.icon,
+                label: item.label,
+                appearance: widget.appearance,
+                selected: false,
+                onClick: () {
+                  final matches = widget.pluginEntries
+                      .where((e) => e.entryId == item.id)
+                      .toList();
+                  if (matches.isNotEmpty) {
+                    widget.onNavigationEntrySelected(matches.first);
+                  } else {
+                    _openNavigation('main.package_manager');
+                  }
+                },
+              ),
+            ),
+            if (item != wanted.last) const SizedBox(width: 8),
+          ],
+        ],
+      ),
+    );
+  }
+
   /// Keeps global navigation outside plugin content while embedding the real tab host.
   @override
   Widget build(BuildContext context) {
@@ -1150,9 +1188,6 @@ class _DrawerContentState extends State<DrawerContent> {
             workspaceBuilder: _workspaceContent,
             workspaceWithTabsBuilder: (context, tabs) =>
                 _workspaceContent(context, tabs: tabs),
-            // No plugin list in the drawer: it keeps only the conversation
-            // list plus the settings/theme footer below. Plugin entries stay
-            // reachable from the bottom navigation / workbench.
             pluginFooter: null,
             onActivateChat: _activateChat,
             onOpenChatInWindow: operitSupportsDesktopMultiWindow
@@ -1160,11 +1195,22 @@ class _DrawerContentState extends State<DrawerContent> {
                 : null,
           ),
         ),
+        if (!widget.conversationsOnly) _sidebarPluginEntries(),
         if (!widget.conversationsOnly)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
             child: Row(
               children: <Widget>[
+                Expanded(
+                  child: BottomSidebarAction(
+                    icon: Icons.extension_outlined,
+                    label: '包管理',
+                    appearance: widget.appearance,
+                    selected: false,
+                    onClick: () => _openNavigation('main.package_manager'),
+                  ),
+                ),
+                const SizedBox(width: 8),
                 Expanded(
                   child: BottomSidebarAction(
                     icon: Icons.settings_outlined,
