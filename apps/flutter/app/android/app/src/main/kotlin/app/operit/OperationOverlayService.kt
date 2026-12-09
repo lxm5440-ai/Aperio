@@ -23,7 +23,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.io.File
@@ -83,9 +86,10 @@ class OperationOverlayService : Service() {
                 startForegroundWithNotification(
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
                 )
+                val statusText = intent?.getStringExtra(EXTRA_STATUS)
+                if (!statusText.isNullOrBlank()) lastStatus = statusText
                 ensureOverlay()
-                statusView?.text =
-                    intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS
+                statusView?.text = statusText ?: DEFAULT_STATUS
             }
         }
         return START_NOT_STICKY
@@ -258,16 +262,104 @@ class OperationOverlayService : Service() {
                     start()
                 }
             } else if (mode == MODE_MINI) {
+                // Dot mini-window: type + send, watch task progress
+                // (last operation status), stop / voice / fullscreen.
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.START
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(20).toFloat()
+                    setColor(0xF2FFF6E8.toInt())
+                }
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                addView(TextView(this@OperationOverlayService).apply {
+                    text = "Aperio 小窗"
+                    setTextColor(0xFF7C4A21.toInt())
+                    textSize = 14f
+                    typeface = android.graphics.Typeface.DEFAULT_BOLD
+                })
+                status.apply {
+                    text = lastStatus
+                    setTextColor(0xFF5B4632.toInt())
+                    maxWidth = dp(260)
+                    setPadding(0, dp(4), 0, dp(6))
+                }
                 addView(status)
-                addView(pillButton("说话") {
-                    bringChatToFront(voice = true)
-                    hide(this@OperationOverlayService, bringFront = false)
+                val input = EditText(this@OperationOverlayService).apply {
+                    hint = "打字发给小欧…"
+                    setTextColor(0xFF3A2A1C.toInt())
+                    setHintTextColor(0xFF9A7B5F.toInt())
+                    textSize = 14f
+                    minWidth = dp(240)
+                    maxLines = 3
+                    imeOptions = EditorInfo.IME_ACTION_SEND
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(0xFFFFFFFF.toInt())
+                    }
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                }
+                fun sendInput() {
+                    val text = input.text?.toString()?.trim().orEmpty()
+                    if (text.isEmpty()) return
+                    val activity = MainActivity.currentActivity()
+                    if (activity != null) {
+                        activity.requestOverlaySend(text)
+                    } else {
+                        // Engine not alive: launch with the text pending.
+                        try {
+                            startActivity(
+                                Intent(this@OperationOverlayService, MainActivity::class.java)
+                                    .addFlags(
+                                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                            Intent.FLAG_ACTIVITY_SINGLE_TOP,
+                                    )
+                                    .putExtra(MainActivity.OVERLAY_SEND_EXTRA, text),
+                            )
+                        } catch (_: Exception) {}
+                    }
+                    input.text?.clear()
+                    status.text = "已发送，正在处理…"
+                    lastStatus = status.text.toString()
+                }
+                input.setOnEditorActionListener { _, actionId, _ ->
+                    if (actionId == EditorInfo.IME_ACTION_SEND) { sendInput(); true } else false
+                }
+                addView(input)
+                addView(LinearLayout(this@OperationOverlayService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    fun panelButton(label: String, action: () -> Unit) = Button(this@OperationOverlayService).apply {
+                        text = label
+                        textSize = 13f
+                        setTextColor(0xFF0E7C8C.toInt())
+                        setBackgroundColor(Color.TRANSPARENT)
+                        minWidth = 0
+                        minimumWidth = 0
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        setOnClickListener { action() }
+                    }
+                    addView(panelButton("发送") { sendInput() })
+                    addView(panelButton("说话") {
+                        bringChatToFront(voice = true)
+                        hide(this@OperationOverlayService, bringFront = false)
+                    })
+                    addView(panelButton("停止") {
+                        MainActivity.currentActivity()?.requestOverlayStop()
+                        status.text = "已停止"
+                        lastStatus = "已停止"
+                    })
+                    addView(panelButton("全屏") {
+                        bringChatToFront()
+                        hide(this@OperationOverlayService, bringFront = false)
+                    })
+                    addView(panelButton("缩回") { showDot(this@OperationOverlayService) })
                 })
-                addView(pillButton("全屏") {
-                    bringChatToFront()
-                    hide(this@OperationOverlayService, bringFront = false)
-                })
-                addView(pillButton("缩回") { showDot(this@OperationOverlayService) })
+                // Focus the input so the keyboard opens ready to type.
+                input.post {
+                    input.requestFocus()
+                    val imm = getSystemService(InputMethodManager::class.java)
+                    imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+                }
             } else {
                 addView(status)
                 addView(pillButton("停止") {
@@ -286,7 +378,12 @@ class OperationOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            if (mode == MODE_MINI) {
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+            } else {
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            },
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -295,6 +392,10 @@ class OperationOverlayService : Service() {
             val metrics = resources.displayMetrics
             x = prefs.getInt("x", dp(12)).coerceIn(0, maxOf(0, metrics.widthPixels - dp(48)))
             y = prefs.getInt("y", dp(120)).coerceIn(0, maxOf(0, metrics.heightPixels - dp(48)))
+            if (mode == MODE_MINI) {
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+            }
         }
         layoutParams = params
 
@@ -443,6 +544,9 @@ class OperationOverlayService : Service() {
         private const val MODE_DOT = "dot"
         private const val MODE_MINI = "mini"
 
+        /** Latest task status, shown as progress in the dot mini-window. */
+        @Volatile var lastStatus: String = "小欧在听候…"
+
         private fun startMode(context: Context, mode: String, status: String): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
             return try {
@@ -489,7 +593,7 @@ class OperationOverlayService : Service() {
         }
 
         fun showMini(context: Context): Boolean =
-            startMode(context, MODE_MINI, "小欧在听候…")
+            startMode(context, MODE_MINI, lastStatus)
         private const val DEFAULT_STATUS = "正在操作…"
 
         /** True when the user left 操作悬浮小窗 on (default) in Settings. */

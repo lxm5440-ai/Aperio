@@ -11,6 +11,7 @@ import '../../main/components/SidebarChatCreation.dart';
 import '../../main/navigation/AppNavigationModels.dart';
 import '../chat/components/NewChatIntro.dart';
 import '../chat/viewmodel/ChatSelectionTransition.dart';
+import 'FeatureCenter.dart';
 
 /// One core module card on the workbench.
 ///
@@ -48,8 +49,7 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     icon: Icons.person_outline,
     accent: Color(0xFFC2410C),
     routeIdCandidates: <String>[
-      'toolpkg:com.operit.character_cards:ui:sidebar',
-      'toolpkg:com.operit.character_cards:sidebar',
+      'toolpkg:com.operit.character_cards:ui:main',
     ],
   ),
   _WorkbenchModule(
@@ -58,8 +58,7 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     icon: Icons.psychology_outlined,
     accent: Color(0xFFB45309),
     routeIdCandidates: <String>[
-      'toolpkg:com.operit.character_cards:ui:memory-settings',
-      'toolpkg:com.operit.character_cards:memory-settings',
+      'toolpkg:com.operit.character_cards:ui:memory',
     ],
   ),
   _WorkbenchModule(
@@ -318,6 +317,20 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
                 );
               },
             ),
+          const SizedBox(height: 20),
+          Text(
+            '功能中心',
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(
+            '藏得深的功能都在这，状态真实、开关可直接切',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const FeatureCenter(),
           const SizedBox(height: 20),
           Text(
             '最近对话',

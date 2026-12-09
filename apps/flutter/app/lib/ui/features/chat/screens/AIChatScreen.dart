@@ -2936,8 +2936,24 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         // 停止 on the floating operation mini-window.
         _cancelMessage();
       }
+      if (call.method == 'overlaySend') {
+        // Typed in the dot mini-window: send through the normal path.
+        final args = call.arguments;
+        final text = args is Map ? (args['text'] as String? ?? '') : '';
+        _sendFromOverlay(text);
+      }
       return null;
     });
+    unawaited(
+      _assistantChannel
+          .invokeMethod<String>('takeOverlaySend')
+          .then((pending) {
+            if (pending != null && pending.trim().isNotEmpty) {
+              _sendFromOverlay(pending);
+            }
+          })
+          .catchError((Object _) {}),
+    );
     unawaited(
       _assistantChannel
           .invokeMethod<bool>('takeAssistantLaunch')
@@ -2950,6 +2966,19 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             // Host without the assistant channel (desktop, tests): ignore.
           }),
     );
+  }
+
+  /// Sends text typed in the floating-dot mini-window.
+  void _sendFromOverlay(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || !mounted || widget.embedded) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _messageController.text = trimmed;
+      _sendMessage();
+    });
   }
 
   /// Opens the voice card shortly after an assistant launch, once the

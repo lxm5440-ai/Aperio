@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
         private const val TAG = "OperitMainActivity"
         const val NOTIFICATION_ACTIVATION_EXTRA = "app.operit.notificationActivation"
         const val ASSISTANT_LAUNCH_EXTRA = "app.operit.assistantLaunch"
+        const val OVERLAY_SEND_EXTRA = "app.operit.overlaySendText"
         @Volatile private var activeActivity: MainActivity? = null
 
         fun currentActivity(): MainActivity? = activeActivity
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private var notificationActivationReceiverReady = false
     private var assistantChannel: MethodChannel? = null
     private var pendingAssistantLaunch = false
+    private var pendingOverlayText: String? = null
 
     /** Initializes the runtime host while Flutter owns the system bar layout. */
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,6 +42,7 @@ class MainActivity : FlutterActivity() {
         activeActivity = this
         recordNotificationActivation(intent)
         recordAssistantLaunch(intent)
+        recordOverlaySend(intent)
         incomingFileChannel.receive(intent)
         requestHighestRefreshRate()
     }
@@ -129,6 +132,11 @@ class MainActivity : FlutterActivity() {
         ).also { channel ->
             channel.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "takeOverlaySend" -> {
+                        val pending = pendingOverlayText
+                        pendingOverlayText = null
+                        result.success(pending)
+                    }
                     "takeAssistantLaunch" -> {
                         val pending = pendingAssistantLaunch
                         pendingAssistantLaunch = false
@@ -233,6 +241,33 @@ class MainActivity : FlutterActivity() {
         false
     }
 
+    /** Dot mini-window 发送: deliver typed text into the chat composer. */
+    fun requestOverlaySend(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        pendingOverlayText = trimmed
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod(
+                    "overlaySend",
+                    mapOf("text" to trimmed),
+                    object : MethodChannel.Result {
+                        override fun success(result: Any?) { pendingOverlayText = null }
+                        override fun error(c: String, m: String?, d: Any?) {}
+                        override fun notImplemented() {}
+                    },
+                )
+            } catch (_: Exception) {
+                // Keep pending; takeOverlaySend delivers on chat bind.
+            }
+        }
+    }
+
+    private fun recordOverlaySend(intent: Intent?) {
+        val text = intent?.getStringExtra(OVERLAY_SEND_EXTRA)?.trim()
+        if (!text.isNullOrEmpty()) requestOverlaySend(text)
+    }
+
     /** Floating mini-window 停止: cancel the current turn in Flutter. */
     fun requestOverlayStop() {
         runOnUiThread {
@@ -285,6 +320,7 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         recordNotificationActivation(intent)
         recordAssistantLaunch(intent)
+        recordOverlaySend(intent)
         incomingFileChannel.receive(intent)
     }
 
