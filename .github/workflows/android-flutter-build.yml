@@ -38,6 +38,8 @@ jobs:
       - name: Cache Android terminal runtime outputs
         id: runtime-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so
@@ -47,6 +49,17 @@ jobs:
             apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin
             apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
           key: ${{ runner.os }}-android-runtime-${{ hashFiles('tools/runtime/android/**') }}
+
+      - name: Clear partial runtime cache restore
+        if: steps.runtime-cache.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          rm -f apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/libbash.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_busybox.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_loader.so \
+            apps/flutter/app/android/app/src/main/jniLibs/arm64-v8a/liboperit_proot.so \
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin \
+            apps/flutter/app/android/app/src/main/assets/android-runtime/arm64-v8a/rootfs.tar.gz.bin.sha256
 
       - name: Install Android runtime build tools
         if: steps.runtime-cache.outputs.cache-hit != 'true'
@@ -79,9 +92,16 @@ jobs:
         id: ndk-cache
         if: steps.runtime-cache.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: ~/.cache/operit-android-runtime/android-ndk-r29-beta4
           key: ${{ runner.os }}-android-ndk-r29-beta4
+
+      - name: Clear partial NDK cache restore
+        if: steps.ndk-cache.outcome == 'failure'
+        continue-on-error: true
+        run: rm -rf ~/.cache/operit-android-runtime/android-ndk-r29-beta4
 
       - name: Fetch Android NDK
 
@@ -160,6 +180,8 @@ jobs:
       - name: Cache repo-managed build tools
         id: ci-tools-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: .ci-tools
           key: ${{ runner.os }}-ci-tools-${{ hashFiles('plugins/tools/sync_plugin_packages.py', 'plugins/packages/buildin/character_cards/vendor/usearch/build.py') }}
@@ -167,9 +189,17 @@ jobs:
             ${{ runner.os }}-ci-tools-
 
       # Flutter SDK managed by FVM plus the pub package cache.
+      - name: Clear partial ci-tools cache restore
+        if: steps.ci-tools-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path .ci-tools) { Remove-Item .ci-tools -Recurse -Force -ErrorAction SilentlyContinue }
+
       - name: Cache Flutter SDK and pub cache
         id: flutter-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/fvm
@@ -180,9 +210,17 @@ jobs:
             ${{ runner.os }}-flutter-
 
       # Cargo registry/git checkouts (dependency downloads).
+      - name: Clear partial Flutter cache restore
+        if: steps.flutter-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path "$env:USERPROFILE\fvm") { Remove-Item "$env:USERPROFILE\fvm" -Recurse -Force -ErrorAction SilentlyContinue }
+
       - name: Cache Cargo registry
         id: cargo-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/.cargo/registry
@@ -198,6 +236,8 @@ jobs:
       - name: Cache Rust build outputs
         id: rust-target-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             target
@@ -208,9 +248,20 @@ jobs:
             ${{ runner.os }}-rust-target-${{ env.RUST_TOOLCHAIN_VERSION }}-
 
       # Gradle dependency and build caches.
+      - name: Clear partial Rust cache restore
+        if: steps.rust-target-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          foreach ($p in @("target", "apps/flutter/native/operit-flutter-bridge/target", "core/target")) {
+            if (Test-Path $p) { Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue }
+          }
+
       - name: Cache Gradle
         id: gradle-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: |
             ~/.gradle/caches
@@ -305,9 +356,17 @@ jobs:
 
         id: v8-cache
         uses: actions/cache/restore@v4
+        continue-on-error: true
+        timeout-minutes: 15
         with:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ hashFiles('tools/build_scripts/prepare_android_v8.py', 'apps/flutter/native/operit-flutter-bridge/Cargo.lock') }}
+
+      - name: Clear partial V8 cache restore
+        if: steps.v8-cache.outcome == 'failure'
+        shell: pwsh
+        continue-on-error: true
+        run: if (Test-Path tools/release/work/android-v8) { Remove-Item tools/release/work/android-v8 -Recurse -Force -ErrorAction SilentlyContinue }
 
       - name: Build and package Android app
         shell: pwsh
