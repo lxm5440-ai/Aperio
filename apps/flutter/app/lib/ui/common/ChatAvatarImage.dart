@@ -100,9 +100,8 @@ class _ChatAvatarImageState extends State<ChatAvatarImage> {
           }
           if (!snapshot.hasData) return const SizedBox.expand();
           return Image(
-            image: snapshot.requireData,
+            image: ResizeImage(snapshot.requireData, width: 256),
             fit: widget.fit,
-            cacheWidth: 256,
           );
         },
       ),
