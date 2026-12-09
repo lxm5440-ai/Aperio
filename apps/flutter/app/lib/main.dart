@@ -39,6 +39,11 @@ void main(List<String> arguments) async {
       final startupStopwatch = Stopwatch()..start();
       final bindingStopwatch = Stopwatch()..start();
       WidgetsFlutterBinding.ensureInitialized();
+      // Avatars/logos/markdown images are small on screen; cap the decoded
+      // image cache below Flutter's 100MB default to leave RAM for the
+      // Rust core, wake-word KWS and local TTS on the phone.
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 64 << 20;
+      PaintingBinding.instance.imageCache.maximumSize = 200;
       final launch =
           await platformCoreProxy.dataRescue({'operation': 'launchMode'})
               as Map;
@@ -113,12 +118,17 @@ void main(List<String> arguments) async {
           verboseLevel: VerboseLevel.level1,
         );
       }
-      final glassStopwatch = Stopwatch()..start();
-      await prepareLiquidGlass();
-      ClientLogger.v(
-        'liquid glass initialized elapsedMs=${glassStopwatch.elapsedMilliseconds}',
-        tag: _appStartupLogTag,
-        verboseLevel: VerboseLevel.level1,
+      // Shader compile must not block the first frame: glass surfaces
+      // already lazy-load the program on first use, so warm it up in the
+      // background (like Doubao/ChatGPT voice surfaces appear instantly
+      // and refine after). A failure only loses the glass effect.
+      unawaited(
+        prepareLiquidGlass().catchError((Object error) {
+          ClientLogger.w(
+            'liquid glass warm-up failed: $error',
+            tag: _appStartupLogTag,
+          );
+        }),
       );
       await FloatingWindows.run(
         arguments: arguments,

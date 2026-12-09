@@ -238,6 +238,9 @@ class WakeWordService : Service() {
             recorder = record
             writeDiagnostics("唤醒聆听已启动")
             val buffer = ShortArray(SAMPLE_RATE / 10)
+            // Reused every 100ms frame; allocating a FloatArray per frame
+            // churns GC in an always-on service.
+            val samplesBuffer = FloatArray(SAMPLE_RATE / 10)
             var rebuilt = false
             var badReadSinceMs = 0L
             while (listening) {
@@ -267,7 +270,12 @@ class WakeWordService : Service() {
                 // While TTS is speaking, drop samples instead of decoding
                 // so the assistant never wakes itself with its own voice.
                 if (ttsSpeaking) continue
-                val samples = FloatArray(read) { buffer[it] / 32768.0f }
+                val samples = if (read == buffer.size) {
+                    for (i in 0 until read) samplesBuffer[i] = buffer[i] / 32768.0f
+                    samplesBuffer
+                } else {
+                    FloatArray(read) { buffer[it] / 32768.0f }
+                }
                 stream.acceptWaveform(samples, SAMPLE_RATE)
                 while (kws.isReady(stream)) {
                     kws.decode(stream)

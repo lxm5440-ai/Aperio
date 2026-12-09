@@ -19,7 +19,7 @@ class OperitGlassSurface extends StatelessWidget {
     this.region,
     this.transparentAlpha,
     this.material = false,
-    this.enableBackdropFilter = true,
+    this.enableBackdropFilter,
     this.clip = true,
   });
 
@@ -34,7 +34,11 @@ class OperitGlassSurface extends StatelessWidget {
   final bool material;
 
   /// Keeps translucent styling without paying for a per-surface blur pass.
-  final bool enableBackdropFilter;
+  /// Null (default) blurs only panel-layer surfaces: card/control surfaces
+  /// are numerous and each BackdropFilter is a full blur pass, which is
+  /// the main scroll-jank source on mid-range GPUs. Panels keep the
+  /// frosted look; cards stay translucent without the blur cost.
+  final bool? enableBackdropFilter;
   final bool clip;
 
   /// Resolves the independently configured material for this surface region.
@@ -57,7 +61,8 @@ class OperitGlassSurface extends StatelessWidget {
       layer: layer,
       transparentAlpha: transparentAlpha,
       material: material,
-      enableBackdropFilter: enableBackdropFilter,
+      enableBackdropFilter:
+          enableBackdropFilter ?? layer == OperitGlassSurfaceLayer.panel,
       clip: clip,
       child: child,
     );

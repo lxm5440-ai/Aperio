@@ -68,7 +68,12 @@ class _ChatAvatarImageState extends State<ChatAvatarImage> {
     final path = widget.avatarUri?.trim();
     if (path == null || path.isEmpty) {
       return SizedBox.expand(
-        child: Image.asset('assets/images/operit_avatar.png', fit: widget.fit),
+        // Default avatar asset is 1.3MB; decode at display size, not full.
+        child: Image.asset(
+          'assets/images/operit_avatar.png',
+          fit: widget.fit,
+          cacheWidth: 256,
+        ),
       );
     }
     final uri = Uri.parse(path);
@@ -94,7 +99,11 @@ class _ChatAvatarImageState extends State<ChatAvatarImage> {
             Error.throwWithStackTrace(snapshot.error!, snapshot.stackTrace!);
           }
           if (!snapshot.hasData) return const SizedBox.expand();
-          return Image(image: snapshot.requireData, fit: widget.fit);
+          return Image(
+            image: snapshot.requireData,
+            fit: widget.fit,
+            cacheWidth: 256,
+          );
         },
       ),
     );
