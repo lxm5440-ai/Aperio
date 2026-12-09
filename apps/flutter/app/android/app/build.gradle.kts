@@ -148,15 +148,18 @@ abstract class FetchWakeWordModel : DefaultTask() {
             }
             source.copyTo(File(wakeAssets, targetName), overwrite = true)
         }
-        // v1.12.29 or newer is required: older releases (e.g. v1.10.30) ship
-        // 4 KB-aligned LOAD segments and fail verifyOperitReleaseNativePages
-        // (Android 16 KB page compatibility). Verified locally that the
-        // v1.12.29 arm64-v8a libraries are 0x4000-aligned and export every
-        // KeywordSpotter/OnlineStream JNI symbol the vendored Kotlin API uses.
+        // Must match the downloaded local-model engine version
+        // (SHERPA_ONNX_ENGINE_VERSION in LocalEngineCatalog.rs, 1.13.2):
+        // Android reuses an already-loaded libonnxruntime.so by soname, so
+        // bundling an older one (v1.12.29) made the downloaded 1.13.2
+        // libsherpa-onnx-c-api.so fail with UnsatisfiedLinkError
+        // (cannot locate symbol "OrtGetApiBase") whenever wake-word KWS
+        // loaded its bundled copy first. v1.13.2 also keeps the 16 KB
+        // page alignment required since v1.12.29.
         val nativeArchive = download(
-            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.29/" +
-                "sherpa-onnx-v1.12.29-android.tar.bz2",
-            "sherpa-android.tar.bz2",
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.2/" +
+                "sherpa-onnx-v1.13.2-android.tar.bz2",
+            "sherpa-android-v1.13.2.tar.bz2",
         )
         val nativeExtract = File(work, "native")
         extract(nativeArchive, nativeExtract)

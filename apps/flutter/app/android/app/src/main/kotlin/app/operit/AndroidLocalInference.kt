@@ -194,9 +194,22 @@ internal object AndroidLocalInference {
         synchronized(loadLock) {
             when (val loaded = loadedEngineDirectory) {
                 null -> {
-                    System.load(requiredFile(File(directory, "libonnxruntime.so")).absolutePath)
-                    System.load(requiredFile(File(directory, "libsherpa-onnx-c-api.so")).absolutePath)
-                    System.load(requiredFile(File(directory, "libsherpa-onnx-jni.so")).absolutePath)
+                    try {
+                        // onnxruntime first: sherpa c-api/jni link against it
+                        // (OrtGetApiBase). All three must come from the same
+                        // engine version; a mismatched already-loaded
+                        // libonnxruntime.so surfaces here as
+                        // UnsatisfiedLinkError, which must not crash the app.
+                        System.load(requiredFile(File(directory, "libonnxruntime.so")).absolutePath)
+                        System.load(requiredFile(File(directory, "libsherpa-onnx-c-api.so")).absolutePath)
+                        System.load(requiredFile(File(directory, "libsherpa-onnx-jni.so")).absolutePath)
+                    } catch (error: UnsatisfiedLinkError) {
+                        throw IllegalStateException(
+                            "本地语音引擎加载失败（版本不匹配），请重新下载语音引擎后重试：" +
+                                (error.message ?: error.toString()),
+                            error,
+                        )
+                    }
                     loadedEngineDirectory = canonicalDirectory
                 }
                 canonicalDirectory -> Unit

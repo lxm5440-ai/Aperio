@@ -372,12 +372,30 @@ class AndroidRuntimeHost(context: Context) {
 
     /** Executes one installed local speech-to-text model request. */
     fun transcribeLocalSpeech(requestJson: String): String {
-        return AndroidLocalInference.transcribe(requestJson)
+        return try {
+            AndroidLocalInference.transcribe(requestJson)
+        } catch (error: Throwable) {
+            // Native load failures (UnsatisfiedLinkError) must surface as a
+            // normal error response, never as a fatal session crash.
+            Log.e(TAG, "本地语音识别失败", error)
+            JSONObject().put(
+                "error",
+                "本地语音识别失败：" + (error.message ?: error.toString()),
+            ).toString()
+        }
     }
 
     /** Executes one installed local text-to-speech model request. */
     fun synthesizeLocalSpeech(requestJson: String): String {
-        return AndroidLocalInference.synthesize(requestJson)
+        return try {
+            AndroidLocalInference.synthesize(requestJson)
+        } catch (error: Throwable) {
+            Log.e(TAG, "本地语音合成失败", error)
+            JSONObject().put(
+                "error",
+                "本地语音合成失败：" + (error.message ?: error.toString()),
+            ).toString()
+        }
     }
 
     /** Updates the startup stage after a real native runtime lifecycle boundary. */
