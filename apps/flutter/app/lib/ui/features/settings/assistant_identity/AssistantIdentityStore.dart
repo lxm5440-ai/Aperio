@@ -26,7 +26,7 @@ const List<String> assistantAvatarPresetNames = <String>[
 
 /// Gradient color pairs (ARGB) matching [assistantAvatarPresetNames].
 const List<List<int>> assistantAvatarPresetColors = <List<int>>[
-  <int>[0xFF0E9BB5, 0xFF2563EB],
+  <int>[0xFFE8875A, 0xFFF2B880],
   <int>[0xFF8B5CF6, 0xFFEC4899],
   <int>[0xFFF59E0B, 0xFFEF4444],
   <int>[0xFF10B981, 0xFF0E7490],

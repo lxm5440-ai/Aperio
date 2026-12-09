@@ -14,4 +14,4 @@ const operitAppDisplayName = operitDebugVariant ? 'Operit2 Debug' : 'Operit2';
 /// needed) and replies auto-read behind a Settings toggle.
 /// Keep in sync with pubspec.yaml version (tools/build_scripts/
 /// preflight_check.py enforces this before the full build starts).
-const operitBuildMarker = 'v2.1.8+74 唤醒自愈·常驻光点·操作验证';
+const operitBuildMarker = 'v2.1.9+75 暖色治愈·唤醒自愈·常驻光点';

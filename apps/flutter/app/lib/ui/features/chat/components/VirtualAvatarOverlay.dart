@@ -150,7 +150,7 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
                     shape: BoxShape.circle,
                     border: Border.all(
                       color: active
-                          ? const Color(0xFF0E9BB5)
+                          ? const Color(0xFFE8875A)
                           : Colors.transparent,
                       width: 3,
                     ),
@@ -189,10 +189,10 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
               margin: const EdgeInsets.only(top: 2),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
-                color: const Color(0xCC0A4D68),
+                color: const Color(0xCC8A5A3B),
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
-                  color: const Color(0xFF7FE7DC).withValues(alpha: 0.5),
+                  color: const Color(0xFFFFD9A8).withValues(alpha: 0.5),
                 ),
               ),
               child: Text(
@@ -245,8 +245,8 @@ class _AvatarFacePainter extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             colors: <Color>[
-              const Color(0xFF7FE7DC).withValues(alpha: 0.35),
-              const Color(0xFF0AA6A6).withValues(alpha: 0),
+              const Color(0xFFFFD9A8).withValues(alpha: 0.35),
+              const Color(0xFFE8875A).withValues(alpha: 0),
             ],
           ).createShader(Rect.fromCircle(center: c, radius: glowRadius)),
       );

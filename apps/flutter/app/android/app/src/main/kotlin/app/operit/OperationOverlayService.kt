@@ -227,7 +227,7 @@ class OperationOverlayService : Service() {
                 cornerRadius = dp(24).toFloat()
                 // Translucent teal: the operated app stays visible around
                 // and partly through the pill.
-                setColor(0xCC0A4D68.toInt())
+                setColor(0xCC8A5A3B.toInt())
             }
             alpha = 0.92f
             if (mode == MODE_DOT) {
@@ -241,9 +241,9 @@ class OperationOverlayService : Service() {
                         gradientType = GradientDrawable.RADIAL_GRADIENT
                         colors = intArrayOf(
                             0xFFFFFFFF.toInt(),
-                            0xCC7FE7DC.toInt(),
-                            0x660AA6A6,
-                            0x000AA6A6,
+                            0xCCFFD9A8.toInt(),
+                            0x66E8875A,
+                            0x00E8875A,
                         )
                         gradientRadius = dp(22).toFloat()
                     }

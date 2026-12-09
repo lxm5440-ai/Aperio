@@ -24,7 +24,7 @@ class AssistantIdentitySettingsCard extends StatefulWidget {
 
 class _AssistantIdentitySettingsCardState
     extends State<AssistantIdentitySettingsCard> {
-  static const _tealBlue = Color(0xFF0E9BB5);
+  static const _warmOrange = Color(0xFFE8875A);
 
   final _assistantNameController = TextEditingController();
   final _userAddressController = TextEditingController();
@@ -253,9 +253,9 @@ class _AssistantIdentitySettingsCardState
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
-          prefixIcon: Icon(icon, color: _tealBlue),
+          prefixIcon: Icon(icon, color: _warmOrange),
           filled: true,
-          fillColor: _tealBlue.withValues(alpha: 0.05),
+          fillColor: _warmOrange.withValues(alpha: 0.05),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 14,
@@ -263,18 +263,18 @@ class _AssistantIdentitySettingsCardState
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
             borderSide: BorderSide(
-              color: _tealBlue.withValues(alpha: 0.25),
+              color: _warmOrange.withValues(alpha: 0.25),
             ),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
             borderSide: BorderSide(
-              color: _tealBlue.withValues(alpha: 0.25),
+              color: _warmOrange.withValues(alpha: 0.25),
             ),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: _tealBlue, width: 1.6),
+            borderSide: const BorderSide(color: _warmOrange, width: 1.6),
           ),
         ),
       ),
@@ -292,7 +292,7 @@ class _AssistantIdentitySettingsCardState
             width: 4,
             height: 16,
             decoration: BoxDecoration(
-              color: _tealBlue,
+              color: _warmOrange,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -302,7 +302,7 @@ class _AssistantIdentitySettingsCardState
             style: const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: _tealBlue,
+              color: _warmOrange,
             ),
           ),
         ],
@@ -321,14 +321,14 @@ class _AssistantIdentitySettingsCardState
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
-              color: _tealBlue.withValues(alpha: 0.12),
+              color: _warmOrange.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: _tealBlue.withValues(alpha: 0.35)),
+              border: Border.all(color: _warmOrange.withValues(alpha: 0.35)),
             ),
             child: Text(
               '当前版本 $operitBuildMarker',
               style: const TextStyle(
-                color: _tealBlue,
+                color: _warmOrange,
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
               ),
@@ -593,7 +593,7 @@ class _AssistantIdentitySettingsCardState
         const SizedBox(height: 4),
         FilledButton.icon(
           onPressed: _loaded ? () => unawaited(_save()) : null,
-          style: FilledButton.styleFrom(backgroundColor: _tealBlue),
+          style: FilledButton.styleFrom(backgroundColor: _warmOrange),
           icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
           label: Text(_savedFlash ? '已保存' : '保存'),
         ),

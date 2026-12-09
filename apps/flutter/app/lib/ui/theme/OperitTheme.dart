@@ -1967,8 +1967,8 @@ const List<String> _monospaceFontFamilyFallback = <String>[
   'monospace',
 ];
 
-/// Teal-blue brand seed, matching the launcher icon gradient.
-const Color _brandSeedColor = Color(0xFF0E9BB5);
+/// Warm healing brand seed: cream, peach and warm orange.
+const Color _brandSeedColor = Color(0xFFE08A4E);
 
 /// Resolves the application's Material palette for the requested brightness.
 ColorScheme operitColorScheme(
@@ -2045,37 +2045,37 @@ ColorScheme operitColorScheme(
     return scheme;
   }
 
-  // Decouple neutral surface tones from seed color to eliminate cyan/teal tint,
-  // providing a clean, professional neutral dark palette and crisp neutral light palette.
+  // Warm healing surfaces: cream in light mode, warm brown in dark mode,
+  // keeping text readable over wallpaper scrims.
   if (brightness == Brightness.dark) {
     return scheme.copyWith(
-      surface: const Color(0xFF161616),
-      surfaceDim: const Color(0xFF121212),
-      surfaceBright: const Color(0xFF262626),
-      surfaceContainerLowest: const Color(0xFF0D0E10),
-      surfaceContainerLow: const Color(0xFF131314),
-      surfaceContainer: const Color(0xFF18181A),
-      surfaceContainerHigh: const Color(0xFF202023),
-      surfaceContainerHighest: const Color(0xFF26272B),
-      outline: const Color(0xFF4C4D53),
-      outlineVariant: const Color(0xFF262628),
-      onSurface: const Color(0xFFECECEC),
-      onSurfaceVariant: const Color(0xFFA0A1A7),
+      surface: const Color(0xFF241A14),
+      surfaceDim: const Color(0xFF1D1410),
+      surfaceBright: const Color(0xFF3A2A20),
+      surfaceContainerLowest: const Color(0xFF17100C),
+      surfaceContainerLow: const Color(0xFF2A1E16),
+      surfaceContainer: const Color(0xFF33241A),
+      surfaceContainerHigh: const Color(0xFF3E2C20),
+      surfaceContainerHighest: const Color(0xFF4A3526),
+      outline: const Color(0xFF9C7A5E),
+      outlineVariant: const Color(0xFF4A3526),
+      onSurface: const Color(0xFFF7E8D8),
+      onSurfaceVariant: const Color(0xFFD8BFA6),
     );
   } else {
     return scheme.copyWith(
-      surface: const Color(0xFFFFFFFF),
-      surfaceDim: const Color(0xFFEDEDF0),
-      surfaceBright: const Color(0xFFFFFFFF),
-      surfaceContainerLowest: const Color(0xFFFFFFFF),
-      surfaceContainerLow: const Color(0xFFF7F8F9),
-      surfaceContainer: const Color(0xFFF0F2F5),
-      surfaceContainerHigh: const Color(0xFFE8EAEF),
-      surfaceContainerHighest: const Color(0xFFE0E3E8),
-      outline: const Color(0xFF8F929A),
-      outlineVariant: const Color(0xFFE2E4E8),
-      onSurface: const Color(0xFF1B1C1E),
-      onSurfaceVariant: const Color(0xFF5A5C63),
+      surface: const Color(0xFFFFF8EE),
+      surfaceDim: const Color(0xFFF7E8D5),
+      surfaceBright: const Color(0xFFFFFDF8),
+      surfaceContainerLowest: const Color(0xFFFFFDF8),
+      surfaceContainerLow: const Color(0xFFFFF3E2),
+      surfaceContainer: const Color(0xFFFBEAD3),
+      surfaceContainerHigh: const Color(0xFFF6DEC0),
+      surfaceContainerHighest: const Color(0xFFF0D2AE),
+      outline: const Color(0xFFB08968),
+      outlineVariant: const Color(0xFFE8D2B8),
+      onSurface: const Color(0xFF4A3226),
+      onSurfaceVariant: const Color(0xFF8A6A55),
     );
   }
 }
