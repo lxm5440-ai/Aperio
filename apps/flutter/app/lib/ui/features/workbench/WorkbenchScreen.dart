@@ -159,7 +159,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
 
   /// Creates a fresh conversation (reusing an existing empty one first, so
   /// repeated taps don't stack blank chats) and switches to the chat page.
-  /// 新建对话先选类型：一般对话直接建；工作区建好对话后绑定新工作区。
+  /// 新建对话先选类型：一般对话直接建；工作流直接进工作流页面。
   Future<void> _showNewChatDialog() async {
     final choice = await showDialog<String>(
       context: context,
@@ -176,12 +176,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
             ),
           ),
           SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop('workspace'),
+            onPressed: () => Navigator.of(context).pop('workflow'),
             child: const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.folder_special_outlined),
-              title: Text('工作区'),
-              subtitle: Text('新建工作区并在里面开始对话'),
+              title: Text('工作流'),
+              subtitle: Text('直接进入工作流'),
             ),
           ),
         ],
@@ -192,35 +192,10 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
       await _createNewChat();
       return;
     }
-    final controller = TextEditingController(text: '新工作区');
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('工作区名称'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '给工作区起个名字'),
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(context).pop(controller.text.trim()),
-            child: const Text('创建'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (!mounted || name == null) return;
-    await _createNewChat(workspaceName: name.isEmpty ? '新工作区' : name);
+    _openModule(_coreModules.first);
   }
 
-  Future<void> _createNewChat({String? workspaceName}) async {
+  Future<void> _createNewChat() async {
     if (_creatingChat) {
       return;
     }
@@ -240,12 +215,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         workspaceId: null,
       );
       if (reusableChatId != null) {
-        if (workspaceName != null) {
-          await chatCore.createAndBindWorkspace(
-            chatId: reusableChatId,
-            name: workspaceName,
-          );
-        }
         if (reusableChatId != currentChatId) {
           ChatSelectionTransition.begin(reusableChatId);
           AppRouterGateway.resetTo(routeId: 'native.ai_chat');
@@ -262,15 +231,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         workspaceId: null,
         input: null,
       );
-      if (workspaceName != null) {
-        final newChatId = await chatCore.currentChatIdFlow().first;
-        if (newChatId != null && newChatId.isNotEmpty) {
-          await chatCore.createAndBindWorkspace(
-            chatId: newChatId,
-            name: workspaceName,
-          );
-        }
-      }
       AppRouterGateway.resetTo(routeId: 'native.ai_chat');
     } catch (error) {
       newChatIntroArmed.value = false;
