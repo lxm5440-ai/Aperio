@@ -114,8 +114,8 @@
         {
             "name": "get_page_info",
             "description": {
-                "zh": "读取完整无障碍树并返回有长度预算的精简摘要。传入 window_id 选择窗口，后续 UI 树、截图和输入共用窗口坐标；省略则保持选择，未选择时读取主屏活动界面并使用屏幕坐标。",
-                "en": "Read the complete accessibility tree and return a bounded summary. An explicit window_id selects that window for local tree, screenshot and input coordinates. Omit it to retain selection, or inspect the active main surface in screen coordinates when no window is selected."
+                "zh": "读取完整界面节点树（Shizuku 通道）并返回有长度预算的精简摘要。传入 window_id 选择窗口，后续 UI 树、截图和输入共用窗口坐标；省略则保持选择，未选择时读取主屏活动界面并使用屏幕坐标。",
+                "en": "Read the complete UI node tree (Shizuku channel) and return a bounded summary. An explicit window_id selects that window for local tree, screenshot and input coordinates. Omit it to retain selection, or inspect the active main surface in screen coordinates when no window is selected."
             },
             "parameters": [
                 {

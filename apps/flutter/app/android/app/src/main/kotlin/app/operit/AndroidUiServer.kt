@@ -757,7 +757,24 @@ internal class AndroidUiServer(private val context: Context) {
     }
 
     /** Backend snapshot for settings/diagnostics; never prompts or deploys anything. */
+    /** Shizuku-only mode (default on): read assistant_identity.json;
+     * when on, never mention/fall back to the accessibility companion. */
+    fun shizukuOnlyMode(): Boolean {
+        val candidates = listOf(
+            java.io.File(context.filesDir, "app_flutter/assistant_identity.json"),
+            java.io.File(context.filesDir, "assistant_identity.json"),
+        )
+        for (file in candidates) {
+            try {
+                if (!file.exists()) continue
+                return JSONObject(file.readText()).optBoolean("shizukuOnlyMode", true)
+            } catch (_: Exception) { }
+        }
+        return true
+    }
+
     fun backendStatus(): JSONObject = JSONObject()
+        .put("shizukuOnlyMode", shizukuOnlyMode())
         .put("sdkInt", Build.VERSION.SDK_INT)
         .put("shizuku", AndroidPrivilegeAuthorization.shizukuAuthorizationStatus().name)
         .put("rootConsent", AndroidPrivilegeAuthorization.hasRootConsent(context))
@@ -778,7 +795,7 @@ internal class AndroidUiServer(private val context: Context) {
         val status = backendStatus()
         if (Build.VERSION.SDK_INT < 30) {
             return status.put("ok", false)
-                .put("message", "无障碍-free 界面读取需要 Android 11 或更新版本；当前系统只能走无障碍伴侣。")
+                .put("message", if (shizukuOnlyMode()) "Shizuku 界面读取需要 Android 11 或更新版本。" else "无障碍-free 界面读取需要 Android 11 或更新版本；当前系统只能走无障碍伴侣。")
         }
         if (!isAuthorized()) {
             return status.put("ok", false)
@@ -824,7 +841,7 @@ internal class AndroidUiServer(private val context: Context) {
                 .put(
                     "message",
                     if (nodeCount > 0) {
-                        "检测成功：未开无障碍，已通过 Shizuku 界面服务读到当前窗口 ${page.optString("packageName")} 的节点树" +
+                        "检测成功：已通过 Shizuku 界面服务读到当前窗口 ${page.optString("packageName")} 的节点树" +
                             "（共 $nodeCount 个节点，$clickableCount 个可点击，$textCount 个带文字/描述）。"
                     } else {
                         "界面服务已连通但当前窗口没有返回节点，请切到一个普通应用界面再检测。"

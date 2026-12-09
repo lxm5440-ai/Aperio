@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../assistant_identity/AssistantIdentityStore.dart';
+
 /// 无障碍-free 界面读取检测卡片：通过 Shizuku 界面服务读一次当前窗口的
 /// 节点树（text/desc/id/可点击/坐标），把中文结果和节点样本显示出来。
 /// 不需要开启无障碍；Shizuku 未运行/配对证书过期时显示重新配对指引。
@@ -56,8 +58,9 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
       if (!mounted) return;
       setState(() {
         _ok = map['ok'] == true;
+        final shizukuOnly = AssistantIdentityStore.current.value.shizukuOnlyMode;
         _message = '${map['message'] ?? '检测完成'}'
-            '${map['accessibilityCompanionEnabled'] == true ? '（无障碍伴侣当前已开启，可作备用通道）' : '（无障碍伴侣未开启）'}';
+            '${shizukuOnly ? '' : (map['accessibilityCompanionEnabled'] == true ? '（无障碍伴侣当前已开启，可作备用通道）' : '（无障碍伴侣未开启）')}';
         _sampleLines = lines;
       });
     } on PlatformException catch (error) {
@@ -88,8 +91,26 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
           children: <Widget>[
             Text('界面读取检测（无需无障碍）', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
-            const Text(
-              '优先用 Shizuku 界面服务读当前窗口节点树；读不到时自动改用无障碍伴侣（仅读取类操作）。',
+            ValueListenableBuilder<AssistantIdentity>(
+              valueListenable: AssistantIdentityStore.current,
+              builder: (context, identity, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    identity.shizukuOnlyMode
+                        ? '仅 Shizuku 模式已开：全走 Shizuku，不再提示无障碍关闭。'
+                        : '双后端：优先 Shizuku，读不到时改用无障碍伴侣（仅读取）。',
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('仅 Shizuku 模式'),
+                    value: identity.shizukuOnlyMode,
+                    onChanged: (value) => AssistantIdentityStore.save(
+                      identity.copyWith(shizukuOnlyMode: value),
+                    ),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 12),
             FilledButton(

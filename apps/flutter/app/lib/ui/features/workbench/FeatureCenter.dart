@@ -216,6 +216,17 @@ class _FeatureCenterState extends State<FeatureCenter> {
         ),
         _card(
           context,
+          icon: Icons.bolt_outlined,
+          title: '仅 Shizuku 模式',
+          subtitle: '界面读取/操作全走 Shizuku，不再提示无障碍关闭',
+          status: identity.shizukuOnlyMode ? '已开启' : '双后端',
+          value: identity.shizukuOnlyMode,
+          onChanged: (value) =>
+              _saveIdentity(identity.copyWith(shizukuOnlyMode: value)),
+          onTap: () => _openSettings(SettingsCategory.globalBehavior),
+        ),
+        _card(
+          context,
           icon: Icons.screen_search_desktop_outlined,
           title: 'Shizuku 读界面测试',
           subtitle: '免无障碍读按钮文字与坐标，含唤醒日志复制',

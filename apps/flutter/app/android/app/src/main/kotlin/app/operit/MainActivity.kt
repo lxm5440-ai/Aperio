@@ -190,6 +190,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val json = try {
                                 AndroidUiServer.shared(applicationContext).probeNodeTree()
+                                    .put("shizukuOnlyMode", AndroidUiServer.shared(applicationContext).shizukuOnlyMode())
                                     .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
                                     .toString()
                             } catch (e: Exception) {
@@ -204,6 +205,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val json = try {
                                 AndroidUiServer.shared(applicationContext).backendStatus()
+                                    .put("shizukuOnlyMode", AndroidUiServer.shared(applicationContext).shizukuOnlyMode())
                                     .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
                                     .toString()
                             } catch (e: Exception) {

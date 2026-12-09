@@ -50,6 +50,7 @@ class AssistantIdentity {
     this.floatingWindowEnabled = true,
     this.autoReadReplies = true,
     this.floatingDotEnabled = false,
+    this.shizukuOnlyMode = true,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -99,6 +100,10 @@ class AssistantIdentity {
   /// Minimized floating dot (tap = mini window, then fullscreen). Default off.
   final bool floatingDotEnabled;
 
+  /// Shizuku-only UI automation: never prompt about / fall back to the
+  /// accessibility companion. Default on; user can turn off in 功能中心.
+  final bool shizukuOnlyMode;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
@@ -114,6 +119,7 @@ class AssistantIdentity {
     bool? floatingWindowEnabled,
     bool? autoReadReplies,
     bool? floatingDotEnabled,
+    bool? shizukuOnlyMode,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -132,6 +138,7 @@ class AssistantIdentity {
           floatingWindowEnabled ?? this.floatingWindowEnabled,
       autoReadReplies: autoReadReplies ?? this.autoReadReplies,
       floatingDotEnabled: floatingDotEnabled ?? this.floatingDotEnabled,
+      shizukuOnlyMode: shizukuOnlyMode ?? this.shizukuOnlyMode,
     );
   }
 
@@ -150,6 +157,7 @@ class AssistantIdentity {
     'floatingWindowEnabled': floatingWindowEnabled,
     'autoReadReplies': autoReadReplies,
     'floatingDotEnabled': floatingDotEnabled,
+    'shizukuOnlyMode': shizukuOnlyMode,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -181,6 +189,7 @@ class AssistantIdentity {
       floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
       autoReadReplies: json['autoReadReplies'] as bool? ?? true,
       floatingDotEnabled: json['floatingDotEnabled'] as bool? ?? false,
+      shizukuOnlyMode: json['shizukuOnlyMode'] as bool? ?? true,
     );
   }
 
