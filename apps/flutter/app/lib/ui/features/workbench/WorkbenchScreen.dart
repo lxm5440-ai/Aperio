@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 import '../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../core/proxy/generated/CoreProxyClients.g.dart';
-import '../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../../main/components/SidebarChatCreation.dart';
 import '../../main/navigation/AppNavigationModels.dart';
 import '../../main/screens/OperitScreens.dart';
@@ -71,13 +70,6 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     accent: Color(0xFFC2410C),
     anchorFeatureCenter: true,
   ),
-  _WorkbenchModule(
-    title: 'Token 用量',
-    subtitle: '今日消耗与费用明细',
-    icon: Icons.bar_chart_outlined,
-    accent: Color(0xFFB45309),
-    settingsCategory: SettingsCategory.usage,
-  ),
 ];
 
 /// Native workbench hub: start a chat, jump into a core module, or reopen
@@ -100,7 +92,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   final GlobalKey _featureCenterKey = GlobalKey();
   String _query = '';
   bool _creatingChat = false;
-  String? _switchingChatId;
 
   @override
   void dispose() {
@@ -168,7 +159,68 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
 
   /// Creates a fresh conversation (reusing an existing empty one first, so
   /// repeated taps don't stack blank chats) and switches to the chat page.
-  Future<void> _createNewChat() async {
+  /// 新建对话先选类型：一般对话直接建；工作区建好对话后绑定新工作区。
+  Future<void> _showNewChatDialog() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('新建对话'),
+        children: <Widget>[
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('chat'),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.chat_bubble_outline),
+              title: Text('一般对话'),
+              subtitle: Text('普通聊天，不绑定工作区'),
+            ),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('workspace'),
+            child: const ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(Icons.folder_special_outlined),
+              title: Text('工作区'),
+              subtitle: Text('新建工作区并在里面开始对话'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'chat') {
+      await _createNewChat();
+      return;
+    }
+    final controller = TextEditingController(text: '新工作区');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('工作区名称'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '给工作区起个名字'),
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('创建'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || name == null) return;
+    await _createNewChat(workspaceName: name.isEmpty ? '新工作区' : name);
+  }
+
+  Future<void> _createNewChat({String? workspaceName}) async {
     if (_creatingChat) {
       return;
     }
@@ -188,6 +240,12 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         workspaceId: null,
       );
       if (reusableChatId != null) {
+        if (workspaceName != null) {
+          await chatCore.createAndBindWorkspace(
+            chatId: reusableChatId,
+            name: workspaceName,
+          );
+        }
         if (reusableChatId != currentChatId) {
           ChatSelectionTransition.begin(reusableChatId);
           AppRouterGateway.resetTo(routeId: 'native.ai_chat');
@@ -204,6 +262,15 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
         workspaceId: null,
         input: null,
       );
+      if (workspaceName != null) {
+        final newChatId = await chatCore.currentChatIdFlow().first;
+        if (newChatId != null && newChatId.isNotEmpty) {
+          await chatCore.createAndBindWorkspace(
+            chatId: newChatId,
+            name: workspaceName,
+          );
+        }
+      }
       AppRouterGateway.resetTo(routeId: 'native.ai_chat');
     } catch (error) {
       newChatIntroArmed.value = false;
@@ -211,27 +278,6 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     } finally {
       if (mounted) {
         setState(() => _creatingChat = false);
-      }
-    }
-  }
-
-  /// Switches to an existing conversation and shows the chat page, in the
-  /// same order the drawer does (activate route, then switch chat).
-  Future<void> _openChat(core_proxy.ChatHistoryListItem history) async {
-    if (_switchingChatId != null) {
-      return;
-    }
-    setState(() => _switchingChatId = history.id);
-    try {
-      ChatSelectionTransition.begin(history.id);
-      AppRouterGateway.resetTo(routeId: 'native.ai_chat');
-      await _clients.chatRuntimeHolderMain.switchChat(chatId: history.id);
-    } catch (error) {
-      ChatSelectionTransition.complete(history.id);
-      _showMessage('打开对话失败：$error');
-    } finally {
-      if (mounted) {
-        setState(() => _switchingChatId = null);
       }
     }
   }
@@ -283,7 +329,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: _creatingChat ? null : () => unawaited(_createNewChat()),
+            onPressed: _creatingChat ? null : () => unawaited(_showNewChatDialog()),
             icon: _creatingChat
                 ? const SizedBox(
                     width: 18,
@@ -306,7 +352,7 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
           const SizedBox(height: 16),
           SearchBar(
             controller: _searchController,
-            hintText: '搜索最近对话或模块',
+            hintText: '搜索模块',
             leading: const Icon(Icons.search),
             trailing: <Widget>[
               if (_query.isNotEmpty)
@@ -376,114 +422,11 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
             ),
           ),
           const FeatureCenter(),
-          const SizedBox(height: 20),
-          Text(
-            '最近对话',
-            style: theme.textTheme.titleMedium?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 10),
-          StreamBuilder<List<core_proxy.ChatHistoryListItem>>(
-            stream: _clients.chatRuntimeHolderMain.chatHistoryListItemsFlow(),
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return _EmptyHint(
-                  cardColor: cardColor,
-                  text: '最近对话加载失败：${snapshot.error}',
-                );
-              }
-              final histories = snapshot.data;
-              if (histories == null) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Center(child: CircularProgressIndicator()),
-                );
-              }
-              final visible = histories
-                  .where((history) => _matches(_chatTitle(history)))
-                  .take(6)
-                  .toList(growable: false);
-              if (visible.isEmpty) {
-                return _EmptyHint(
-                  cardColor: cardColor,
-                  text: _query.trim().isEmpty
-                      ? '暂无对话，点上方「新建对话」开始'
-                      : '没有匹配的对话',
-                );
-              }
-              return StreamBuilder<String?>(
-                stream: _clients.chatRuntimeHolderMain.currentChatIdFlow(),
-                builder: (context, currentSnapshot) {
-                  final currentChatId = currentSnapshot.data;
-                  return Column(
-                    children: <Widget>[
-                      for (final history in visible) ...<Widget>[
-                        _RecentChatTile(
-                          history: history,
-                          title: _chatTitle(history),
-                          subtitle: _chatSubtitle(history),
-                          isCurrent: history.id == currentChatId,
-                          isSwitching: history.id == _switchingChatId,
-                          cardColor: cardColor,
-                          onTap: () => unawaited(_openChat(history)),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                    ],
-                  );
-                },
-              );
-            },
-          ),
         ],
       ),
     );
   }
 
-  String _chatTitle(core_proxy.ChatHistoryListItem history) {
-    final title = history.title.trim();
-    return title.isEmpty ? '未命名对话' : title;
-  }
-
-  String _chatSubtitle(core_proxy.ChatHistoryListItem history) {
-    final parts = <String>['${history.messageCount} 条消息'];
-    final when = _formatUpdatedAt(history.updatedAt);
-    if (when != null) {
-      parts.add(when);
-    }
-    final workspaceName = history.workspaceName?.trim() ?? '';
-    if (workspaceName.isNotEmpty) {
-      parts.add(workspaceName);
-    }
-    return parts.join(' · ');
-  }
-
-  /// Formats the runtime's epoch timestamp (seconds or milliseconds).
-  String? _formatUpdatedAt(String raw) {
-    final value = int.tryParse(raw.trim());
-    if (value == null || value <= 0) {
-      return null;
-    }
-    final millis = value > 100000000000 ? value : value * 1000;
-    final time = DateTime.fromMillisecondsSinceEpoch(millis);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final day = DateTime(time.year, time.month, time.day);
-    final clock =
-        '${time.hour.toString().padLeft(2, '0')}:'
-        '${time.minute.toString().padLeft(2, '0')}';
-    if (day == today) {
-      return '今天 $clock';
-    }
-    if (day == today.subtract(const Duration(days: 1))) {
-      return '昨天 $clock';
-    }
-    if (time.year == now.year) {
-      return '${time.month}月${time.day}日 $clock';
-    }
-    return '${time.year}年${time.month}月${time.day}日';
-  }
 }
 
 class _ModuleCard extends StatelessWidget {
@@ -544,73 +487,6 @@ class _ModuleCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _RecentChatTile extends StatelessWidget {
-  const _RecentChatTile({
-    required this.history,
-    required this.title,
-    required this.subtitle,
-    required this.isCurrent,
-    required this.isSwitching,
-    required this.cardColor,
-    required this.onTap,
-  });
-
-  final core_proxy.ChatHistoryListItem history;
-  final String title;
-  final String subtitle;
-  final bool isCurrent;
-  final bool isSwitching;
-  final Color cardColor;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Material(
-      color: cardColor,
-      borderRadius: BorderRadius.circular(16),
-      child: ListTile(
-        onTap: isSwitching ? null : onTap,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        leading: Icon(
-          history.pinned
-              ? Icons.push_pin_outlined
-              : Icons.chat_bubble_outline,
-          color: isCurrent
-              ? const Color(0xFFC2410C)
-              : theme.colorScheme.onSurfaceVariant,
-        ),
-        title: Text(
-          title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: isSwitching
-            ? const SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : isCurrent
-            ? const Chip(
-                label: Text('当前'),
-                visualDensity: VisualDensity.compact,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              )
-            : const Icon(Icons.chevron_right),
       ),
     );
   }

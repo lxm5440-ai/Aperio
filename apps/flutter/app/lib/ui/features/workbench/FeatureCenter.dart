@@ -132,14 +132,6 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(autoReadReplies: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
-          context,
-          icon: Icons.badge_outlined,
-          title: '专属助手',
-          subtitle: '名字「$assistantName」· 唤醒词「$wakeWord」· 灵敏度与测试日志',
-          status: identity.wakeEnabled ? '唤醒已开' : '唤醒已关',
-          onTap: () => _openSettings(SettingsCategory.globalBehavior),
-        ),
         _sectionTitle(context, '悬浮与形象'),
         _card(
           context,
@@ -208,13 +200,32 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(shizukuOnlyMode: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
-          context,
-          icon: Icons.screen_search_desktop_outlined,
-          title: 'Shizuku 读界面测试',
-          subtitle: '免无障碍读按钮文字与坐标，含唤醒日志复制',
-          status: '去测试',
-          onTap: () => _openSettings(SettingsCategory.globalBehavior),
+        _sectionTitle(context, '直达'),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Expanded(
+              child: _squareCard(
+                context,
+                icon: Icons.badge_outlined,
+                title: '专属助手',
+                subtitle: '「$assistantName」· 唤醒词「$wakeWord」',
+                status: identity.wakeEnabled ? '唤醒已开' : '唤醒已关',
+                onTap: () => _openSettings(SettingsCategory.globalBehavior),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _squareCard(
+                context,
+                icon: Icons.screen_search_desktop_outlined,
+                title: 'Shizuku 读界面测试',
+                subtitle: '免无障碍读按钮与坐标',
+                status: '去测试',
+                onTap: () => _openSettings(SettingsCategory.globalBehavior),
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -228,6 +239,83 @@ class _FeatureCenterState extends State<FeatureCenter> {
         style: Theme.of(
           context,
         ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      ),
+    );
+  }
+
+  /// 无开关的直达项做成方框卡（像核心模块），一眼看完。
+  Widget _squareCard(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String status,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardColor = Color.alphaBlend(
+      (isDark ? const Color(0xFF4A3623) : const Color(0xFFFFF6E8)).withValues(
+        alpha: isDark ? 0.45 : 0.8,
+      ),
+      theme.colorScheme.surfaceContainerLow,
+    );
+    return Material(
+      color: cardColor,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: _teal.withValues(alpha: isDark ? 0.3 : 0.13),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(icon, color: _teal, size: 22),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _warm.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  status,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: _warm,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

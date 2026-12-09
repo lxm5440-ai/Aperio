@@ -986,7 +986,7 @@ class _DrawerContentState extends State<DrawerContent> {
         children: <Widget>[
           Expanded(
             child: SidebarInfoCard(
-              brandName: 'Operit',
+              brandName: 'Aperio',
               appearance: widget.appearance,
               trailing: tabs,
             ),
@@ -1081,14 +1081,15 @@ class _DrawerContentState extends State<DrawerContent> {
                   child: Row(
                     children: <Widget>[
                       Expanded(
-                        child: _WorkspaceCreateBar(
-                          appearance: widget.appearance,
-                          onCreateConversation: () => unawaited(
-                            _createConversation(inheritWorkspace: true),
+                        child: Text(
+                          '对话列表',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: widget.appearance.itemColor,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       _ToolbarIconButton(
                         icon: _searchExpanded
                             ? Icons.search_off_rounded
@@ -1193,20 +1194,6 @@ class _DrawerContentState extends State<DrawerContent> {
               children: <Widget>[
                 Expanded(
                   child: BottomSidebarAction(
-                    icon: Icons.inventory_2_outlined,
-                    label: '包管理',
-                    appearance: widget.appearance,
-                    selected:
-                        widget.selectedRouteId ==
-                        ScreenRouteRegistry.routeIdOf(
-                          ScreenRouteRegistry.packageManager,
-                        ),
-                    onClick: () => _openNavigation('main.package_manager'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: BottomSidebarAction(
                     icon: Icons.settings_outlined,
                     label: '设置',
                     appearance: widget.appearance,
@@ -1230,72 +1217,6 @@ class _DrawerContentState extends State<DrawerContent> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _WorkspaceCreateBar extends StatelessWidget {
-  /// Creates the production new-chat action with the sidebar button material.
-  const _WorkspaceCreateBar({
-    required this.onCreateConversation,
-    required this.appearance,
-  });
-  final VoidCallback? onCreateConversation;
-  final NavigationDrawerAppearance appearance;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final enabled = onCreateConversation != null;
-    final contentColor = enabled
-        ? scheme.onPrimaryContainer
-        : scheme.onSurface.withValues(alpha: 0.38);
-    return SizedBox(
-      height: 34,
-      child: ThemeSidebarButtonSurface(
-        appearance: appearance,
-        color: enabled
-            ? scheme.primaryContainer
-            : scheme.onSurface.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(17),
-        child: Row(
-          children: [
-            Expanded(
-              child: InkWell(
-                key: const ValueKey('workspace-create-chat'),
-                borderRadius: BorderRadius.circular(17),
-                hoverColor: contentColor.withValues(alpha: 0.08),
-                focusColor: contentColor.withValues(alpha: 0.10),
-                splashColor: contentColor.withValues(alpha: 0.10),
-                highlightColor: contentColor.withValues(alpha: 0.10),
-                onTap: onCreateConversation,
-                child: Center(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(Icons.add_rounded, size: 17, color: contentColor),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          '新建对话',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: contentColor,
-                            letterSpacing: -0.1,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

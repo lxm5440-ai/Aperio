@@ -38,9 +38,11 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
         _SettingsCategoryGroup(
           title: 'AI与模型',
           categories: <SettingsCategory>[
+            SettingsCategory.profile,
             SettingsCategory.model,
             SettingsCategory.localModels,
             SettingsCategory.usage,
+            SettingsCategory.tts,
           ],
         ),
         _SettingsCategoryGroup(
@@ -106,6 +108,16 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
     final l10n = AppLocalizations.of(context)!;
     final colorScheme = Theme.of(context).colorScheme;
     final group = _groups[_selectedTabIndex];
+    // 当前模型 / 今日 Token 只保留顶部概览卡一处入口，列表里不再重复；
+    // 宽屏隐藏概览卡时列表条目照常显示，保证入口不丢。
+    final visibleCategories = group.categories
+        .where(
+          (category) =>
+              !widget.showOverviewCards ||
+              (category != SettingsCategory.model &&
+                  category != SettingsCategory.usage),
+        )
+        .toList(growable: false);
     return ThemeGlassSurfaceGroup(
       child: ListView(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
@@ -152,7 +164,7 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                for (var i = 0; i < group.categories.length; i++) ...<Widget>[
+                for (var i = 0; i < visibleCategories.length; i++) ...<Widget>[
                   if (i > 0)
                     Divider(
                       height: 1,
@@ -164,11 +176,11 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
                       ),
                     ),
                   SettingsCategoryTile(
-                    spec: SettingsCategorySpec.of(group.categories[i], l10n),
+                    spec: SettingsCategorySpec.of(visibleCategories[i], l10n),
                     selected:
-                        widget.selectedCategory == group.categories[i],
+                        widget.selectedCategory == visibleCategories[i],
                     onTap: () =>
-                        _handleCategorySelected(group.categories[i]),
+                        _handleCategorySelected(visibleCategories[i]),
                   ),
                 ],
               ],
