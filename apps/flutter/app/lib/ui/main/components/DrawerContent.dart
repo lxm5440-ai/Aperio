@@ -1214,6 +1214,72 @@ class _WorkspaceSection {
 
 enum _WorkspaceQuickAction { createChat, createGroup, togglePinned, delete }
 
+class _WorkspaceCreateBar extends StatelessWidget {
+  /// Creates the production new-chat action with the sidebar button material.
+  const _WorkspaceCreateBar({
+    required this.onCreateConversation,
+    required this.appearance,
+  });
+  final VoidCallback? onCreateConversation;
+  final NavigationDrawerAppearance appearance;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final enabled = onCreateConversation != null;
+    final contentColor = enabled
+        ? scheme.onPrimaryContainer
+        : scheme.onSurface.withValues(alpha: 0.38);
+    return SizedBox(
+      height: 34,
+      child: ThemeSidebarButtonSurface(
+        appearance: appearance,
+        color: enabled
+            ? scheme.primaryContainer
+            : scheme.onSurface.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(17),
+        child: Row(
+          children: [
+            Expanded(
+              child: InkWell(
+                key: const ValueKey('workspace-create-chat'),
+                borderRadius: BorderRadius.circular(17),
+                hoverColor: contentColor.withValues(alpha: 0.08),
+                focusColor: contentColor.withValues(alpha: 0.10),
+                splashColor: contentColor.withValues(alpha: 0.10),
+                highlightColor: contentColor.withValues(alpha: 0.10),
+                onTap: onCreateConversation,
+                child: Center(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(Icons.add_rounded, size: 17, color: contentColor),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          '新建对话',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: contentColor,
+                            letterSpacing: -0.1,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _WorkspaceHeader extends StatelessWidget {
   const _WorkspaceHeader({
     super.key,
