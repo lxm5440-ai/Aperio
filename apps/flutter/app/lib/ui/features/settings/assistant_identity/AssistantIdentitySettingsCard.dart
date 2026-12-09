@@ -38,6 +38,8 @@ class _AssistantIdentitySettingsCardState
   String _aiAvatarImagePath = '';
   String _userAvatarImagePath = '';
   bool _floatingWindowEnabled = true;
+  bool _autoReadReplies = true;
+  bool _floatingDotEnabled = false;
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
@@ -72,6 +74,8 @@ class _AssistantIdentitySettingsCardState
       _aiAvatarImagePath = identity.aiAvatarImagePath;
       _userAvatarImagePath = identity.userAvatarImagePath;
       _floatingWindowEnabled = identity.floatingWindowEnabled;
+      _autoReadReplies = identity.autoReadReplies;
+      _floatingDotEnabled = identity.floatingDotEnabled;
       _loaded = true;
     });
   }
@@ -96,6 +100,8 @@ class _AssistantIdentitySettingsCardState
         aiAvatarImagePath: _aiAvatarImagePath,
         userAvatarImagePath: _userAvatarImagePath,
         floatingWindowEnabled: _floatingWindowEnabled,
+        autoReadReplies: _autoReadReplies,
+        floatingDotEnabled: _floatingDotEnabled,
       ),
     );
     if (!mounted) return;
@@ -341,6 +347,23 @@ class _AssistantIdentitySettingsCardState
               : null,
         ),
 
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: const Text('自动朗读回答'),
+          subtitle: const Text(
+            '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
+            '关掉则只显示文字，想听时点回答旁的朗读按钮。',
+          ),
+          value: _autoReadReplies,
+          onChanged: _loaded
+              ? (value) {
+                  setState(() => _autoReadReplies = value);
+                  unawaited(_save());
+                }
+              : null,
+        ),
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Row(
@@ -363,6 +386,30 @@ class _AssistantIdentitySettingsCardState
               ),
             ],
           ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          visualDensity: VisualDensity.compact,
+          title: const Text('悬浮小圆点'),
+          subtitle: const Text(
+            '平常最小化成一个小圆点，点开是小窗（说话/全屏/缩回），点全屏回对话。'
+            '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
+          ),
+          value: _floatingDotEnabled,
+          onChanged: _loaded
+              ? (value) {
+                  setState(() => _floatingDotEnabled = value);
+                  unawaited(_save());
+                  unawaited(
+                    _assistantChannel
+                        .invokeMethod<bool>(
+                          value ? 'showFloatingDot' : 'hideFloatingDot',
+                        )
+                        .catchError((Object _) => false),
+                  );
+                }
+              : null,
         ),
         Align(
           alignment: Alignment.centerLeft,

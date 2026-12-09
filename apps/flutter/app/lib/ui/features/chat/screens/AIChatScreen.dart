@@ -418,6 +418,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     _toastMessageNotifier = ValueNotifier<String?>(_toastMessage);
     _workspaceSession = WorkspaceShell.session;
     _bindAssistantLaunch();
+    unawaited(AssistantIdentityStore.load());
     _workspaceOpen = _workspaceSession.isOpen;
     if (!widget.embedded) {
       _workspaceSession.onOpenRequested = _openWorkspace;
@@ -2861,6 +2862,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       return;
     }
     _voiceReplyPending = false;
+    if (!AssistantIdentityStore.current.value.autoReadReplies) {
+      return;
+    }
     final chatId = _currentChatId;
     final text = cleanMessageContent(reply.displayText).trim();
     if (chatId == null || chatId.trim().isEmpty || text.isEmpty) {
@@ -2923,7 +2927,16 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       if (!mounted || widget.embedded) {
         return;
       }
-      unawaited(_voiceInput.start());
+      // Give the wake-word service a moment to release the microphone,
+      // then start listening immediately: after the wake word the user
+      // should just speak, with no tap or typing needed.
+      unawaited(
+        Future<void>.delayed(const Duration(milliseconds: 350)).then((_) {
+          if (mounted && !widget.embedded) {
+            unawaited(_voiceInput.start());
+          }
+        }),
+      );
     });
   }
 
@@ -2932,6 +2945,13 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (_currentChatId != chatId) {
       return;
     }
+    // Mark this turn's reply for auto-read (Settings toggle decides
+    // whether it is actually spoken). Covers typed sends too, not only
+    // voice; the timestamp guard keeps old replies from being read.
+    _voiceReplyPending = true;
+    _voiceReplyAfterTimestamp = _messages.isEmpty
+        ? 0
+        : _messages.last.timestamp;
     _clearChatFlowError();
     _mutateChatContentData(() {
       _autoScrollToBottom = true;
@@ -3828,7 +3848,88 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           loadEntries: _loadMessageLocatorEntries,
           onToggleFavorite: _setMessageFavorite,
           acceptsSidebarRequests: !widget.embedded && _isCurrentMainScreen,
-          child: content,
+          child: Stack(
+            children: <Widget>[content, _buildWakeOverlay()],
+          ),
+        );
+      },
+    );
+  }
+
+
+  /// Wake/voice visual overlay: waveform + live transcript while
+  /// listening, tap 取消 to abort; while speaking, tap 打断 to stop TTS
+  /// and immediately listen for a new command.
+  Widget _buildWakeOverlay() {
+    return AnimatedBuilder(
+      animation: Listenable.merge(<Listenable>[
+        _voiceInput,
+        TtsPlaybackController.instance,
+      ]),
+      builder: (context, _) {
+        final listening =
+            _voiceInput.phase == ChatVoiceInputPhase.listening;
+        final speaking =
+            TtsPlaybackController.instance.state.phase ==
+            TtsPlaybackPhase.playing;
+        if (!listening && !speaking) return const SizedBox.shrink();
+        final transcript = _voiceInput.tokens
+            .map((t) => t.text)
+            .join()
+            .trim();
+        final level = _voiceInput.level.clamp(0.0, 1.0);
+        return Positioned(
+          top: 8,
+          left: 16,
+          right: 16,
+          child: Material(
+            color: const Color(0xE60A4D68),
+            borderRadius: BorderRadius.circular(18),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: <Widget>[
+                  for (var i = 0; i < 5; i++)
+                    Container(
+                      width: 4,
+                      height: listening
+                          ? 6 + level * 22 * (1 - (i - 2).abs() / 3)
+                          : 10,
+                      margin: const EdgeInsets.only(right: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      listening
+                          ? (transcript.isEmpty ? '在听，请说话…' : transcript)
+                          : '播报中，点打断可说新指令',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 14),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      if (listening) {
+                        unawaited(_voiceInput.stop());
+                      } else {
+                        unawaited(TtsPlaybackController.instance.stop());
+                        unawaited(_voiceInput.start());
+                      }
+                    },
+                    child: Text(
+                      listening ? '取消' : '打断',
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );

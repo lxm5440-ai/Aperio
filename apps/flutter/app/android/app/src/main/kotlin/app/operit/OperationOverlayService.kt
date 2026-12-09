@@ -40,6 +40,7 @@ class OperationOverlayService : Service() {
     private var rootView: View? = null
     private var statusView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var mode: String = MODE_OPERATION
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,6 +53,8 @@ class OperationOverlayService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
+                val newMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_OPERATION
+                if (newMode != mode) { removeOverlay(); mode = newMode }
                 startForegroundWithNotification(
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
                 )
@@ -144,16 +147,34 @@ class OperationOverlayService : Service() {
                 setColor(0xCC0A4D68.toInt())
             }
             alpha = 0.92f
-            addView(status)
-            addView(pillButton("停止") {
-                MainActivity.currentActivity()?.requestOverlayStop()
-                bringChatToFront()
-                hide(this@OperationOverlayService, bringFront = false)
-            })
-            addView(pillButton("回对话") {
-                bringChatToFront()
-                hide(this@OperationOverlayService, bringFront = false)
-            })
+            if (mode == MODE_DOT) {
+                status.text = "欧"
+                status.textSize = 20f
+                status.setPadding(dp(14), dp(10), dp(14), dp(10))
+                addView(status)
+            } else if (mode == MODE_MINI) {
+                addView(status)
+                addView(pillButton("说话") {
+                    bringChatToFront(voice = true)
+                    hide(this@OperationOverlayService, bringFront = false)
+                })
+                addView(pillButton("全屏") {
+                    bringChatToFront()
+                    hide(this@OperationOverlayService, bringFront = false)
+                })
+                addView(pillButton("缩回") { showDot(this@OperationOverlayService) })
+            } else {
+                addView(status)
+                addView(pillButton("停止") {
+                    MainActivity.currentActivity()?.requestOverlayStop()
+                    bringChatToFront()
+                    hide(this@OperationOverlayService, bringFront = false)
+                })
+                addView(pillButton("回对话") {
+                    bringChatToFront()
+                    hide(this@OperationOverlayService, bringFront = false)
+                })
+            }
         }
 
         val params = WindowManager.LayoutParams(
@@ -164,8 +185,9 @@ class OperationOverlayService : Service() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = dp(12)
-            y = dp(120)
+            val prefs = getSharedPreferences("operit_overlay", MODE_PRIVATE)
+            x = prefs.getInt("x", dp(12))
+            y = prefs.getInt("y", dp(120))
         }
         layoutParams = params
 
@@ -201,8 +223,20 @@ class OperationOverlayService : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        bringChatToFront()
-                        hide(this@OperationOverlayService, bringFront = false)
+                        if (mode == MODE_DOT) {
+                            showMini(this@OperationOverlayService)
+                        } else if (mode == MODE_OPERATION) {
+                            bringChatToFront()
+                            hide(this@OperationOverlayService, bringFront = false)
+                        }
+                    } else {
+                        // Snap to nearest edge and remember position.
+                        val width = resources.displayMetrics.widthPixels
+                        params.x = if (params.x + view.width / 2 < width / 2) dp(8)
+                            else width - view.width - dp(8)
+                        try { wm.updateViewLayout(view, params) } catch (_: Exception) {}
+                        getSharedPreferences("operit_overlay", MODE_PRIVATE).edit()
+                            .putInt("x", params.x).putInt("y", params.y).apply()
                     }
                     true
                 }
@@ -229,14 +263,14 @@ class OperationOverlayService : Service() {
         }
     }
 
-    private fun bringChatToFront() {
+    private fun bringChatToFront(voice: Boolean = false) {
         try {
             startActivity(
                 Intent(this, MainActivity::class.java).addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP,
-                ),
+                ).putExtra(MainActivity.ASSISTANT_LAUNCH_EXTRA, voice),
             )
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Bring chat to front failed", error)
@@ -250,6 +284,30 @@ class OperationOverlayService : Service() {
         private const val ACTION_SHOW = "app.operit.OVERLAY_SHOW"
         private const val ACTION_HIDE = "app.operit.OVERLAY_HIDE"
         private const val EXTRA_STATUS = "status"
+        private const val EXTRA_MODE = "mode"
+        private const val MODE_OPERATION = "operation"
+        private const val MODE_DOT = "dot"
+        private const val MODE_MINI = "mini"
+
+        private fun startMode(context: Context, mode: String, status: String): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
+            return try {
+                val intent = Intent(context, OperationOverlayService::class.java)
+                    .setAction(ACTION_SHOW).putExtra(EXTRA_MODE, mode)
+                    .putExtra(EXTRA_STATUS, status)
+                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
+                else context.startService(intent)
+                true
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Overlay start failed", error); false
+            }
+        }
+
+        /** Minimized dot; tap expands to mini window. */
+        fun showDot(context: Context): Boolean = startMode(context, MODE_DOT, "欧")
+
+        fun showMini(context: Context): Boolean =
+            startMode(context, MODE_MINI, "小欧在听候…")
         private const val DEFAULT_STATUS = "正在操作…"
 
         /** True when the user left 操作悬浮小窗 on (default) in Settings. */

@@ -28,7 +28,7 @@ class VirtualAvatarOverlay extends StatefulWidget {
   State<VirtualAvatarOverlay> createState() => _VirtualAvatarOverlayState();
 }
 
-enum _AvatarMood { idle, listening, thinking, speaking }
+enum _AvatarMood { idle, listening, thinking, speaking, done, error }
 
 class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
     with SingleTickerProviderStateMixin {
@@ -38,6 +38,10 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
   );
 
   _AvatarMood get _mood {
+    if (widget.voiceInput.phase == ChatVoiceInputPhase.error ||
+        TtsPlaybackController.instance.state.phase == TtsPlaybackPhase.error) {
+      return _AvatarMood.error;
+    }
     if (widget.voiceInput.phase == ChatVoiceInputPhase.listening) {
       return _AvatarMood.listening;
     }
@@ -115,6 +119,8 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
     _AvatarMood.listening => '在听…',
     _AvatarMood.thinking => '想一想…',
     _AvatarMood.speaking => '说话中',
+    _AvatarMood.done => '已完成',
+    _AvatarMood.error => '出问题了，点我重试',
     _AvatarMood.idle => '',
   };
 
@@ -232,6 +238,15 @@ class _AvatarFacePainter extends CustomPainter {
       canvas.drawCircle(c, radius + 4 + level.clamp(0, 1) * 6, glow);
     }
 
+    // 3D-like shading: soft shadow + radial highlight (no assets).
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: c.translate(0, radius * 0.92),
+        width: radius * 1.5,
+        height: radius * 0.32,
+      ),
+      Paint()..color = Colors.black.withValues(alpha: 0.18),
+    );
     final face = Paint()
       ..shader = LinearGradient(
         begin: Alignment.topLeft,
@@ -239,6 +254,32 @@ class _AvatarFacePainter extends CustomPainter {
         colors: _styles[styleIndex.clamp(0, _styles.length - 1)],
       ).createShader(Rect.fromCircle(center: c, radius: radius));
     canvas.drawCircle(c, radius, face);
+    canvas.drawCircle(
+      c.translate(-radius * 0.34, -radius * 0.38),
+      radius * 0.34,
+      Paint()
+        ..shader = RadialGradient(
+          colors: <Color>[
+            Colors.white.withValues(alpha: 0.55),
+            Colors.white.withValues(alpha: 0),
+          ],
+        ).createShader(
+          Rect.fromCircle(
+            center: c.translate(-radius * 0.34, -radius * 0.38),
+            radius: radius * 0.34,
+          ),
+        ),
+    );
+    if (mood == _AvatarMood.error) {
+      canvas.drawCircle(
+        c,
+        radius + 3,
+        Paint()
+          ..color = const Color(0xFFF59E0B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3,
+      );
+    }
 
     final white = Paint()..color = Colors.white;
     final eyeY = c.dy - radius * 0.18;
@@ -274,6 +315,19 @@ class _AvatarFacePainter extends CustomPainter {
         canvas.drawLine(
           Offset(c.dx - radius * 0.22, mouthY),
           Offset(c.dx + radius * 0.22, mouthY),
+          mouthPaint,
+        );
+      case _AvatarMood.done:
+      case _AvatarMood.error:
+        canvas.drawArc(
+          Rect.fromCenter(
+            center: Offset(c.dx, mouthY - radius * 0.12),
+            width: radius * 0.72,
+            height: radius * 0.5,
+          ),
+          mood == _AvatarMood.done ? 0.15 * math.pi : 1.15 * math.pi,
+          0.7 * math.pi,
+          false,
           mouthPaint,
         );
       case _AvatarMood.idle:

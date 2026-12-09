@@ -48,6 +48,8 @@ class AssistantIdentity {
     this.aiAvatarImagePath = '',
     this.userAvatarImagePath = '',
     this.floatingWindowEnabled = true,
+    this.autoReadReplies = true,
+    this.floatingDotEnabled = false,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -90,6 +92,13 @@ class AssistantIdentity {
   /// another app. Default on; needs the overlay permission on Android.
   final bool floatingWindowEnabled;
 
+  /// Whether each new AI reply is read aloud automatically (voice or
+  /// typed question). Default on; the user can turn it off in Settings.
+  final bool autoReadReplies;
+
+  /// Minimized floating dot (tap = mini window, then fullscreen). Default off.
+  final bool floatingDotEnabled;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
@@ -103,6 +112,8 @@ class AssistantIdentity {
     String? aiAvatarImagePath,
     String? userAvatarImagePath,
     bool? floatingWindowEnabled,
+    bool? autoReadReplies,
+    bool? floatingDotEnabled,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -119,6 +130,8 @@ class AssistantIdentity {
       userAvatarImagePath: userAvatarImagePath ?? this.userAvatarImagePath,
       floatingWindowEnabled:
           floatingWindowEnabled ?? this.floatingWindowEnabled,
+      autoReadReplies: autoReadReplies ?? this.autoReadReplies,
+      floatingDotEnabled: floatingDotEnabled ?? this.floatingDotEnabled,
     );
   }
 
@@ -135,6 +148,8 @@ class AssistantIdentity {
     'aiAvatarImagePath': aiAvatarImagePath,
     'userAvatarImagePath': userAvatarImagePath,
     'floatingWindowEnabled': floatingWindowEnabled,
+    'autoReadReplies': autoReadReplies,
+    'floatingDotEnabled': floatingDotEnabled,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -164,6 +179,8 @@ class AssistantIdentity {
       userAvatarImagePath: (json['userAvatarImagePath'] as String? ?? '')
           .trim(),
       floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
+      autoReadReplies: json['autoReadReplies'] as bool? ?? true,
+      floatingDotEnabled: json['floatingDotEnabled'] as bool? ?? false,
     );
   }
 

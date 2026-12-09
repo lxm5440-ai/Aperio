@@ -171,6 +171,7 @@ class WakeWordService : Service() {
         listening = false
         releaseAudio()
         val launch = Intent(this, MainActivity::class.java)
+            .setAction(Intent.ACTION_ASSIST)
             .addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or

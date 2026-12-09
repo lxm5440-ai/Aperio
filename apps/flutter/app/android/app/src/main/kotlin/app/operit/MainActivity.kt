@@ -133,6 +133,13 @@ class MainActivity : FlutterActivity() {
                             startActivity(intent); result.success(true)
                         } catch (e: Exception) { result.error("OVERLAY_SETTINGS_FAILED", e.message, null) }
                     }
+                    "showFloatingDot" -> {
+                        result.success(OperationOverlayService.showDot(this))
+                    }
+                    "hideFloatingDot" -> {
+                        OperationOverlayService.hide(this, bringFront = false)
+                        result.success(true)
+                    }
                     "overlayPermissionGranted" -> {
                         result.success(android.provider.Settings.canDrawOverlays(this))
                     }
@@ -257,17 +264,46 @@ class MainActivity : FlutterActivity() {
      * can open straight into listening, now or once its handler is ready.
      */
     private fun recordAssistantLaunch(intent: Intent?) {
-        val action = intent?.action ?: return
+        // NOTE: the wake-word service launches us with an explicit intent
+        // that carries only the extra and no action. Do not bail out on a
+        // null action, or wake hits open the chat without listening.
+        if (intent == null) return
+        val action = intent.action
         val isAssistantLaunch = action == Intent.ACTION_ASSIST ||
             action == "android.intent.action.VOICE_ASSIST" ||
             intent.getBooleanExtra(ASSISTANT_LAUNCH_EXTRA, false) ||
             intent.getStringExtra(ASSISTANT_LAUNCH_EXTRA) == "true"
         if (!isAssistantLaunch) return
-        val channel = assistantChannel
-        if (channel != null) {
-            channel.invokeMethod("assistantLaunch", null)
-        } else {
-            pendingAssistantLaunch = true
+        // Keep the launch pending until Dart acknowledges it: the channel
+        // may exist before the chat page has bound its handler, and a
+        // fire-and-forget invoke would be lost in that window. The chat
+        // page also pulls via takeAssistantLaunch when it binds.
+        pendingAssistantLaunch = true
+        val channel = assistantChannel ?: return
+        try {
+            channel.invokeMethod(
+                "assistantLaunch",
+                null,
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) {
+                        pendingAssistantLaunch = false
+                    }
+
+                    override fun error(
+                        errorCode: String,
+                        errorMessage: String?,
+                        errorDetails: Any?,
+                    ) {
+                        // Keep pending; takeAssistantLaunch will deliver it.
+                    }
+
+                    override fun notImplemented() {
+                        // Keep pending; takeAssistantLaunch will deliver it.
+                    }
+                },
+            )
+        } catch (_: Exception) {
+            // Keep pending; takeAssistantLaunch will deliver it.
         }
     }
 

@@ -36,6 +36,8 @@ internal class AndroidUiServer(private val context: Context) {
     private var failedCount = 0
     private var stepWindowStartMs = 0L
     private var stepCount = 0
+    private var distinctSuccess = mutableSetOf<String>()
+    private var lastSuccessAtMs = 0L
     private var lastOverlayUpdateMs = 0L
 
     /** Selects the already-authorized platform capability without requesting permissions. */
@@ -157,9 +159,10 @@ internal class AndroidUiServer(private val context: Context) {
     /** Streams full native UI responses without requiring an installed accessibility service. */
     fun executeAutomation(request: JSONObject): JSONObject {
         enforceAppAccessInRequest(request)
-        // Anti-loop guard: identical step failing twice stops the third
-        // attempt with a clear report instead of spinning; a burst cap
-        // stops runaway automation (80 steps / 10 minutes).
+        // Anti-loop guard (progress-aware): identical step failing twice
+        // stops the third attempt; the burst budget grows while distinct
+        // steps keep succeeding (slow-but-progressing tasks are not cut
+        // off), and only no-progress spinning hits the cap.
         val signature = request.optString("operation") + ":" +
             (request.optJSONObject("parameters")?.toString()?.hashCode() ?: 0)
         val step = synchronized(this) {
@@ -167,13 +170,16 @@ internal class AndroidUiServer(private val context: Context) {
                 "防打转：同一步已失败2次，已停止操作。请向用户汇报卡在哪一步和失败原因，不要再重试同一步。"
             }
             val now = System.currentTimeMillis()
-            if (now - stepWindowStartMs > 600_000) {
+            if (now - stepWindowStartMs > 900_000) {
                 stepWindowStartMs = now
                 stepCount = 0
+                distinctSuccess.clear()
             }
             stepCount += 1
-            check(stepCount <= 80) {
-                "防打转：操作步数已达上限（80步/10分钟），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
+            // Base 80, +40 per 20 distinct successful steps, max 240.
+            val budget = minOf(240, 80 + (distinctSuccess.size / 20) * 40)
+            check(stepCount <= budget) {
+                "防打转：长时间没有新进展（已操作${stepCount}步），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
             }
             stepCount
         }
@@ -182,6 +188,8 @@ internal class AndroidUiServer(private val context: Context) {
             synchronized(this) {
                 failedSignature = null
                 failedCount = 0
+                distinctSuccess.add(signature)
+                lastSuccessAtMs = System.currentTimeMillis()
                 val now = System.currentTimeMillis()
                 if (now - lastOverlayUpdateMs > 2_000) {
                     lastOverlayUpdateMs = now
