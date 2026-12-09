@@ -87,21 +87,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         final selectedCategory = _phoneSelectedCategory;
         if (selectedCategory == null) {
-          // 工作台已取消：功能中心并入设置首页，一个板块一种类型。
+          // 初版式设置列表：现有设置分组在前，功能开关分组在后，
+          // 一个板块一种类型，全部是普通列表行，没有方框卡。
           return ListView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             children: <Widget>[
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: Text('功能中心', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+              SettingsCategoryList(
+                selectedCategory: null,
+                onCategorySelected: _openPhoneCategory,
               ),
               const FeatureCenter(),
-              SizedBox(
-                height: MediaQuery.sizeOf(context).height * 0.9,
-                child: SettingsCategoryList(
-                  selectedCategory: null,
-                  onCategorySelected: _openPhoneCategory,
-                ),
-              ),
             ],
           );
         }
@@ -150,10 +145,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
             ),
-            child: SettingsCategoryList(
-              selectedCategory: _wideSelectedCategory,
-              onCategorySelected: _selectWideCategory,
-              showOverviewCards: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+              child: SettingsCategoryList(
+                selectedCategory: _wideSelectedCategory,
+                onCategorySelected: _selectWideCategory,
+                isPhoneHome: false,
+              ),
             ),
           ),
         ),

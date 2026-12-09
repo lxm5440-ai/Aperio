@@ -12,7 +12,9 @@ import '../settings/app_access/AppAccessStore.dart';
 import '../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../settings/models/SettingsModels.dart';
 
-/// 功能中心: the switches that have no other home, in one place.
+/// 功能中心: the switches that have no other home, as plain grouped
+/// list rows on the settings home (early-version list style, no
+/// square cards).
 ///
 /// Embedded only in the workbench — settings home no longer carries a
 /// second copy, and pure jump cards （模型/用量/插件/工作流/角色/记忆…)
@@ -109,8 +111,8 @@ class _FeatureCenterState extends State<FeatureCenter> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        _sectionTitle(context, '语音与唤醒'),
-        _card(
+        _section(context, '语音与唤醒', <Widget>[
+          _row(
           context,
           icon: Icons.mic_none_outlined,
           title: '后台常驻唤醒',
@@ -124,7 +126,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
           },
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
+          _row(
           context,
           icon: Icons.record_voice_over_outlined,
           title: '自动朗读回答',
@@ -134,8 +136,9 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(autoReadReplies: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _sectionTitle(context, '悬浮与形象'),
-        _card(
+        ]),
+        _section(context, '悬浮与形象', <Widget>[
+          _row(
           context,
           icon: Icons.lightbulb_outline,
           title: '悬浮小光点',
@@ -147,7 +150,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
           },
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
+          _row(
           context,
           icon: Icons.picture_in_picture_alt_outlined,
           title: '操作悬浮小窗',
@@ -157,7 +160,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(floatingWindowEnabled: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
+          _row(
           context,
           icon: Icons.face_outlined,
           title: '虚拟形象 / 双头像',
@@ -169,8 +172,9 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(showAvatars: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _sectionTitle(context, '自动化与权限'),
-        _card(
+        ]),
+        _section(context, '自动化与权限', <Widget>[
+          _row(
           context,
           icon: Icons.apps_outlined,
           title: '应用接入',
@@ -191,7 +195,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
           },
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _card(
+          _row(
           context,
           icon: Icons.bolt_outlined,
           title: '仅 Shizuku 模式',
@@ -202,133 +206,78 @@ class _FeatureCenterState extends State<FeatureCenter> {
               _saveIdentity(identity.copyWith(shizukuOnlyMode: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
-        _sectionTitle(context, '直达'),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              child: _squareCard(
-                context,
-                icon: Icons.badge_outlined,
-                title: '专属助手',
-                subtitle: '「$assistantName」· 唤醒词「$wakeWord」',
-                status: identity.wakeEnabled ? '唤醒已开' : '唤醒已关',
-                onTap: () => _openSettings(
-                  SettingsCategory.globalBehavior,
-                  anchor: SettingsAnchor.assistant,
-                ),
-              ),
+        ]),
+        _section(context, '直达', <Widget>[
+          _row(
+            context,
+            icon: Icons.badge_outlined,
+            title: '专属助手',
+            subtitle: '「$assistantName」· 唤醒词「$wakeWord」',
+            status: identity.wakeEnabled ? '唤醒已开' : '唤醒已关',
+            onTap: () => _openSettings(
+              SettingsCategory.globalBehavior,
+              anchor: SettingsAnchor.assistant,
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _squareCard(
-                context,
-                icon: Icons.screen_search_desktop_outlined,
-                title: 'Shizuku 读界面测试',
-                subtitle: '免无障碍读按钮与坐标',
-                status: '去测试',
-                onTap: () => _openSettings(
-                  SettingsCategory.globalBehavior,
-                  anchor: SettingsAnchor.shizukuProbe,
-                ),
-              ),
+          ),
+          _row(
+            context,
+            icon: Icons.screen_search_desktop_outlined,
+            title: 'Shizuku 读界面测试',
+            subtitle: '免无障碍读按钮与坐标',
+            status: '去测试',
+            onTap: () => _openSettings(
+              SettingsCategory.globalBehavior,
+              anchor: SettingsAnchor.shizukuProbe,
             ),
-          ],
+          ),
+        ]),
+      ],
+    );
+  }
+
+  /// One type per section: small title + one grouped list container.
+  Widget _section(BuildContext context, String title, List<Widget> rows) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              color: colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Material(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (var i = 0; i < rows.length; i++) ...<Widget>[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 62,
+                    endIndent: 14,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
+                rows[i],
+              ],
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _sectionTitle(BuildContext context, String title) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 18, bottom: 8),
-      child: Text(
-        title,
-        style: Theme.of(
-          context,
-        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-      ),
-    );
-  }
-
-  /// 无开关的直达项做成方框卡（像核心模块），一眼看完。
-  Widget _squareCard(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required String status,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final cardColor = Color.alphaBlend(
-      (isDark ? const Color(0xFF4A3623) : const Color(0xFFFFF6E8)).withValues(
-        alpha: isDark ? 0.45 : 0.8,
-      ),
-      theme.colorScheme.surfaceContainerLow,
-    );
-    return Material(
-      color: cardColor,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: _teal.withValues(alpha: isDark ? 0.3 : 0.13),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(icon, color: _teal, size: 22),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                subtitle,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: _warm.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  status,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: _warm,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _card(
+  /// Plain list row: icon tile, title + subtitle, switch or chevron.
+  Widget _row(
     BuildContext context, {
     required IconData icon,
     required String title,
@@ -340,118 +289,70 @@ class _FeatureCenterState extends State<FeatureCenter> {
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
-    final cardColor = Color.alphaBlend(
-      (isDark ? const Color(0xFF4A3623) : const Color(0xFFFFF6E8)).withValues(
-        alpha: isDark ? 0.45 : 0.8,
-      ),
-      theme.colorScheme.surfaceContainerLow,
-    );
-    final on = value ?? false;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: cardColor,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(18),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-            child: Row(
-              children: <Widget>[
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: _teal.withValues(alpha: isDark ? 0.3 : 0.13),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(icon, color: _teal, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Row(
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(
-                              title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          if (value != null) ...<Widget>[
-                            const SizedBox(width: 8),
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: on
-                                    ? _teal
-                                    : theme.colorScheme.outlineVariant,
-                              ),
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              on ? '已开' : '已关',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: on
-                                    ? _teal
-                                    : theme.colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                      if (status != null) ...<Widget>[
-                        const SizedBox(height: 4),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: _warm.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            status,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: _warm,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (value != null && onChanged != null)
-                  Switch(value: value, onChanged: onChanged)
-                else
-                  Icon(
-                    Icons.chevron_right,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-              ],
+    final subtitleText = status == null || value == null
+        ? subtitle
+        : '$subtitle · $status';
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 11, 10, 11),
+        child: Row(
+          children: <Widget>[
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: _teal.withValues(alpha: isDark ? 0.3 : 0.13),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: _teal, size: 20),
             ),
-          ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitleText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (value != null && onChanged != null)
+              Switch(value: value, onChanged: onChanged)
+            else ...<Widget>[
+              if (status != null)
+                Text(
+                  status,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: _warm,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant.withValues(
+                  alpha: 0.6,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );
