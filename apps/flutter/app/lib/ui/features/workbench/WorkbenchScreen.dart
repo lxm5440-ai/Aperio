@@ -9,6 +9,9 @@ import '../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../../main/components/SidebarChatCreation.dart';
 import '../../main/navigation/AppNavigationModels.dart';
+import '../../main/screens/OperitScreens.dart';
+import '../../main/screens/ScreenRouteRegistry.dart';
+import '../settings/models/SettingsModels.dart';
 import '../chat/components/NewChatIntro.dart';
 import '../chat/viewmodel/ChatSelectionTransition.dart';
 import 'FeatureCenter.dart';
@@ -29,6 +32,7 @@ class _WorkbenchModule {
     required this.accent,
     this.routeIdCandidates = const <String>[],
     this.anchorFeatureCenter = false,
+    this.settingsCategory,
   });
 
   final String title;
@@ -37,6 +41,12 @@ class _WorkbenchModule {
   final Color accent;
   final List<String> routeIdCandidates;
   final bool anchorFeatureCenter;
+
+  /// When set, the card deep-links into that settings category instead of
+  /// opening the settings home — e.g. Token 用量 goes straight to the
+  /// usage page, so the workbench does not duplicate the sidebar's
+  /// plain 设置 entry.
+  final SettingsCategory? settingsCategory;
 }
 
 const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
@@ -62,11 +72,11 @@ const List<_WorkbenchModule> _coreModules = <_WorkbenchModule>[
     anchorFeatureCenter: true,
   ),
   _WorkbenchModule(
-    title: '设置',
-    subtitle: '模型、外观、数据与系统',
-    icon: Icons.settings_outlined,
+    title: 'Token 用量',
+    subtitle: '今日消耗与费用明细',
+    icon: Icons.bar_chart_outlined,
     accent: Color(0xFFB45309),
-    routeIdCandidates: <String>['native.settings'],
+    settingsCategory: SettingsCategory.usage,
   ),
 ];
 
@@ -115,6 +125,18 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
   void _openModule(_WorkbenchModule module) {
     if (module.anchorFeatureCenter) {
       _scrollToFeatureCenter();
+      return;
+    }
+    final category = module.settingsCategory;
+    if (category != null) {
+      final entry = ScreenRouteRegistry.toEntry(
+        screen: SettingsScreenRoute(category: category),
+      );
+      AppRouterGateway.navigate(
+        routeId: entry.routeId,
+        args: entry.args,
+        source: entry.source,
+      );
       return;
     }
     for (final routeId in module.routeIdCandidates) {
