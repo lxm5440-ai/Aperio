@@ -1,8 +1,10 @@
 // ignore_for_file: file_names
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../assistant_identity/AssistantIdentityStore.dart';
 
@@ -80,6 +82,61 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
     }
   }
 
+  /// Shows the automation audit log (what was tapped/typed, success
+  /// or failure) and lets the user copy it for review.
+  Future<void> _showOperationLog() async {
+    var content = '暂无操作记录';
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final file = File('${docs.path}/operation_log.jsonl');
+      if (await file.exists()) {
+        final lines = await file.readAsLines();
+        if (lines.isNotEmpty) {
+          content = lines.reversed.take(100).map((line) {
+            try {
+              final e = jsonDecode(line) as Map<String, dynamic>;
+              final time = DateTime.fromMillisecondsSinceEpoch(
+                (e['ts'] as num?)?.toInt() ?? 0,
+              );
+              final hh = time.hour.toString().padLeft(2, '0');
+              final mm = time.minute.toString().padLeft(2, '0');
+              final ok = e['success'] == true ? '成功' : '失败';
+              return '$hh:$mm ${e['operation']} ${e['packageName']} $ok ${e['parameters']} ${e['error']}';
+            } catch (_) {
+              return line;
+            }
+          }).join('\n');
+        }
+      }
+    } catch (error) {
+      content = '读取操作日志失败：$error';
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('操作日志（最近100条）'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(child: SelectableText(content)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: content));
+              if (context.mounted) Navigator.pop(context);
+            },
+            child: const Text('复制'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -117,9 +174,18 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
               ),
             ),
             const SizedBox(height: 12),
-            FilledButton(
-              onPressed: _probing ? null : _probe,
-              child: Text(_probing ? '检测中…' : '检测节点树读取'),
+            Row(
+              children: <Widget>[
+                FilledButton(
+                  onPressed: _probing ? null : _probe,
+                  child: Text(_probing ? '检测中…' : '检测节点树读取'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: _showOperationLog,
+                  child: const Text('操作日志'),
+                ),
+              ],
             ),
             if (_message != null) ...<Widget>[
               const SizedBox(height: 12),

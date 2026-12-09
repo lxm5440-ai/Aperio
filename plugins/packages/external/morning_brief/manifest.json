@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "toolpkg_id": "com.operit.morning_brief",
+  "version": "0.1.0",
+  "api_version": "2.0.0",
+  "main": "dist/main.js",
+  "display_name": { "zh": "早间播报", "en": "Morning Brief" },
+  "description": { "zh": "到点朗读天气与提醒，并在对话留痕", "en": "Reads weather and reminders aloud at a set time" },
+  "installation_scope": "device",
+  "enabled_by_default": false,
+  "subpackages": []
+}

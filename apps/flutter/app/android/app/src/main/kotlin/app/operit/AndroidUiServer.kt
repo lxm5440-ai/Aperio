@@ -250,6 +250,7 @@ internal class AndroidUiServer(private val context: Context) {
                 addVerification(response, beforePage, request)
                 writeCheckpoint(request, signature, beforePage, response)
             }
+            if (!isReadOnly) appendOperationLog(request, beforePage, true, null)
             if (operation in COMPLETE_OPERATIONS) clearCheckpoint()
             synchronized(this) {
                 failCounts.remove(signature)
@@ -263,10 +264,58 @@ internal class AndroidUiServer(private val context: Context) {
             }
             return response
         } catch (error: Exception) {
+            if (!isReadOnly) appendOperationLog(request, beforePage, false, error.message)
             if (!isReadOnly) synchronized(this) {
                 failCounts[signature] = (failCounts[signature] ?: 0) + 1
             }
             throw error
+        }
+    }
+
+    /**
+     * Append-only audit log of UI automation actions so the user can
+     * review what was tapped/typed. Input text is redacted to length.
+     * Stored in app_flutter/operation_log.jsonl (Dart documents dir),
+     * capped at the most recent 500 entries. Best-effort.
+     */
+    private fun appendOperationLog(
+        request: JSONObject,
+        beforePage: JSONObject?,
+        success: Boolean,
+        error: String?,
+    ) {
+        try {
+            val dir = java.io.File(context.filesDir, "app_flutter")
+            dir.mkdirs()
+            val file = java.io.File(dir, "operation_log.jsonl")
+            val params = JSONObject()
+            val source = request.optJSONObject("parameters")
+            if (source != null) {
+                val keys = source.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = source.opt(key)
+                    if (key == "text" || key == "input_text") {
+                        params.put(key, "[${value?.toString()?.length ?: 0}字]")
+                    } else {
+                        params.put(key, value?.toString()?.take(120))
+                    }
+                }
+            }
+            val entry = JSONObject()
+                .put("ts", System.currentTimeMillis())
+                .put("operation", request.optString("operation"))
+                .put("packageName", beforePage?.optString("packageName") ?: "")
+                .put("parameters", params)
+                .put("success", success)
+                .put("error", error ?: "")
+            file.appendText(entry.toString() + "\n")
+            val lines = file.readLines()
+            if (lines.size > 500) {
+                file.writeText(lines.takeLast(500).joinToString("\n") + "\n")
+            }
+        } catch (_: Exception) {
+            // Logging must never break the action itself.
         }
     }
 

@@ -1,10 +1,12 @@
 // ignore_for_file: file_names
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
@@ -84,12 +86,98 @@ class _UsageStatisticsDetailScreenState
   DateTimeRange? _customDateRange;
   String? _selectedNodeId;
   bool _resetting = false;
+  int _dailyTokenLimit = 0; // 0 = 未设置
   TopBarController? _topBarController;
 
   @override
   void initState() {
     super.initState();
     _future = _load();
+    _loadDailyTokenLimit();
+  }
+
+  Future<File> _dailyLimitFile() async {
+    final docs = await getApplicationDocumentsDirectory();
+    return File('${docs.path}/daily_token_limit.json');
+  }
+
+  Future<void> _loadDailyTokenLimit() async {
+    try {
+      final file = await _dailyLimitFile();
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      final limit = decoded is Map ? (decoded['limit'] as num?)?.toInt() ?? 0 : 0;
+      if (mounted) setState(() => _dailyTokenLimit = limit);
+    } catch (_) {}
+  }
+
+  Future<void> _editDailyTokenLimit() async {
+    final controller = TextEditingController(
+      text: _dailyTokenLimit > 0 ? '$_dailyTokenLimit' : '',
+    );
+    final value = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('每日 Token 上限'),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            hintText: '如 500000，留空/0 表示不提醒',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              context,
+              int.tryParse(controller.text.trim()) ?? 0,
+            ),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (value == null) return;
+    try {
+      final file = await _dailyLimitFile();
+      await file.writeAsString(jsonEncode({'limit': value}));
+    } catch (_) {}
+    if (mounted) setState(() => _dailyTokenLimit = value);
+  }
+
+  Widget _dailyTokenBanner(_UsageStatisticsSnapshot data) {
+    final now = DateTime.now();
+    final startMs = DateTime(now.year, now.month, now.day).millisecondsSinceEpoch;
+    var today = 0;
+    for (final r in data.records) {
+      if (r.createdAtMs >= startMs) today += r.inputTokens + r.outputTokens;
+    }
+    final limit = _dailyTokenLimit;
+    final over = limit > 0 && today >= limit;
+    final near = limit > 0 && !over && today >= limit * 0.8;
+    final colors = Theme.of(context).colorScheme;
+    return Card(
+      color: over
+          ? colors.errorContainer
+          : near
+              ? colors.tertiaryContainer
+              : null,
+      child: ListTile(
+        leading: Icon(over ? Icons.warning_amber : Icons.bolt_outlined),
+        title: Text(
+          limit > 0
+              ? '今日 Token $today / 上限 $limit${over ? '（已超上限）' : near ? '（接近上限）' : ''}'
+              : '今日 Token $today（未设每日上限）',
+        ),
+        subtitle: const Text('点按设置每日上限，达到 80%/100% 在此提醒'),
+        trailing: const Icon(Icons.edit_outlined),
+        onTap: _editDailyTokenLimit,
+      ),
+    );
   }
 
   /// Publishes report actions only while this screen owns the shell chrome.
@@ -548,6 +636,8 @@ class _UsageStatisticsDetailScreenState
                         asCsv: csv,
                       ),
                     ),
+                    const SizedBox(height: _dashboardSectionSpacing),
+                    _dailyTokenBanner(data),
                     const SizedBox(height: _dashboardSectionSpacing),
                     AnimatedSwitcher(
                       duration: const Duration(milliseconds: 220),
