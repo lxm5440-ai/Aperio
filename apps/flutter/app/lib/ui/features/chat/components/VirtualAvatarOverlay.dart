@@ -187,14 +187,21 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
           if (_label.isNotEmpty)
             Container(
               margin: const EdgeInsets.only(top: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
                 color: const Color(0xCC0A4D68),
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: const Color(0xFF7FE7DC).withValues(alpha: 0.5),
+                ),
               ),
               child: Text(
                 _label,
-                style: const TextStyle(color: Colors.white, fontSize: 11),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
         ],
@@ -228,14 +235,21 @@ class _AvatarFacePainter extends CustomPainter {
     final c = center.translate(0, bob);
     final radius = size.width * 0.42;
 
-    // Soft glow ring while listening, scaled by microphone level.
-    if (mood == _AvatarMood.listening) {
-      final glow = Paint()
-        ..color = _styles[styleIndex.clamp(0, _styles.length - 1)][0]
-          .withValues(alpha: 0.25)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3;
-      canvas.drawCircle(c, radius + 4 + level.clamp(0, 1) * 6, glow);
+    // Soft glow while active, same white-core teal halo as the
+    // floating light dot so the two feel like one assistant.
+    if (mood != _AvatarMood.idle) {
+      final glowRadius = radius + 8 + level.clamp(0, 1) * 6;
+      canvas.drawCircle(
+        c,
+        glowRadius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: <Color>[
+              const Color(0xFF7FE7DC).withValues(alpha: 0.35),
+              const Color(0xFF0AA6A6).withValues(alpha: 0),
+            ],
+          ).createShader(Rect.fromCircle(center: c, radius: glowRadius)),
+      );
     }
 
     // 3D-like shading: soft shadow + radial highlight (no assets).

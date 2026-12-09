@@ -254,12 +254,58 @@ class _AssistantIdentitySettingsCardState
           labelText: label,
           hintText: hint,
           prefixIcon: Icon(icon, color: _tealBlue),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          filled: true,
+          fillColor: _tealBlue.withValues(alpha: 0.05),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(
+              color: _tealBlue.withValues(alpha: 0.25),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(16),
+            borderSide: BorderSide(
+              color: _tealBlue.withValues(alpha: 0.25),
+            ),
+          ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             borderSide: const BorderSide(color: _tealBlue, width: 1.6),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Teal section header: accent bar + semibold title, one rhythm
+  /// for the whole settings card.
+  Widget _sectionHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 4,
+            height: 16,
+            decoration: BoxDecoration(
+              color: _tealBlue,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: _tealBlue,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -270,19 +316,31 @@ class _AssistantIdentitySettingsCardState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          '当前版本 $operitBuildMarker',
-          style: TextStyle(
-            color: scheme.primary,
-            fontWeight: FontWeight.w600,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: _tealBlue.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: _tealBlue.withValues(alpha: 0.35)),
+            ),
+            child: Text(
+              '当前版本 $operitBuildMarker',
+              style: const TextStyle(
+                color: _tealBlue,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ),
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 8),
         Text(
           '在这里手动填写，保存后它就按你定的名字和称呼来。',
-          style: TextStyle(color: scheme.onSurfaceVariant),
+          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
         ),
-        const SizedBox(height: 12),
+        _sectionHeader('身份与唤醒'),
         _field(
           controller: _assistantNameController,
           label: '助手名字',
@@ -305,7 +363,7 @@ class _AssistantIdentitySettingsCardState
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
-          title: const Text('语音唤醒'),
+          title: const Text('语音唤醒', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           subtitle: const Text(
             '打开后，在应用内点麦克风说话时，句首的唤醒词会被识别并去掉；'
             '只说唤醒词会继续聆听等你说指令。',
@@ -322,7 +380,7 @@ class _AssistantIdentitySettingsCardState
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
-          title: const Text('后台常驻唤醒（实验）'),
+          title: const Text('后台常驻唤醒（实验）', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           subtitle: const Text(
             '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
             '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后重新打开开关生效。'
@@ -347,11 +405,12 @@ class _AssistantIdentitySettingsCardState
               : null,
         ),
 
+        _sectionHeader('语音与悬浮'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
-          title: const Text('自动朗读回答'),
+          title: const Text('自动朗读回答', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           subtitle: const Text(
             '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
             '关掉则只显示文字，想听时点回答旁的朗读按钮。',
@@ -391,7 +450,7 @@ class _AssistantIdentitySettingsCardState
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
-          title: const Text('悬浮小光点'),
+          title: const Text('悬浮小光点', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
           subtitle: const Text(
             '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
             '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',

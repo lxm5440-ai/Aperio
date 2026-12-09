@@ -3882,9 +3882,25 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           top: 8,
           left: 16,
           right: 16,
-          child: Material(
-            color: const Color(0xE60A4D68),
-            borderRadius: BorderRadius.circular(18),
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: <Color>[Color(0xE60E7C9B), Color(0xE60A4D68)],
+              ),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: const Color(0xFF7FE7DC).withValues(alpha: 0.45),
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: const Color(0xFF0A4D68).withValues(alpha: 0.35),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(
