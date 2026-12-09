@@ -391,9 +391,9 @@ class _AssistantIdentitySettingsCardState
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
-          title: const Text('悬浮小圆点'),
+          title: const Text('悬浮小光点'),
           subtitle: const Text(
-            '平常最小化成一个小圆点，点开是小窗（说话/全屏/缩回），点全屏回对话。'
+            '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
             '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
           ),
           value: _floatingDotEnabled,

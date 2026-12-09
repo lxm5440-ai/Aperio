@@ -86,7 +86,7 @@ class WakeWordService : Service() {
             return START_NOT_STICKY
         }
         listening = true
-        worker = Thread({ listenLoop(modelDir, identity.second) }, "operit-wake-word").apply {
+        worker = Thread({ listenLoop(modelDir, identity.second, keywordLine) }, "operit-wake-word").apply {
             isDaemon = true
             start()
         }
@@ -99,47 +99,70 @@ class WakeWordService : Service() {
         super.onDestroy()
     }
 
-    private fun listenLoop(modelDir: File, sensitivity: Int) {
-        try {
-            val (score, threshold) = when (sensitivity) {
-                0 -> 2.0f to 0.15f // 灵敏
-                2 -> 1.0f to 0.35f // 防误触
-                else -> 1.5f to 0.25f // 均衡 (sherpa defaults)
+    private fun listenLoop(modelDir: File, sensitivity: Int, keywordLine: String) {
+        var dir = modelDir
+        var lastError: Throwable? = null
+        // Two attempts: the second one re-copies the model from assets,
+        // which heals a truncated/corrupt filesDir/wake left by an older
+        // build (the old code trusted any non-empty file forever).
+        for (attempt in 0..1) {
+            try {
+                listenOnce(dir, sensitivity)
+                return
+            } catch (error: Throwable) {
+                lastError = error
+                android.util.Log.w(TAG, "Wake attempt $attempt failed", error)
+                releaseAudio()
+                if (!listening) return
+                if (attempt == 0) {
+                    try {
+                        File(filesDir, "wake").deleteRecursively()
+                        dir = prepareModelDir(keywordLine)
+                    } catch (copyError: Throwable) {
+                        lastError = copyError
+                        break
+                    }
+                }
             }
-            val config = KeywordSpotterConfig(
-                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                modelConfig = OnlineModelConfig(
-                    transducer = OnlineTransducerModelConfig(
-                        encoder = File(modelDir, "encoder.onnx").absolutePath,
-                        decoder = File(modelDir, "decoder.onnx").absolutePath,
-                        joiner = File(modelDir, "joiner.onnx").absolutePath,
-                    ),
-                    tokens = File(modelDir, "tokens.txt").absolutePath,
-                    numThreads = 1,
-                    modelType = "zipformer2",
+        }
+        if (listening) {
+            listening = false
+            val detail = lastError?.let {
+                "${it.javaClass.simpleName}: ${it.message?.take(80) ?: ""}"
+            } ?: "未知错误"
+            notifyAndStop("后台唤醒启动失败（$detail），未生效；请在设置里重试")
+        }
+    }
+
+    private fun listenOnce(modelDir: File, sensitivity: Int) {
+        loadNativeLibraries()
+        val (score, threshold) = when (sensitivity) {
+            0 -> 2.0f to 0.15f // 灵敏
+            2 -> 1.0f to 0.35f // 防误触
+            else -> 1.5f to 0.25f // 均衡 (sherpa defaults)
+        }
+        val config = KeywordSpotterConfig(
+            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+            modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(
+                    encoder = File(modelDir, "encoder.onnx").absolutePath,
+                    decoder = File(modelDir, "decoder.onnx").absolutePath,
+                    joiner = File(modelDir, "joiner.onnx").absolutePath,
                 ),
-                keywordsFile = File(modelDir, "keywords.txt").absolutePath,
-                keywordsScore = score,
-                keywordsThreshold = threshold,
-            )
-            val kws = KeywordSpotter(assetManager = null, config = config)
-            spotter = kws
-            val stream = kws.createStream()
-            val minBuffer = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            val record = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                maxOf(minBuffer, SAMPLE_RATE),
-            )
+                tokens = File(modelDir, "tokens.txt").absolutePath,
+                numThreads = 1,
+                modelType = "zipformer2",
+            ),
+            keywordsFile = File(modelDir, "keywords.txt").absolutePath,
+            keywordsScore = score,
+            keywordsThreshold = threshold,
+        )
+        val kws = KeywordSpotter(assetManager = null, config = config)
+        spotter = kws
+        val stream = kws.createStream()
+        try {
+            val record = openRecorder()
             recorder = record
-            check(record.state == AudioRecord.STATE_INITIALIZED) { "microphone unavailable" }
-            record.startRecording()
             val buffer = ShortArray(SAMPLE_RATE / 10)
             while (listening) {
                 val read = record.read(buffer, 0, buffer.size)
@@ -155,16 +178,59 @@ class WakeWordService : Service() {
                     }
                 }
             }
-            stream.release()
-        } catch (error: Throwable) {
-            android.util.Log.w(TAG, "Wake word listening failed", error)
-            if (listening) {
-                listening = false
-                notifyAndStop("后台唤醒启动失败（麦克风或模型问题），未生效；请在设置里重试")
-            }
         } finally {
+            try { stream.release() } catch (_: Throwable) {}
             releaseAudio()
         }
+    }
+
+    /**
+     * sherpa-onnx-jni links against libonnxruntime; loading it first
+     * avoids the OrtGetApiBase UnsatisfiedLinkError seen when the
+     * service cold-starts the process before any other sherpa user.
+     */
+    private fun loadNativeLibraries() {
+        try {
+            System.loadLibrary("onnxruntime")
+        } catch (error: Throwable) {
+            android.util.Log.w(TAG, "onnxruntime preload failed", error)
+        }
+    }
+
+    /** VOICE_RECOGNITION first, plain MIC as fallback (busy/denied). */
+    private fun openRecorder(): AudioRecord {
+        val minBuffer = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        var lastError: Throwable? = null
+        for (source in intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC,
+        )) {
+            try {
+                val record = AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuffer, SAMPLE_RATE),
+                )
+                check(record.state == AudioRecord.STATE_INITIALIZED) {
+                    "microphone unavailable (source=$source)"
+                }
+                record.startRecording()
+                check(
+                    record.recordingState == AudioRecord.RECORDSTATE_RECORDING,
+                ) { "microphone did not start (source=$source)" }
+                return record
+            } catch (error: Throwable) {
+                lastError = error
+                android.util.Log.w(TAG, "Recorder source $source failed", error)
+            }
+        }
+        throw lastError ?: IllegalStateException("microphone unavailable")
     }
 
     private fun onWakeHit() {
@@ -205,16 +271,20 @@ class WakeWordService : Service() {
         stopSelf()
     }
 
-    /** Copies bundled model assets to filesDir/wake once; writes keywords. */
+    /**
+     * Copies bundled model assets to filesDir/wake; a file whose size
+     * differs from the bundled asset (truncated copy from an older
+     * build) is re-copied instead of trusted forever.
+     */
     private fun prepareModelDir(keywordLine: String): File {
         val dir = File(filesDir, "wake").apply { mkdirs() }
         for (name in listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")) {
+            val bytes = assets.open("wake/$name").use { it.readBytes() }
+            check(bytes.isNotEmpty()) { "empty wake asset $name" }
             val target = File(dir, name)
-            if (target.exists() && target.length() > 0) continue
-            assets.open("wake/$name").use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            }
-            check(target.length() > 0) { "empty wake asset $name" }
+            if (target.exists() && target.length() == bytes.size.toLong()) continue
+            target.writeBytes(bytes)
+            check(target.length() == bytes.size.toLong()) { "wake copy failed $name" }
         }
         File(dir, "keywords.txt").writeText(keywordLine + "\n")
         return dir

@@ -49,6 +49,17 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         activeActivity = this
         requestHighestRefreshRate()
+        // Resident light dot: hidden while the app is foreground.
+        OperationOverlayService.hideDotIfIdle(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // ...and it comes back by itself when the user leaves the app,
+        // instead of vanishing after one trip back into the chat.
+        if (OperationOverlayService.dotEnabledInSettings(this)) {
+            OperationOverlayService.showDot(this)
+        }
     }
 
     override fun onDestroy() {

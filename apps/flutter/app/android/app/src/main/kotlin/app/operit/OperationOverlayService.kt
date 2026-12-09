@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.animation.ValueAnimator
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -41,6 +42,7 @@ class OperationOverlayService : Service() {
     private var statusView: TextView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var mode: String = MODE_OPERATION
+    private var breathAnimator: ValueAnimator? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -52,8 +54,23 @@ class OperationOverlayService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_HIDE_DOT -> {
+                // App came to foreground: hide the idle dot/mini, but
+                // never interrupt an in-progress operation pill.
+                if (mode != MODE_OPERATION) {
+                    removeOverlay()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+                return START_NOT_STICKY
+            }
             else -> {
                 val newMode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_OPERATION
+                // A background dot request must not replace the pill
+                // while the assistant is operating another app.
+                if (newMode == MODE_DOT && mode == MODE_OPERATION && rootView != null) {
+                    return START_NOT_STICKY
+                }
                 if (newMode != mode) { removeOverlay(); mode = newMode }
                 startForegroundWithNotification(
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
@@ -148,10 +165,32 @@ class OperationOverlayService : Service() {
             }
             alpha = 0.92f
             if (mode == MODE_DOT) {
-                status.text = "欧"
-                status.textSize = 20f
-                status.setPadding(dp(14), dp(10), dp(14), dp(10))
-                addView(status)
+                // Pure light dot: no text, translucent radial glow.
+                background = null
+                alpha = 1f
+                val dot = View(this@OperationOverlayService).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        gradientType = GradientDrawable.RADIAL_GRADIENT
+                        colors = intArrayOf(
+                            0xFFFFFFFF.toInt(),
+                            0xCC7FE7DC.toInt(),
+                            0x660AA6A6,
+                            0x000AA6A6,
+                        )
+                        gradientRadius = dp(22).toFloat()
+                    }
+                }
+                addView(dot)
+                breathAnimator?.cancel()
+                breathAnimator = ValueAnimator.ofFloat(0.55f, 1f).apply {
+                    duration = 1600
+                    repeatMode = ValueAnimator.REVERSE
+                    repeatCount = ValueAnimator.INFINITE
+                    addUpdateListener { dot.alpha = it.animatedValue as Float }
+                    start()
+                }
             } else if (mode == MODE_MINI) {
                 addView(status)
                 addView(pillButton("说话") {
@@ -254,6 +293,8 @@ class OperationOverlayService : Service() {
     }
 
     private fun removeOverlay() {
+        breathAnimator?.cancel()
+        breathAnimator = null
         val view = rootView ?: return
         rootView = null
         statusView = null
@@ -283,6 +324,7 @@ class OperationOverlayService : Service() {
         private const val NOTIFICATION_ID = 4201
         private const val ACTION_SHOW = "app.operit.OVERLAY_SHOW"
         private const val ACTION_HIDE = "app.operit.OVERLAY_HIDE"
+        private const val ACTION_HIDE_DOT = "app.operit.OVERLAY_HIDE_DOT"
         private const val EXTRA_STATUS = "status"
         private const val EXTRA_MODE = "mode"
         private const val MODE_OPERATION = "operation"
@@ -303,8 +345,36 @@ class OperationOverlayService : Service() {
             }
         }
 
-        /** Minimized dot; tap expands to mini window. */
-        fun showDot(context: Context): Boolean = startMode(context, MODE_DOT, "欧")
+        /** Minimized light dot; tap expands to mini window. */
+        fun showDot(context: Context): Boolean = startMode(context, MODE_DOT, "")
+
+        /** True when the user enabled 悬浮小圆点 in Settings. */
+        fun dotEnabledInSettings(context: Context): Boolean {
+            val candidates = listOf(
+                File(context.filesDir, "assistant_identity.json"),
+                File(context.filesDir, "app_flutter/assistant_identity.json"),
+            )
+            for (file in candidates) {
+                try {
+                    if (!file.exists()) continue
+                    return JSONObject(file.readText())
+                        .optBoolean("floatingDotEnabled", false)
+                } catch (_: Exception) {
+                }
+            }
+            return false
+        }
+
+        /** App foreground: hide idle dot/mini, keep operation pill. */
+        fun hideDotIfIdle(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, OperationOverlayService::class.java)
+                        .setAction(ACTION_HIDE_DOT),
+                )
+            } catch (_: Exception) {
+            }
+        }
 
         fun showMini(context: Context): Boolean =
             startMode(context, MODE_MINI, "小欧在听候…")
