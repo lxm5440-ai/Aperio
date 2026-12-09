@@ -164,7 +164,17 @@ class _WorkbenchScreenState extends State<WorkbenchScreen> {
     final choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('新建对话'),
+        // 关闭入口只留右上角 X，不再加「取消」按钮，避免重复。
+        title: Row(
+          children: <Widget>[
+            const Expanded(child: Text('新建对话')),
+            IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: '关闭',
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
         children: <Widget>[
           SimpleDialogOption(
             onPressed: () => Navigator.of(context).pop('chat'),
