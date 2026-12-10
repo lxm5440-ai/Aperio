@@ -531,6 +531,16 @@ val prepareOperitAndroidV8Tasks = selectedOperitRustTargets.associateWith { targ
     }
 }
 
+// Legacy mipmap PNGs are generated from the vector arch-icon geometry so
+// the repository stays text-only; adaptive icon uses the drawables.
+val generateAperioLauncherIcons = tasks.register<Exec>("generateAperioLauncherIcons") {
+    workingDir = operitRepoRoot
+    commandLine(
+        operitPluginSyncPython.absolutePath,
+        operitRepoRoot.resolve("tools/build_scripts/generate_launcher_icons.py").absolutePath,
+    )
+}
+
 val syncOperitPlugins = tasks.register<Exec>("syncOperitPlugins") {
     workingDir = operitRepoRoot
     commandLine(
@@ -741,6 +751,7 @@ val verifyOperitAndroidRuntimeArtifacts = tasks.register("verifyOperitAndroidRun
 }
 
 tasks.named("preBuild") {
+    dependsOn(generateAperioLauncherIcons)
     dependsOn(syncOperitPlugins)
     dependsOn(verifyOperitAndroidRuntimeArtifacts)
 }
