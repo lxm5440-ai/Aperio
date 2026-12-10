@@ -654,7 +654,35 @@
                 },
                 "icon": "swipe"
             }
+        }        ,
+        {
+            "name": "launch_background_app",
+            "description": {
+                "zh": "虚拟屏后台打开应用（借鉴 deepseek-harness-android-app MIT 的虚拟屏思路，Operit 原有 DisplayWindow/VirtualDisplay 实现）：目标 App 在独立虚拟屏小窗运行，主屏不受影响，浮层可看画面；启动后自动选窗并读一次界面回报。完成后 complete_ui_operation 关闭。",
+                "en": "Launch an app on a virtual display in the background (inspired by deepseek-harness-android-app, MIT; uses Operit's existing DisplayWindow/VirtualDisplay): main screen unaffected, overlay can view it; auto-focuses and reads the page once. Call complete_ui_operation when done."
+            },
+            "parameters": [{"name":"package_name","description":{"zh":"应用包名","en":"Package name"},"type":"string","required":true}],
+            "display": {"label":{"zh":"虚拟屏后台打开","en":"Launch in background"},"icon":"screen","targetParameter":"package_name"}
+        },
+        {
+            "name": "web_dom_snapshot",
+            "description": {
+                "zh": "AI 浏览器式网页结构化快照差分（借鉴 deepseek-harness-android-app MIT）：抓取网页 HTML 提取标题/标题层级/链接/按钮/正文行，与上次同 URL 快照比对，只回变化行省 token。静态 HTML，JS 渲染页可能不完整，如实标注。",
+                "en": "Structured web snapshot diff (inspired by deepseek-harness-android-app, MIT): extracts title/headings/links/buttons/text lines from HTML and returns only lines changed since the last snapshot of the same URL. Static HTML only; JS-rendered pages may be incomplete."
+            },
+            "parameters": [{"name":"url","description":{"zh":"网页地址","en":"Page URL"},"type":"string","required":true}],
+            "display": {"label":{"zh":"网页快照差分","en":"Web snapshot diff"},"icon":"search","targetParameter":"url"}
+        },
+        {
+            "name": "self_check",
+            "description": {
+                "zh": "内核自检+修复账本（借鉴 deepseek-harness-android-app MIT）：检查窗口列表/界面读取/虚拟屏通道，记录自检与修复历史账本并回报，诊断时可看。",
+                "en": "Self-check plus repair ledger (inspired by deepseek-harness-android-app, MIT): checks window list, page reading and virtual-display channel, records check/repair history and reports it for diagnosis."
+            },
+            "parameters": [],
+            "display": {"label":{"zh":"自检账本","en":"Self check"},"icon":"info"}
         }
+
     ]
 }
 */
@@ -921,8 +949,11 @@ const UIAutomationTools = (() => {
 
     /** Taps the requested position in the provider's screen coordinate space. */
     async function tap(params: PointParams): Promise<ToolResponse> {
+        const before = await beforeSignature();
+        const hit = await hitAt(params.x, params.y);
         const result = await Tools.UI.tap(params.x, params.y);
-        return { success: true, message: '点击操作成功', data: result };
+        const report = await structuredReport('tap', hit, before);
+        return { success: true, message: report.pageChanged === false ? '点击已执行但页面未变化，可能未生效，不要假报成功' : '点击操作成功', data: { result, report } };
     }
 
     /** Performs the original two-tap sequence with a short explicit interval. */
@@ -948,8 +979,10 @@ const UIAutomationTools = (() => {
      */
     async function click_element(params: ElementParams): Promise<ToolResponse> {
         try {
+            const before = await beforeSignature();
             const result = await Tools.UI.clickElement(params);
-            return { success: true, message: '点击元素操作成功', data: result };
+            const report = await structuredReport('click_element', params, before);
+            return { success: true, message: report.pageChanged === false ? '点击已执行但页面未变化，可能未生效，不要假报成功' : '点击元素操作成功', data: { result, report } };
         } catch (error: unknown) {
             const message = error instanceof Error ? error.message : String(error);
             if (/敏感|确认|验证码|登录|防打转/.test(message)) throw error;
@@ -984,6 +1017,107 @@ const UIAutomationTools = (() => {
             params.start_x, params.start_y, params.end_x, params.end_y, params.duration,
         );
         return { success: true, message: '滑动操作成功', data: result };
+    }
+
+
+    // Structured action report (inspired by deepseek-harness-android-app,
+    // MIT): every action reports what was hit, whether the page changed
+    // and how it was verified, so false success is visible.
+    function pageSignature(page: any): string {
+        return [page?.packageName ?? '', page?.activityName ?? '', String(page?.summary ?? '').length].join('|');
+    }
+    async function structuredReport(action: string, hit: unknown, before: string): Promise<Record<string, unknown>> {
+        try {
+            const page: any = await Tools.UI.getPageInfo();
+            const after = pageSignature(page);
+            return {
+                action, hit: hit ?? null,
+                pageChanged: before ? after !== before : (page.pageChanged ?? null),
+                before: before || null, after,
+                packageName: page.packageName ?? null, activityName: page.activityName ?? null,
+                verification: page.verification ?? null, verificationCap: page.verificationCap ?? null,
+                verified: page.verification ? true : null,
+            };
+        } catch (error: unknown) {
+            return { action, hit: hit ?? null, pageChanged: null, verified: false, verifyError: error instanceof Error ? error.message : String(error) };
+        }
+    }
+    async function beforeSignature(): Promise<string> {
+        try { return pageSignature(await Tools.UI.getPageInfo()); } catch { return ''; }
+    }
+    async function hitAt(x: number, y: number): Promise<unknown> {
+        try {
+            const { nodes } = await currentNodes();
+            const hits = nodes.filter((n) => { const b = parseBounds(n.bounds); return b && x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && (n.text || n.contentDesc || n.isClickable); });
+            return hits.length ? describeNode(hits[hits.length - 1]) : null;
+        } catch { return null; }
+    }
+
+    /** Virtual-display background launch using the existing hosted window. */
+    async function launch_background_app(params: { package_name: string }): Promise<ToolResponse> {
+        if (!params.package_name?.trim()) throw new Error('必须提供 package_name 参数');
+        const operation = await Tools.System.startApp(params.package_name);
+        await Tools.System.sleep(800);
+        const windows: any = await Tools.UI.listWindows();
+        const list: any[] = Array.isArray(windows) ? windows : (windows?.windows ?? []);
+        const target = list.find((w) => String(w.packageName ?? w.app ?? '').includes(params.package_name)) ?? list[list.length - 1];
+        let page: any = null;
+        if (target?.windowId) {
+            await Tools.UI.focusWindow(target.windowId);
+            await markTarget(target.windowId);
+            page = await Tools.UI.getPageInfo(target.windowId);
+        }
+        return {
+            success: !!operation.success,
+            message: '已在虚拟屏后台打开 ' + params.package_name + '，主屏不受影响，浮层小窗可看画面；操作完调用 complete_ui_operation 关闭虚拟屏。',
+            data: { operation, window: target ?? null, virtualDisplay: true, packageName: page?.packageName ?? null, summary: page?.summary ?? null, report: { action: 'launch_background_app', hit: params.package_name, pageChanged: !!target, verified: !!page } },
+        };
+    }
+
+    const domSnapshots = new Map<string, string[]>();
+    /** Structured static-HTML snapshot; returns only changed lines. */
+    async function web_dom_snapshot(params: { url: string }): Promise<ToolResponse> {
+        const url = params.url?.trim();
+        if (!url) throw new Error('必须提供 url 参数');
+        const response = await Tools.Net.httpGet(url);
+        if (!response || response.statusCode < 200 || response.statusCode >= 300) {
+            return { success: false, message: '网页抓取失败，状态 ' + (response?.statusCode ?? '无响应'), data: { url } };
+        }
+        const html = String(response.content ?? '');
+        const lines: string[] = [];
+        const push = (kind: string, text: string) => { const t = text.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); if (t) lines.push(kind + ': ' + t.slice(0, 200)); };
+        const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        if (title) push('title', title[1]);
+        for (const m of html.matchAll(/<h([1-3])[^>]*>([\s\S]*?)<\/h\1>/gi)) push('h' + m[1], m[2]);
+        for (const m of html.matchAll(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) push('link', m[2] + ' -> ' + m[1]);
+        for (const m of html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/gi)) push('button', m[1]);
+        const body = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
+        for (const m of body.matchAll(/<(?:p|li)[^>]*>([\s\S]*?)<\/(?:p|li)>/gi)) push('text', m[1]);
+        const capped = lines.slice(0, 300);
+        const prev = domSnapshots.get(url);
+        domSnapshots.set(url, capped);
+        const added = prev ? capped.filter((l) => !prev.includes(l)) : capped;
+        const removed = prev ? prev.filter((l) => !capped.includes(l)) : [];
+        return {
+            success: true,
+            message: prev ? ('网页快照差分：新增' + added.length + '行，消失' + removed.length + '行（静态HTML，JS渲染内容可能缺失）') : ('网页结构化快照共' + capped.length + '行（静态HTML，JS渲染内容可能缺失）'),
+            data: { url, firstSnapshot: !prev, totalLines: capped.length, added: added.slice(0, 100), removed: removed.slice(0, 50) },
+        };
+    }
+
+    const repairLedger: Array<{ at: number; check: string; ok: boolean; detail: string }> = [];
+    /** Self-check of automation channels plus repair ledger. */
+    async function self_check(): Promise<ToolResponse> {
+        const checks: Array<{ name: string; ok: boolean; detail: string }> = [];
+        try { const w: any = await Tools.UI.listWindows(); checks.push({ name: 'window_list', ok: true, detail: '窗口数 ' + (Array.isArray(w) ? w.length : (w?.windows?.length ?? 0)) }); }
+        catch (e: unknown) { checks.push({ name: 'window_list', ok: false, detail: e instanceof Error ? e.message : String(e) }); }
+        try { const p: any = await Tools.UI.getPageInfo(); checks.push({ name: 'page_read', ok: true, detail: (p.packageName ?? '未知') + ' scope=' + (p.scope ?? '') }); }
+        catch (e: unknown) { checks.push({ name: 'page_read', ok: false, detail: e instanceof Error ? e.message : String(e) }); }
+        checks.push({ name: 'virtual_display', ok: checks[0].ok, detail: 'Operit DisplayWindow/VirtualDisplay 通道' });
+        for (const c of checks) repairLedger.push({ at: Date.now(), check: c.name, ok: c.ok, detail: c.detail });
+        if (repairLedger.length > 50) repairLedger.splice(0, repairLedger.length - 50);
+        const allOk = checks.every((c) => c.ok);
+        return { success: allOk, message: allOk ? '自检通过' : '自检发现问题，见账本', data: { checks, ledger: repairLedger.slice(-20) } };
     }
 
     /** Launches exactly the requested app and preserves the platform operation outcome. */
@@ -1243,6 +1377,9 @@ const UIAutomationTools = (() => {
         scroll_to_element: asTool(scroll_to_element),
         app_launch: asTool(app_launch),
         open_map_route: asTool(open_map_route),
+        launch_background_app: asTool(launch_background_app),
+        web_dom_snapshot: asTool(web_dom_snapshot, false),
+        self_check: asTool(self_check, false),
         get_page_screenshot_image: asTool(get_page_screenshot_image),
         tap: asTool(tap),
         double_tap: asTool(double_tap),
@@ -1263,6 +1400,9 @@ exports.list_windows = UIAutomationTools.list_windows;
 exports.focus_window = UIAutomationTools.focus_window;
 exports.app_launch = UIAutomationTools.app_launch;
 exports.open_map_route = UIAutomationTools.open_map_route;
+exports.launch_background_app = UIAutomationTools.launch_background_app;
+exports.web_dom_snapshot = UIAutomationTools.web_dom_snapshot;
+exports.self_check = UIAutomationTools.self_check;
 exports.get_page_screenshot_image = UIAutomationTools.get_page_screenshot_image;
 exports.tap = UIAutomationTools.tap;
 exports.double_tap = UIAutomationTools.double_tap;

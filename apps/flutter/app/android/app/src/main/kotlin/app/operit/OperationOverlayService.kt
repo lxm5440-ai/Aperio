@@ -576,7 +576,7 @@ class OperationOverlayService : Service() {
                         val runnable = Runnable {
                             if (!moved && rootView === view) {
                                 longPressed = true
-                                startVoiceFromOverlay()
+                                runDotAction(dotAction("dot_long_action", "voice"))
                             }
                         }
                         longPressRunnable = runnable
@@ -608,13 +608,12 @@ class OperationOverlayService : Service() {
                                 // Double-tap the dot: back to chat.
                                 pendingSingleTap?.let { mainHandler.removeCallbacks(it) }
                                 lastTapAtMs = 0L
-                                bringChatToFront()
-                                hide(this@OperationOverlayService, bringFront = false)
+                                runDotAction(dotAction("dot_double_action", "chat"))
                             } else {
                                 lastTapAtMs = now
                                 val runnable = Runnable {
                                     if (rootView === view) {
-                                        showMini(this@OperationOverlayService)
+                                        runDotAction(dotAction("dot_single_action", "mini"))
                                     }
                                 }
                                 pendingSingleTap = runnable
@@ -652,6 +651,23 @@ class OperationOverlayService : Service() {
         } catch (error: Exception) {
             android.util.Log.w(TAG, "Overlay add failed; in-app status only", error)
             rootView = null
+        }
+    }
+
+
+    // Configurable dot gestures (inspired by deepseek-harness-android-app,
+    // MIT): single/long/double actions from operit_overlay prefs
+    // dot_single_action/dot_long_action/dot_double_action, values
+    // mini|voice|chat|none. Defaults keep previous behaviour.
+    private fun dotAction(key: String, fallback: String): String =
+        getSharedPreferences("operit_overlay", MODE_PRIVATE).getString(key, fallback) ?: fallback
+
+    private fun runDotAction(action: String) {
+        when (action) {
+            "voice" -> startVoiceFromOverlay()
+            "chat" -> { bringChatToFront(); hide(this, bringFront = false) }
+            "none" -> Unit
+            else -> showMini(this)
         }
     }
 
