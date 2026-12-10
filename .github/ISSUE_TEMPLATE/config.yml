@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 下载最新版 Aperio
+    url: https://github.com/lxm5440-ai/Aperio/releases
+    about: 先确认你装的是最新版，很多问题新版已经修了
+  - name: 查看已有反馈
+    url: https://github.com/lxm5440-ai/Aperio/issues
+    about: 提之前先看看有没有人提过同样的问题，避免重复

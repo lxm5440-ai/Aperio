@@ -1,0 +1,63 @@
+name: Bug 反馈
+description: 下载试用后遇到问题、闪退或功能不正常时选这个
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量填全下面几项，方便定位问题。截图可以直接拖进「截图」框里上传。
+  - type: input
+    id: device
+    attributes:
+      label: 手机机型
+      description: 例如 三星 Galaxy S20 Ultra、小米 14、华为 Mate 60
+      placeholder: 品牌 + 型号
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: 安卓版本
+      description: 设置 → 关于手机 里查看，例如 Android 14 / One UI 6.1 / HyperOS 2
+      placeholder: Android 版本 / 系统皮肤版本
+    validations:
+      required: true
+  - type: input
+    id: aperio-version
+    attributes:
+      label: Aperio 版本
+      description: 下载的 Release 标签或 App 内显示的版本号，例如 v2.3.20+106
+      placeholder: vX.Y.Z+NNN
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 发生了什么？你期望的结果是什么？
+      placeholder: 例如：喊「小欧小欧」没反应；点悬浮光点闪退；问地图路线直接跳进高德全屏……
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 一步一步写清怎么触发这个问题，别人照着做能不能复现
+      placeholder: |
+        1. 打开 Aperio
+        2. ……
+        3. 出现问题
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: 截图 / 录屏（可选）
+      description: 有截图或录屏请拖到这里上传；报错提示、异常界面都拍下来
+      placeholder: 把截图拖到这里
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充（可选）
+      description: 是否装了 Shizuku、无障碍开没开、用的什么模型等

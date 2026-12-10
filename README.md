@@ -52,12 +52,20 @@ Aperio 是基于 [Operit2](https://github.com/AAswordman/Operit2) 的个人定�
 - 云端 API 为主，**不用本地大模型**；多家模型可切换，免费模型优先，主模型超时自动切备用。
 - 提示词固定前缀 + 动态后缀，缓存命中更快更省；语音识别与朗读为本地小模型（sherpa-onnx）。
 
-## 下载与安装
+## 下载与反馈
 
-- **按版本下载**：每个构建成功后自动发布到 [Releases](https://github.com/lxm5440-ai/Operit2-private/releases)，标签即版本号（如 `v2.3.20+106`），下载对应 APK 即可。
+- **按版本下载**：每个构建成功后自动发布到 [Releases](https://github.com/lxm5440-ai/Aperio/releases)，标签即版本号（如 `v2.3.20+106`），下载对应 APK 即可，无需登录。
 - **覆盖安装，勿先卸载**：新版直接覆盖安装，保留本地模型、设置与 API 配置；先卸载会丢失数据。
 - 包名保持 `app.operit` 不变，仅显示名改为 Aperio。
 - 仅提供 arm64 构建。
+
+### 反馈问题 / 提建议
+
+欢迎下载试用后反馈，问题和建议都发到 [Issues](https://github.com/lxm5440-ai/Aperio/issues/new/choose)：
+
+- **Bug 反馈**：选「Bug 反馈」模板，填机型、安卓版本、Aperio 版本、问题描述和复现步骤，能附截图更好。
+- **功能建议**：选「功能建议」模板，写清想要什么功能、解决什么场景。
+- 反馈需要一个 **GitHub 账号**（免费注册即可）；没有账号也可以先看已有的 [Issues](https://github.com/lxm5440-ai/Aperio/issues) 有没有人提过同样的问题。
 
 ## 技术构成
 
