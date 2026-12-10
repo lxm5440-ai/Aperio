@@ -9,8 +9,13 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::chat::config::CapabilityRegistry::{
+    tool_visibility_from_snapshot, CapabilitySnapshot,
+};
+use crate::chat::config::StructuredMemory::parse_entries as parse_structured_memory;
 use crate::chat::config::SystemPromptConfig::{
-    PackageInfo, SystemPromptConfig, SystemPromptOptions, SystemPromptWithCustomOptions,
+    DynamicPromptContext, PackageInfo, SystemPromptConfig, SystemPromptOptions,
+    SystemPromptWithCustomOptions,
 };
 use crate::chat::config::SystemToolPrompts::SystemToolPrompts;
 use crate::chat::enhance::ConversationService::{
@@ -827,6 +832,36 @@ impl SystemPromptComposer for RuntimeSystemPromptComposer {
                 "executionContext".to_string(),
                 self.executionContext.clone(),
             );
+            // Stage47 capability wiring: the host probes the device per
+            // turn and passes a CapabilitySnapshot JSON in prompt
+            // metadata; code (not the model) then decides which channel
+            // tools are visible. Absent/malformed snapshot keeps legacy
+            // visibility untouched. Structured memory and dynamic
+            // context ride the same metadata channel; all of it lands in
+            // the prompt's dynamic suffix, never the fixed core.
+            let capability_snapshot = request
+                .prompt_metadata
+                .get("capabilitySnapshot")
+                .and_then(|raw| CapabilitySnapshot::from_json(raw));
+            let mut tool_visibility = std::collections::HashMap::new();
+            if let Some(snapshot) = &capability_snapshot {
+                tool_visibility = tool_visibility_from_snapshot(snapshot);
+            }
+            let structured_memory = request
+                .prompt_metadata
+                .get("structuredMemory")
+                .map(|raw| parse_structured_memory(raw))
+                .unwrap_or_default();
+            let dynamic_context = DynamicPromptContext {
+                current_time_text: request
+                    .prompt_metadata
+                    .get("currentTimeText")
+                    .cloned(),
+                foreground_package: request
+                    .prompt_metadata
+                    .get("foregroundPackage")
+                    .cloned(),
+            };
             let prompt_hooks = self.provider_runtime_context.prompt_hooks();
             SystemPromptConfig::getSystemPromptWithCustomPrompts(prompt_hooks, SystemPromptWithCustomOptions {
                 base: SystemPromptOptions {
@@ -846,6 +881,11 @@ impl SystemPromptComposer for RuntimeSystemPromptComposer {
                     chat_model_has_direct_audio: request.chat_model_has_direct_audio,
                     chat_model_has_direct_video: request.chat_model_has_direct_video,
                     use_tool_call_api: request.use_tool_call_api,
+                    tool_visibility,
+                    user_input: Some(request.processed_input.clone()),
+                    capability_snapshot,
+                    structured_memory,
+                    dynamic_context,
                     host_environment,
                     enabled_packages,
                     mcp_servers,

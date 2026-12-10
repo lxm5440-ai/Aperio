@@ -57,6 +57,8 @@ import '../components/MessageContextMenu.dart' show cleanMessageContent;
 import '../tts/TtsPlaybackController.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
 import '../../settings/assistant_identity/AssistantIdentityStore.dart';
+import '../../settings/assistant_identity/HighRiskConfirmationGate.dart';
+import '../../settings/assistant_identity/OverlayUxContract.dart';
 import '../../settings/models/SettingsModels.dart';
 import '../../../main/navigation/AppNavigationModels.dart';
 import '../../../main/screens/OperitScreens.dart';
@@ -2950,6 +2952,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         _assistantChannel
             .invokeMethod<bool>('showResultOverlay', <String, Object>{
               'text': text,
+              // 回主界面/看详情入口、底部大语音按钮、结果卡半屏内
+              // 不遮关键按钮（原生浮层按契约布局）。
+              ...OverlayUxContract.resultOverlayArgs(),
             })
             .catchError((Object _) => false),
       );
@@ -3027,6 +3032,60 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
               .invokeMethod<bool>('wakeVoiceDone')
               .catchError((Object _) => false),
         );
+      }
+      if (call.method == OverlayUxContract.homeCallback ||
+          call.method == OverlayUxContract.detailCallback) {
+        // 一键回主界面 / 看详情：原生侧已把主应用带到前台（看详情
+        // 落在本对话），Dart 侧结束浮层会话并重新武装唤醒。
+        _voiceOverlayActive = false;
+        _voiceOverlayAwaitingReply = false;
+        _voiceOverlayLevelTimer?.cancel();
+        _voiceOverlayDeadlineTimer?.cancel();
+        unawaited(
+          _assistantChannel
+              .invokeMethod<bool>('wakeVoiceDone')
+              .catchError((Object _) => false),
+        );
+      }
+      if (call.method == OverlayUxContract.voiceCallback) {
+        // 底部大语音按钮（拇指热区）：直接开始/重新开始聆听。
+        if (_voiceOverlayActive) {
+          _interruptVoiceOverlay();
+        } else {
+          _startVoiceFromAssistantLaunch(overlay: true);
+        }
+      }
+      if (call.method == 'overlayHighRiskConfirm') {
+        // 高风险闸门分类：查询/导航静默放行；转账/下单/删除/改系统
+        // 设置等返回浮层确认卡参数，确认按钮必须在小窗手动点，
+        // 语音不能代替确认。原生侧点完回 overlayHighRiskConfirmResult。
+        final args = call.arguments;
+        final label = args is Map ? (args['label'] as String? ?? '') : '';
+        final packageName =
+            args is Map ? (args['packageName'] as String? ?? '') : '';
+        final decision = HighRiskConfirmationGate.classify(
+          label,
+          packageName: packageName,
+        );
+        if (decision.requiresConfirmation) {
+          _pushVoiceOverlay(
+            'confirm',
+            '高风险操作确认（${decision.category.label}）：$label\n'
+                '请在小窗里手动点「确认执行」或「取消」，语音不能代替确认。',
+            0,
+          );
+        }
+        return decision.toChannelMap(actionLabel: label);
+      }
+      if (call.method == 'overlayHighRiskConfirmResult') {
+        final args = call.arguments;
+        final confirmed = args is Map && args['confirmed'] == true;
+        _pushVoiceOverlay(
+          confirmed ? 'done' : 'error',
+          confirmed ? '已确认，继续执行…' : '已取消，未执行该操作',
+          0,
+        );
+        return confirmed;
       }
       if (call.method == 'overlayStop') {
         // 停止 on the floating operation mini-window.
@@ -3138,6 +3197,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             'phase': phase,
             'text': text,
             'level': level.clamp(0.0, 1.0),
+            ...OverlayUxContract.voiceOverlayArgs(phase: phase),
           })
           .catchError((Object _) => false),
     );

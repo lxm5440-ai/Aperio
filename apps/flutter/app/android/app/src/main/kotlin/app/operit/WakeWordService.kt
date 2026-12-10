@@ -64,6 +64,35 @@ class WakeWordService : Service() {
     private var recorder: AudioRecord? = null
     private var spotter: KeywordSpotter? = null
 
+    /**
+     * Session state machine (wake first turn / continuation window /
+     * barge-in / timeout fallback) and the VAD speech segmenter fed
+     * from this service's single AudioRecord frame loop. Streaming
+     * ASR is not wired yet (see VoiceStreamSession.kt): Dart still
+     * records the whole utterance after a wake hit, so the recorder
+     * is still released on hit and the segmenter only runs if a
+     * listening state is ever active inside the frame loop.
+     */
+    private val sessionMachine = VoiceSessionMachine(object : VoiceStreamListener {
+        override fun onStateChanged(
+            oldState: VoiceSessionState,
+            newState: VoiceSessionState,
+        ) {
+            voiceSessionState = newState
+            android.util.Log.i(TAG, "Voice session $oldState -> $newState")
+        }
+    })
+    private val speechSegmenter = SpeechSegmenter(listener = object : VoiceStreamListener {
+        override fun onSpeechSegment(segment: SpeechSegment) {
+            android.util.Log.i(
+                TAG,
+                "Speech segment turn=${segment.turnIndex} " +
+                    "samples=${segment.pcm.size} (ASR not wired)",
+            )
+            sessionMachine.transition(VoiceSessionEvent.ENDPOINT)
+        }
+    })
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -73,6 +102,14 @@ class WakeWordService : Service() {
         }
         if (intent?.action == ACTION_VOICE_DONE) {
             onVoiceSessionDone()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CONTINUE_LISTENING) {
+            onContinueListening()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_BARGE_IN) {
+            onBargeIn()
             return START_NOT_STICKY
         }
         if (listening || voiceSessionActive) return START_NOT_STICKY
@@ -111,6 +148,7 @@ class WakeWordService : Service() {
             return START_NOT_STICKY
         }
         listening = true
+        sessionMachine.transition(VoiceSessionEvent.START_WAKE)
         worker = Thread({ listenLoop(modelDir, identity.second, keywordLine) }, "operit-wake-word").apply {
             isDaemon = true
             start()
@@ -123,6 +161,7 @@ class WakeWordService : Service() {
     /** Re-arms wake listening after a voice session, if still enabled. */
     private fun restartListeningIfEnabled() {
         if (!backgroundWakeEnabled()) {
+            sessionMachine.transition(VoiceSessionEvent.STOP)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -274,6 +313,20 @@ class WakeWordService : Service() {
                     continue
                 }
                 badReadSinceMs = 0L
+                // One recorder, two consumers: while a listening
+                // state is active the same frames go to the VAD
+                // segmenter (0.7s endpoint) instead of KWS, and the
+                // recorder is never reopened between sentences.
+                // Today the loop returns on wake hit before this can
+                // trigger (Dart owns the mic for whole-WAV STT); the
+                // dispatch is the wiring point for streaming ASR.
+                val sessionState = sessionMachine.state
+                if (sessionState == VoiceSessionState.LISTENING ||
+                    sessionState == VoiceSessionState.BARGE_IN_LISTENING
+                ) {
+                    speechSegmenter.feed(buffer.copyOf(read))
+                    continue
+                }
                 preBuffer.addLast(buffer.copyOf(read))
                 while (preBuffer.size > 10) preBuffer.removeFirst()
                 var sumSq = 0.0
@@ -376,6 +429,8 @@ class WakeWordService : Service() {
 
     private fun onWakeHit() {
         listening = false
+        sessionMachine.transition(VoiceSessionEvent.WAKE_HIT)
+        speechSegmenter.resetSession()
         releaseAudio()
         // Immediate, unmissable confirmation that the call landed:
         // vibration + beep + the voice overlay showing 在听. The user
@@ -471,6 +526,66 @@ class WakeWordService : Service() {
         }
     }
 
+    /**
+     * Dart finished speaking a reply and keeps the session open for a
+     * follow-up turn: enter the continuation window instead of
+     * re-arming KWS immediately. If nobody speaks within the window,
+     * the timeout below falls back to wake listening (or stops).
+     * No-op when no voice session is active; Dart not calling this
+     * keeps the previous wakeVoiceDone behaviour unchanged.
+     */
+    private fun onContinueListening() {
+        if (!voiceSessionActive) return
+        if (sessionMachine.state == VoiceSessionState.SPEAKING) {
+            sessionMachine.transition(VoiceSessionEvent.TTS_DONE)
+        } else if (sessionMachine.state == VoiceSessionState.LISTENING ||
+            sessionMachine.state == VoiceSessionState.BARGE_IN_LISTENING
+        ) {
+            sessionMachine.transition(VoiceSessionEvent.ENDPOINT)
+        }
+        voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable {
+            if (voiceSessionActive) {
+                sessionMachine.transition(VoiceSessionEvent.TIMEOUT)
+                onVoiceSessionDone()
+            }
+        }
+        voiceTimeout = timeout
+        mainHandler.postDelayed(
+            timeout,
+            VoiceSessionMachine.CONTINUATION_WINDOW_MS,
+        )
+    }
+
+    /**
+     * User interrupted the spoken reply (overlay 打断）: stop treating
+     * TTS as speaking and listen for the new command as the next
+     * turn, with the full session timeout restored.
+     */
+    private fun onBargeIn() {
+        if (!voiceSessionActive) return
+        ttsSpeaking = false
+        if (!sessionMachine.transition(VoiceSessionEvent.BARGE_IN)) {
+            // Barge-in from a state the machine does not expect
+            // (e.g. already listening): keep the session, just
+            // restore the timeout below.
+            android.util.Log.w(
+                TAG,
+                "Barge-in in state ${sessionMachine.state}; keeping session",
+            )
+        }
+        speechSegmenter.resetSentence()
+        voiceTimeout?.let { mainHandler.removeCallbacks(it) }
+        val timeout = Runnable {
+            if (voiceSessionActive) {
+                sessionMachine.transition(VoiceSessionEvent.TIMEOUT)
+                onVoiceSessionDone()
+            }
+        }
+        voiceTimeout = timeout
+        mainHandler.postDelayed(timeout, VOICE_SESSION_TIMEOUT_MS)
+    }
+
     /** Dart finished the wake voice exchange (reply read, cancelled, or failed). */
     private fun onVoiceSessionDone() {
         voiceTimeout?.let { mainHandler.removeCallbacks(it) }
@@ -482,6 +597,8 @@ class WakeWordService : Service() {
             return
         }
         voiceSessionActive = false
+        sessionMachine.transition(VoiceSessionEvent.SESSION_DONE)
+        speechSegmenter.resetSession()
         writeDiagnostics("语音小窗结束，恢复唤醒聆听")
         restartListeningIfEnabled()
     }
@@ -553,6 +670,8 @@ class WakeWordService : Service() {
     private fun shutdown() {
         listening = false
         voiceSessionActive = false
+        sessionMachine.transition(VoiceSessionEvent.STOP)
+        speechSegmenter.resetSession()
         voiceTimeout?.let { mainHandler.removeCallbacks(it) }
         voiceTimeout = null
         releaseAudio()
@@ -616,6 +735,7 @@ class WakeWordService : Service() {
 
     private fun notifyAndStop(text: String) {
         listening = false
+        sessionMachine.transition(VoiceSessionEvent.STOP)
         val manager = getSystemService(NotificationManager::class.java)
         manager?.notify(NOTIFICATION_ID + 1, notification(text))
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -662,10 +782,16 @@ class WakeWordService : Service() {
         const val DEFAULT_WAKE_WORD = "小欧小欧"
         const val ACTION_STOP = "app.operit.wake.STOP"
         const val ACTION_VOICE_DONE = "app.operit.wake.VOICE_DONE"
+        const val ACTION_CONTINUE_LISTENING = "app.operit.wake.CONTINUE_LISTENING"
+        const val ACTION_BARGE_IN = "app.operit.wake.BARGE_IN"
         private const val VOICE_SESSION_TIMEOUT_MS = 3 * 60 * 1000L
 
         /** True while TTS speaks; KWS drops samples (anti self-trigger). */
         @Volatile var ttsSpeaking = false
+
+        /** Mirror of the session state machine, for status lights. */
+        @Volatile var voiceSessionState: VoiceSessionState =
+            VoiceSessionState.IDLE
         @Volatile private var lastWakeHitAtMs = 0L
 
         fun start(context: Context) {
@@ -676,6 +802,30 @@ class WakeWordService : Service() {
 
         fun stop(context: Context) {
             context.startService(Intent(context, WakeWordService::class.java).setAction(ACTION_STOP))
+        }
+
+        /** Reply spoken; keep a follow-up listening window open. */
+        fun continueListening(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, WakeWordService::class.java)
+                        .setAction(ACTION_CONTINUE_LISTENING),
+                )
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "continueListening failed", error)
+            }
+        }
+
+        /** User interrupted TTS; listen for the new command. */
+        fun bargeIn(context: Context) {
+            try {
+                context.startService(
+                    Intent(context, WakeWordService::class.java)
+                        .setAction(ACTION_BARGE_IN),
+                )
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "bargeIn failed", error)
+            }
         }
 
         /** Voice exchange over: re-arm wake listening if still enabled. */

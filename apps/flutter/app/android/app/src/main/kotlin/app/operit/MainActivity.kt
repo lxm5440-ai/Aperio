@@ -299,6 +299,18 @@ class MainActivity : FlutterActivity() {
                     "isBatteryWhitelisted" -> {
                         result.success(isIgnoringBatteryOptimizations(this))
                     }
+                    "getStatusLights" -> {
+                        // 状态灯自检：电池白名单/自启动/悬浮窗/Shizuku
+                        // 一次返回，Dart 直接渲染红绿灯（自启动为
+                        // unknown，见 AndroidStatusLights 说明）。
+                        result.success(AndroidStatusLights.status(this))
+                    }
+                    "openStatusLightSetting" -> {
+                        val key = call.argument<String>("key") ?: ""
+                        result.success(
+                            AndroidStatusLights.openSetting(this, key),
+                        )
+                    }
                     else -> result.notImplemented()
                 }
             }

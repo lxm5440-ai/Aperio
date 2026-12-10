@@ -8,6 +8,11 @@ pub struct WorkspacePathMapping {
 }
 use serde_json::{json, Value};
 
+use crate::chat::config::CapabilityRegistry::{blocked_tools_section, CapabilitySnapshot};
+use crate::chat::config::PromptSkills::mounted_skills_section;
+use crate::chat::config::StructuredMemory::{
+    load_entries as load_structured_memory_entries, memory_suffix_section, StructuredMemoryEntry,
+};
 use crate::chat::config::SystemToolPrompts::SystemToolPrompts;
 use crate::chat::hooks::PromptHookRegistry::{PromptHookContext, PromptHookRegistry};
 
@@ -115,11 +120,17 @@ const DEVICE_OPERATION_GUIDELINES_EN: &str = r#"DEVICE OPERATION RULES (importan
 - Context economy: as conversations grow, compress finished work into short conclusions instead of carrying full history and raw tool output forward.
 - Voice-assistant style: the user often speaks by voice and replies are read aloud. Answer for listening: conclusion first, one or two sentences, minimal lists/tables/code/symbols, natural numbers and times. For long content, speak a short summary and say the details are in the chat. Be as crisp as Siri, no filler openings."#;
 
-// Prompt-cache layout: fixed text first (identity/rules/tool usage),
-// variable text last (active packages, workspace paths; assistant
-// identity and app-access sections are appended after this template).
-// Keeping the stable prefix byte-identical across turns is what lets
-// provider prompt caches hit instead of re-billing the whole prompt.
+// Prompt-cache layout (stage47): [fixed core] + [mounted skills] +
+// [dynamic suffix]. The fixed core (tool usage, package system, device
+// rules, attachment rules) contains no dynamic variable -- no time, no
+// foreground package, no available-tool list, no memory -- and is built
+// by `fixed_core_prefix`, byte-identical across turns for the same
+// language/protocol switches. Skills are constant texts mounted by
+// keyword (PromptSkills). Everything variable (available tools, file
+// sync, packages, workspace, identity, app access, structured memory,
+// channel status, current time/foreground app) goes in the dynamic
+// suffix, in that order. These template constants are kept for external
+// reference; `getSystemPrompt` assembles sections explicitly.
 pub const SYSTEM_PROMPT_TEMPLATE: &str = r#"BEGIN_SELF_INTRODUCTION_SECTION
 
 TOOL_USAGE_GUIDELINES_SECTION
@@ -214,6 +225,50 @@ pub struct SystemPromptOptions {
     pub app_files_path: String,
     pub host_environment: HostEnvironmentDescriptor,
     pub hook_metadata: HashMap<String, Value>,
+    /// Current user input, only for mounting skills / hitting memory.
+    /// Dynamic: never formatted into the fixed core prefix.
+    pub user_input: Option<String>,
+    /// Host-probed capability snapshot for this turn (dynamic suffix).
+    pub capability_snapshot: Option<CapabilitySnapshot>,
+    /// Structured local memory entries; empty = load from
+    /// `structured_memory.json` next to the identity config.
+    pub structured_memory: Vec<StructuredMemoryEntry>,
+    /// Time/foreground context for the dynamic suffix.
+    pub dynamic_context: DynamicPromptContext,
+}
+
+/// Per-turn dynamic context. Rendered last, in the suffix only.
+#[derive(Clone, Debug, Default)]
+pub struct DynamicPromptContext {
+    /// Preformatted local time text from the host (avoids timezone
+    /// guessing in the core); None = not provided this turn.
+    pub current_time_text: Option<String>,
+    pub foreground_package: Option<String>,
+}
+
+impl DynamicPromptContext {
+    fn render(&self, use_english: bool) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(time) = self.current_time_text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            lines.push(if use_english {
+                format!("- Current time: {time}")
+            } else {
+                format!("- 当前时间：{time}")
+            });
+        }
+        if let Some(package) = self.foreground_package.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            lines.push(if use_english {
+                format!("- Foreground app: {package}")
+            } else {
+                format!("- 前台应用：{package}")
+            });
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        let header = if use_english { "CURRENT CONTEXT:" } else { "当前上下文：" };
+        format!("{header}\n{}", lines.join("\n"))
+    }
 }
 
 impl Default for SystemPromptOptions {
@@ -246,6 +301,10 @@ impl Default for SystemPromptOptions {
             app_files_path: String::new(),
             host_environment: HostEnvironmentDescriptor::android(),
             hook_metadata: HashMap::new(),
+            user_input: None,
+            capability_snapshot: None,
+            structured_memory: Vec::new(),
+            dynamic_context: DynamicPromptContext::default(),
         }
     }
 }
@@ -257,6 +316,47 @@ pub struct SystemPromptWithCustomOptions {
 }
 
 pub struct SystemPromptConfig;
+
+/// The fixed core prefix: constant text only, selected solely by the
+/// language/protocol/tool switches. It must never contain the current
+/// time, foreground package, available-tool list, packages, workspace,
+/// identity, app access or memory -- all of those are dynamic and live
+/// in the suffix, or provider prompt caching breaks every turn.
+/// File-sync guidance is deliberately *not* here: it varies with
+/// workspace presence, so it is rendered in the dynamic suffix.
+pub fn fixed_core_prefix(
+    use_english: bool,
+    enable_tools: bool,
+    use_tool_call_api: bool,
+    package_system_visible: bool,
+) -> String {
+    if !enable_tools {
+        return String::new();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    if !use_tool_call_api {
+        parts.push(if use_english {
+            TOOL_USAGE_GUIDELINES_EN
+        } else {
+            TOOL_USAGE_GUIDELINES_CN
+        });
+    }
+    if package_system_visible {
+        parts.push(match (use_tool_call_api, use_english) {
+            (true, true) => PACKAGE_SYSTEM_GUIDELINES_TOOL_CALL_EN,
+            (true, false) => PACKAGE_SYSTEM_GUIDELINES_TOOL_CALL_CN,
+            (false, true) => PACKAGE_SYSTEM_GUIDELINES_EN,
+            (false, false) => PACKAGE_SYSTEM_GUIDELINES_CN,
+        });
+    }
+    parts.push(if use_english {
+        DEVICE_OPERATION_GUIDELINES_EN
+    } else {
+        DEVICE_OPERATION_GUIDELINES_CN
+    });
+    parts.push(getAttachmentGuidelines(use_english));
+    parts.join("\n\n")
+}
 
 impl SystemPromptConfig {
     #[allow(non_snake_case)]
@@ -311,12 +411,6 @@ impl SystemPromptConfig {
             packages_section.push_str("<tool name=\"use_package\"><param name=\"package_name\">package_name_here</param></tool>\n");
         }
 
-        let template_to_use = if options.use_english {
-            SYSTEM_PROMPT_TEMPLATE
-        } else {
-            SYSTEM_PROMPT_TEMPLATE_CN
-        };
-
         let workspace_guidelines = getWorkspaceGuidelines(
             options.workspace_path.as_deref(),
             options.output_path.as_deref(),
@@ -325,17 +419,6 @@ impl SystemPromptConfig {
             options.use_english,
             options.workspace_rule_file.as_ref(),
         );
-
-        let mut prompt = template_to_use
-            .replace(
-                "ACTIVE_PACKAGES_SECTION",
-                if options.enable_tools {
-                    &packages_section
-                } else {
-                    ""
-                },
-            )
-            .replace("WORKSPACE_GUIDELINES_SECTION", &workspace_guidelines);
 
         let available_tools =
             if options.use_tool_call_api {
@@ -374,88 +457,84 @@ impl SystemPromptConfig {
                 .await?
             };
 
-        if options.enable_tools {
-            if options.use_tool_call_api {
-                let package_guidelines = if options.use_english {
-                    PACKAGE_SYSTEM_GUIDELINES_TOOL_CALL_EN
-                } else {
-                    PACKAGE_SYSTEM_GUIDELINES_TOOL_CALL_CN
-                };
-                prompt = prompt
-                    .replace("TOOL_USAGE_GUIDELINES_SECTION", "")
-                    .replace(
-                        "PACKAGE_SYSTEM_GUIDELINES_SECTION",
-                        if package_system_visible {
-                            package_guidelines
-                        } else {
-                            ""
-                        },
-                    )
-                    .replace("AVAILABLE_TOOLS_SECTION", "");
-            } else {
-                prompt = prompt
-                    .replace(
-                        "TOOL_USAGE_GUIDELINES_SECTION",
-                        if options.use_english {
-                            TOOL_USAGE_GUIDELINES_EN
-                        } else {
-                            TOOL_USAGE_GUIDELINES_CN
-                        },
-                    )
-                    .replace(
-                        "PACKAGE_SYSTEM_GUIDELINES_SECTION",
-                        if package_system_visible {
-                            if options.use_english {
-                                PACKAGE_SYSTEM_GUIDELINES_EN
-                            } else {
-                                PACKAGE_SYSTEM_GUIDELINES_CN
-                            }
-                        } else {
-                            ""
-                        },
-                    )
-                    .replace(
-                        "AVAILABLE_TOOLS_SECTION",
-                        &available_tools,
-                    );
-            }
+        // [fixed core] + [mounted skills] + [dynamic suffix]. The fixed
+        // core is constant text (see fixed_core_prefix); skills are
+        // constant texts chosen by keyword; everything that can change
+        // between turns is confined to the suffix, in a stable order.
+        let user_input = options.user_input.as_deref().unwrap_or("");
+        let memory_entries = if options.structured_memory.is_empty() {
+            load_structured_memory_entries(&options.app_files_path)
         } else {
-            prompt = prompt
-                .replace("TOOL_USAGE_GUIDELINES_SECTION", "")
-                .replace("PACKAGE_SYSTEM_GUIDELINES_SECTION", "")
-                .replace("AVAILABLE_TOOLS_SECTION", "")
-                .replace(&workspace_guidelines, "");
+            options.structured_memory.clone()
+        };
+        let mut dynamic_context = options.dynamic_context.clone();
+        if dynamic_context.foreground_package.is_none() {
+            dynamic_context.foreground_package = options
+                .capability_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.foreground_package.clone());
         }
-        // Fixed guidelines sit inside the stable prefix, before the
-        // variable active-packages/workspace sections, so a workspace
-        // change no longer invalidates ~3.4k chars of fixed text in
-        // the provider prompt cache. Dynamic identity/app-access/
-        // memory sections stay appended last.
-        let fixed_guidelines = if options.enable_tools {
-            format!(
-                "{}\n\n{}\n\n{}",
-                if options.use_english { DEVICE_OPERATION_GUIDELINES_EN } else { DEVICE_OPERATION_GUIDELINES_CN },
-                getAttachmentGuidelines(options.use_english),
-                getFileSyncGuidelines(options.use_english, options.workspace_path.as_deref().is_some_and(|path| !path.trim().is_empty())),
-            )
-        } else { String::new() };
-        prompt = prompt.replace("FIXED_GUIDELINES_SECTION", &fixed_guidelines);
-
-        if let Some(identity_section) =
+        let sections: Vec<String> = vec![
+            "BEGIN_SELF_INTRODUCTION_SECTION".to_string(),
+            fixed_core_prefix(
+                options.use_english,
+                options.enable_tools,
+                options.use_tool_call_api,
+                package_system_visible,
+            ),
+            if options.enable_tools {
+                mounted_skills_section(user_input, options.use_english)
+            } else {
+                String::new()
+            },
+            // ---- dynamic suffix starts here ----
+            if options.enable_tools {
+                available_tools
+            } else {
+                String::new()
+            },
+            if options.enable_tools {
+                getFileSyncGuidelines(
+                    options.use_english,
+                    options
+                        .workspace_path
+                        .as_deref()
+                        .is_some_and(|path| !path.trim().is_empty()),
+                )
+            } else {
+                String::new()
+            },
+            if options.enable_tools {
+                packages_section
+            } else {
+                String::new()
+            },
+            if options.enable_tools {
+                workspace_guidelines
+            } else {
+                String::new()
+            },
             assistant_identity_section(options.use_english, &options.app_files_path)
-        {
-            prompt.push_str("\n\n");
-            prompt.push_str(&identity_section);
-        }
-
-        if options.enable_tools {
-            if let Some(app_access_section) =
+                .unwrap_or_default(),
+            if options.enable_tools {
                 app_access_section(options.use_english, &options.app_files_path)
-            {
-                prompt.push_str("\n\n");
-                prompt.push_str(&app_access_section);
-            }
-        }
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            },
+            memory_suffix_section(&memory_entries, user_input, options.use_english),
+            options
+                .capability_snapshot
+                .as_ref()
+                .map(|snapshot| blocked_tools_section(snapshot, options.use_english))
+                .unwrap_or_default(),
+            dynamic_context.render(options.use_english),
+        ];
+        let prompt = sections
+            .into_iter()
+            .filter(|section| !section.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
 
         Ok(collapse_blank_lines(&prompt))
     }
@@ -1404,6 +1483,84 @@ mod tests {
             assert!(prompt.contains(if use_english { "`.` is the conversation output area." } else { "`.` 是对话产出区域。" }));
             assert!(!prompt.contains(if use_english { "Sessions start in the primary workspace" } else { "会话从主工作区启动" }));
         }
+    }
+
+    /// Fixed core is byte-identical whatever the dynamic inputs are, and
+    /// dynamic values land only after it (skills + suffix).
+    #[tokio::test(flavor = "current_thread")]
+    async fn fixed_core_prefix_is_byte_identical_across_dynamic_inputs() {
+        use crate::chat::config::CapabilityRegistry::CapabilitySnapshot;
+        use crate::chat::config::StructuredMemory::{
+            MemoryKind, StructuredMemoryEntry,
+        };
+        let fixed = super::fixed_core_prefix(false, true, false, true);
+        assert!(!fixed.is_empty());
+        for marker in ["2026", "com.example", "示例市", "当前时间", "前台应用"] {
+            assert!(!fixed.contains(marker), "dynamic marker in fixed core: {marker}");
+        }
+        let variants = [
+            SystemPromptOptions {
+                user_input: Some("查回家的路线".into()),
+                workspace_path: Some("/operitapp/workspaces/a".into()),
+                dynamic_context: super::DynamicPromptContext {
+                    current_time_text: Some("2026-12-10 14:30".into()),
+                    foreground_package: Some("com.example.maps".into()),
+                },
+                structured_memory: vec![StructuredMemoryEntry {
+                    id: "home".into(),
+                    kind: MemoryKind::AddressRoute,
+                    key: "家".into(),
+                    value: "示例市示例路1号".into(),
+                    keywords: vec!["回家".into()],
+                    enabled: true,
+                }],
+                capability_snapshot: Some(CapabilitySnapshot::default()),
+                ..SystemPromptOptions::default()
+            },
+            SystemPromptOptions {
+                user_input: Some("放一首歌".into()),
+                dynamic_context: super::DynamicPromptContext {
+                    current_time_text: Some("2026-12-11 09:00".into()),
+                    foreground_package: Some("com.example.music".into()),
+                },
+                ..SystemPromptOptions::default()
+            },
+        ];
+        let mut prompts = Vec::new();
+        for options in variants {
+            prompts.push(
+                SystemPromptConfig::getSystemPrompt(&empty_registry(), options)
+                    .await
+                    .unwrap(),
+            );
+        }
+        for prompt in &prompts {
+            // The exact fixed-core bytes appear once, right after the
+            // intro placeholder, before any dynamic section.
+            let fixed_at = prompt.find(&fixed).expect("fixed core present verbatim");
+            assert_eq!(prompt.matches(&fixed).count(), 1);
+            for dynamic in ["当前时间", "前台应用"] {
+                assert!(prompt.find(dynamic).unwrap() > fixed_at);
+            }
+        }
+        assert!(prompts[0].contains("本轮挂载技能"));
+        assert!(prompts[0].contains("open_map_route"));
+        assert!(prompts[0].contains("家 = 示例市示例路1号"));
+        assert!(prompts[0].contains("SHIZUKU_NOT_RUNNING"));
+        assert!(prompts[0].find("示例市").unwrap() > prompts[0].find(&fixed).unwrap() + fixed.len());
+        assert!(prompts[1].contains("技能·音乐"));
+        assert!(!prompts[1].contains("示例市"));
+    }
+
+    #[test]
+    fn fixed_core_prefix_depends_only_on_switches() {
+        assert_eq!(
+            super::fixed_core_prefix(false, true, true, true),
+            super::fixed_core_prefix(false, true, true, true)
+        );
+        assert!(super::fixed_core_prefix(false, false, false, true).is_empty());
+        // Native tool-call core carries no XML tool syntax.
+        assert!(!super::fixed_core_prefix(true, true, true, true).contains("<tool"));
     }
 
 }

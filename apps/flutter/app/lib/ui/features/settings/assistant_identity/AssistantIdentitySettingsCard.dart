@@ -8,7 +8,9 @@ import 'package:image_picker_platform_interface/image_picker_platform_interface.
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/application/OperitBuildIdentity.dart';
+import 'AperioHotConfig.dart';
 import 'AssistantIdentityStore.dart';
+import 'HealthStatusLights.dart';
 import 'SamsungBatteryGuide.dart';
 import '../global_behavior/UiNodeProbeCard.dart';
 
@@ -367,6 +369,8 @@ class _AssistantIdentitySettingsCardState
           '在这里手动填写，保存后它就按你定的名字和称呼来。',
           style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
         ),
+        _sectionHeader('自检状态灯'),
+        const HealthStatusLights(),
         _sectionHeader('身份与唤醒'),
         _field(
           controller: _assistantNameController,
@@ -592,6 +596,8 @@ class _AssistantIdentitySettingsCardState
           icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
           label: Text(_savedFlash ? '已保存' : '保存'),
         ),
+        _sectionHeader('配置备份与热更新'),
+        const AperioHotConfigPanel(),
         const SizedBox(height: 12),
         const UiNodeProbeCard(),
       ],
