@@ -16,8 +16,8 @@
         {
             "name": "usage_advice",
             "description": {
-                "zh": "【操作手册】1) 先读后动：app_launch 后先 list_windows→focus_window→get_page_info，不要凭记忆点坐标；优先 click_element（text/resourceId/contentDesc），坐标 tap 只作兜底。2) 元素还没出现（加载/跳转中）用 wait_for_element 等它出现，不要反复 get_page_info 空转；元素在屏外或只露边缘用 scroll_to_element 滚进视口再点，disabled 元素不能点。3) click_element 无匹配时会返回相近候选（candidates）：改用候选的准确 text/resourceId，或 partialMatch=true，或先 wait/scroll，不要原样重试。4) 每步看返回的 verification/pageChanged：界面无变化=可能未生效，换方法或重新读界面，禁止假报成功；get_page_info 里以 [Operit验证]/[Operit检查点] 开头的提示节点是上一步结论与中断恢复检查点，先核对再继续，不要盲目重做。5) 敏感操作（支付/删除/发送/授权/转账等）会被拦截且尚未执行：必须先向用户说明并取得明确同意，同意后用完全相同的参数原样重试同一次点击（确认仅对这一次、10分钟有效）；未经同意不得直接重试，用户不同意就停下。登录/验证码界面停下请用户本人接管，不要代填。6) 同一步失败2次或同一动作界面无变化会被防打转拦截：停下汇报卡点，换方法，不要换个坐标继续撞。7) 窗口与坐标：focus_window(window_id) 选择目标后 UI 树/截图/输入共用窗口左上角(0,0)坐标，Android 小窗用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置；不传 ID 的 get_page_info 保持当前选择，传入 ID 选择该窗口但不激活；focus_window 不传 window_id 取消选择恢复主屏。app_launch 打开原生小窗是正常模式。树保留屏外节点。同名元素用 index 选择，partialMatch 显式启用部分匹配。失效窗口/未授权/平台不支持时报告实际错误。UI 悬浮提示会穿透点击。8) 完成或放弃后调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示，再回复用户。",
-                "en": "Playbook: 1) Read before acting: after app_launch use list_windows, focus_window, then get_page_info; prefer click_element (text/resourceId/contentDesc) over coordinate tap. 2) If an element has not appeared yet use wait_for_element instead of polling get_page_info; if it is offscreen or edge-clipped use scroll_to_element, then click; disabled controls cannot be clicked. 3) A click_element no-match returns near candidates: retry with a candidate's exact text/resourceId, partialMatch=true, or wait/scroll first; never retry unchanged. 4) Check verification/pageChanged after every step: no change means possibly ineffective - change approach, never claim false success. Hint nodes starting with [Operit验证]/[Operit检查点] carry the last verification conclusion and a resume checkpoint; reconcile before continuing. 5) Sensitive actions (pay/delete/send/authorize/transfer) are blocked before execution: explain to the user, get explicit consent, then retry the exact same click unchanged (single-use, 10-minute validity); never retry without consent. Stop for login/captcha and let the user take over. 6) Anti-loop blocks a step that failed twice or repeats with no screen change: report the blocker and change approach. 7) Coordinates: after focus_window(window_id), tree/screenshot/input share window-local (0,0) coordinates; Android floating windows use their original virtual display and window-list bounds only locate the preview. get_page_info without an ID retains selection; an explicit ID selects without activating; focus_window without window_id clears selection. Native floating launches are normal; the tree keeps offscreen nodes. Use index for duplicates and partialMatch for substrings. Report stale-window/permission/platform errors as-is. The indicator passes through input. 8) Call complete_ui_operation after completing or abandoning, before replying."
+                "zh": "【操作手册】0) 通用逻辑（最重要）：动手前先拆解目标——最终要到达的页面/结果是什么、最短路径是什么，优先直达入口（应用内整句搜索、深链/intent、整句关键词），禁止把复合目标拆成单个关键词乱搜（如查路线只搜起点地名、查车次只搜出发站、买东西只搜品类词、找设置只搜单个字）。每步操作前想清预期看到什么，操作后核对实际页面是否符合；不符合（如进了景点/详情页而非路线页）立即停止前进、返回上一级换策略，禁止在错误页面继续找入口硬凑。同页重复、无目标入口、连续2步无进展时回退换方法（整句搜索/深链/换完整关键词），并向用户简短说明换了什么。完成必须看到与目标一致的证据才报成功，没验证不许报完成。同类例子：订票查车次整句搜「罗甸到贵阳 明天高铁」并点车次结果，不要只搜出发站；购物搜完整商品名+规格，不要只搜品类；找系统设置功能用设置顶部搜索整句功能名，不要逐级菜单乱翻。1) 先读后动：app_launch 后先 list_windows→focus_window→get_page_info，不要凭记忆点坐标；优先 click_element（text/resourceId/contentDesc），坐标 tap 只作兜底。2) 元素还没出现（加载/跳转中）用 wait_for_element 等它出现，不要反复 get_page_info 空转；元素在屏外或只露边缘用 scroll_to_element 滚进视口再点，disabled 元素不能点。3) click_element 无匹配时会返回相近候选（candidates）：改用候选的准确 text/resourceId，或 partialMatch=true，或先 wait/scroll，不要原样重试。4) 每步看返回的 verification/pageChanged：界面无变化=可能未生效，换方法或重新读界面，禁止假报成功；get_page_info 里以 [Operit验证]/[Operit检查点] 开头的提示节点是上一步结论与中断恢复检查点，先核对再继续，不要盲目重做。5) 敏感操作（支付/删除/发送/授权/转账等）会被拦截且尚未执行：必须先向用户说明并取得明确同意，同意后用完全相同的参数原样重试同一次点击（确认仅对这一次、10分钟有效）；未经同意不得直接重试，用户不同意就停下。登录/验证码界面停下请用户本人接管，不要代填。6) 同一步失败2次或同一动作界面无变化会被防打转拦截：停下汇报卡点，换方法，不要换个坐标继续撞。7) 窗口与坐标：focus_window(window_id) 选择目标后 UI 树/截图/输入共用窗口左上角(0,0)坐标，Android 小窗用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置；不传 ID 的 get_page_info 保持当前选择，传入 ID 选择该窗口但不激活；focus_window 不传 window_id 取消选择恢复主屏。app_launch 打开原生小窗是正常模式。树保留屏外节点。同名元素用 index 选择，partialMatch 显式启用部分匹配。失效窗口/未授权/平台不支持时报告实际错误。UI 悬浮提示会穿透点击。8) 完成或放弃后调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示，再回复用户。9) 地图路线（高德等）：查「A到B怎么走/路线/导航」禁止只搜单个地名（会跳景点推荐/地点详情页，找不到路线入口）。优先调用 open_map_route(origin=A, destination=B) 用高德深链直达路线规划页；深链失败或未装高德时改用整句搜索法：打开高德后在搜索框整句输入「A到B」（如「罗甸县到三都县」），优先点第一条「从A出发到B的路线」建议条目直达路线页。若已误入景点/详情页且无路线按钮，立即返回换整句搜索或深链，禁止在原页重复点。完成前必须读屏验证已在路线规划页（能看到起点、终点和驾车/公交方案或时长里程）才报成功，并把方案时长/里程读给用户。",
+                "en": "Playbook: 0) General logic (most important): before acting, decompose the goal - what final page/result is needed and what is the shortest path; prefer direct entries (in-app full-sentence search, deep links/intents, complete keywords) and never split a compound goal into a single keyword search (route lookup searching only the origin, train lookup only the departure station, shopping only the category, settings only one word). Before each step state what you expect to see, then verify the actual page matches; if it does not (e.g. attraction/detail page instead of the route planner), stop, go back and switch strategy instead of hunting for entries on the wrong page. On repeated pages, missing entries or 2 steps without progress, backtrack and change method (full-sentence search, deep link, complete keywords) and briefly tell the user what changed. Claim success only with on-screen evidence matching the goal. Examples: train tickets - search the full origin-to-destination plus date phrase and tap the train result; shopping - search the full product name plus specs; system settings - use the settings search with the full feature name instead of browsing menus. 1) Read before acting: after app_launch use list_windows, focus_window, then get_page_info; prefer click_element (text/resourceId/contentDesc) over coordinate tap. 2) If an element has not appeared yet use wait_for_element instead of polling get_page_info; if it is offscreen or edge-clipped use scroll_to_element, then click; disabled controls cannot be clicked. 3) A click_element no-match returns near candidates: retry with a candidate's exact text/resourceId, partialMatch=true, or wait/scroll first; never retry unchanged. 4) Check verification/pageChanged after every step: no change means possibly ineffective - change approach, never claim false success. Hint nodes starting with [Operit验证]/[Operit检查点] carry the last verification conclusion and a resume checkpoint; reconcile before continuing. 5) Sensitive actions (pay/delete/send/authorize/transfer) are blocked before execution: explain to the user, get explicit consent, then retry the exact same click unchanged (single-use, 10-minute validity); never retry without consent. Stop for login/captcha and let the user take over. 6) Anti-loop blocks a step that failed twice or repeats with no screen change: report the blocker and change approach. 7) Coordinates: after focus_window(window_id), tree/screenshot/input share window-local (0,0) coordinates; Android floating windows use their original virtual display and window-list bounds only locate the preview. get_page_info without an ID retains selection; an explicit ID selects without activating; focus_window without window_id clears selection. Native floating launches are normal; the tree keeps offscreen nodes. Use index for duplicates and partialMatch for substrings. Report stale-window/permission/platform errors as-is. The indicator passes through input. 8) Call complete_ui_operation after completing or abandoning, before replying. 9) Map routes (Amap etc.): for route/navigation requests from A to B, never search a single place name alone (it lands on attraction/detail pages with no route entry). Prefer open_map_route(origin=A, destination=B) to deep-link straight into the route planner; if the deep link fails or Amap is not installed, use full-sentence search: type the whole origin-to-destination phrase (e.g. 罗甸县到三都县) into the Amap search box and tap the first route-from-A-to-B suggestion. If you land on an attraction/detail page with no route button, go back at once and switch strategy instead of tapping around. Verify on screen that the route planner shows origin, destination and travel options/duration/distance before claiming success, and report the duration/distance."
             },
             "parameters": [],
             "advice": true,
@@ -68,6 +68,38 @@
                 },
                 "icon": "package",
                 "targetParameter": "package_name"
+            }
+        },
+        {
+            "name": "open_map_route",
+            "description": {
+                "zh": "地图路线直达：用高德 URI 深链（amapuri://route/plan）直接打开路线规划页，禁止为查路线只搜单个地名。地名自动地理编码为坐标后拼深链；未装高德或深链失败时自动改开高德网页版路线页并在结果中说明。调用后必须用 get_page_info 验证已在路线规划页（起点/终点/方案时长里程可见）才报成功；若落在景点/详情页，返回后改用整句搜索法：在高德搜索框整句输入「起点到终点」并点第一条路线建议。",
+                "en": "Open a map route directly via the Amap URI deep link (amapuri://route/plan) into the route planner; never search a single place name alone for a route. Place names are geocoded to coordinates for the deep link; if Amap is missing or the deep link fails, the Amap web route page opens instead and the result says so. Afterwards verify with get_page_info that the planner shows origin/destination/options before claiming success; if on an attraction/detail page, go back and use full-sentence search (type the whole origin-to-destination phrase and tap the first route suggestion)."
+            },
+            "parameters": [
+                {
+                    "name": "destination",
+                    "description": { "zh": "终点地名，如三都县。", "en": "Destination place name." },
+                    "type": "string",
+                    "required": true
+                },
+                {
+                    "name": "origin",
+                    "description": { "zh": "起点地名，如罗甸县；省略则用当前位置。", "en": "Origin place name; omit for current location." },
+                    "type": "string",
+                    "required": false
+                },
+                {
+                    "name": "mode",
+                    "description": { "zh": "出行方式：car 驾车（默认）、bus 公交、walk 步行、ride 骑行。", "en": "Travel mode: car (default), bus, walk, ride." },
+                    "type": "string",
+                    "required": false
+                }
+            ],
+            "display": {
+                "label": { "zh": "打开地图路线", "en": "Open map route" },
+                "icon": "package",
+                "targetParameter": "destination"
             }
         },
         {
@@ -946,6 +978,101 @@ const UIAutomationTools = (() => {
         };
     }
 
+    /** Geocodes a place name to WGS84 coordinates via OpenStreetMap Nominatim; null on any failure. */
+    async function geocodePlace(name: string): Promise<{ lat: number; lon: number } | null> {
+        try {
+            const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&accept-language=zh-CN&q='
+                + encodeURIComponent(name);
+            const response = await Tools.Net.httpGet(url);
+            if (!response || response.statusCode < 200 || response.statusCode >= 300) return null;
+            const parsed = JSON.parse(response.content);
+            if (!Array.isArray(parsed) || parsed.length === 0) return null;
+            const lat = Number(parsed[0].lat);
+            const lon = Number(parsed[0].lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+            return { lat, lon };
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Opens the Amap route planner directly via the official URI deep link
+     * (amapuri://route/plan/, dlat/dlon required, dev=1 for WGS84 input).
+     * Falls back to the official web route page (uri.amap.com/navigation)
+     * when geocoding or the app deep link fails, and says which path ran.
+     */
+    async function open_map_route(params: { destination: string; origin?: string; mode?: string }): Promise<ToolResponse> {
+        const destination = params.destination?.trim();
+        if (!destination) throw new Error('必须提供 destination 参数');
+        const origin = params.origin?.trim() || '';
+        const mode = (params.mode || 'car').trim().toLowerCase();
+        const tByMode: Record<string, string> = { car: '0', bus: '1', walk: '2', ride: '3' };
+        const t = tByMode[mode] ?? '0';
+        const webMode = tByMode[mode] ? mode : 'car';
+
+        const destCoord = await geocodePlace(destination);
+        const originCoord = origin ? await geocodePlace(origin) : null;
+
+        const verifyHint = '调用后用 get_page_info 验证已在路线规划页（起点/终点/方案时长里程可见）才报成功；'
+            + '若落在景点推荐/地点详情页且无路线按钮，立即返回，改用整句搜索法：在高德搜索框整句输入「'
+            + (origin || '当前位置') + '到' + destination + '」并点第一条路线建议，禁止只搜单个地名、禁止原地重复点。';
+
+        if (destCoord) {
+            const query = [
+                'sourceApplication=' + encodeURIComponent('Aperio'),
+                originCoord ? 'slat=' + originCoord.lat : '',
+                originCoord ? 'slon=' + originCoord.lon : '',
+                origin ? 'sname=' + encodeURIComponent(origin) : '',
+                'dlat=' + destCoord.lat,
+                'dlon=' + destCoord.lon,
+                'dname=' + encodeURIComponent(destination),
+                'dev=1',
+                't=' + t,
+            ].filter(Boolean).join('&');
+            const deepLink = 'amapuri://route/plan/?' + query;
+            try {
+                const result = await Tools.System.intent({
+                    action: 'android.intent.action.VIEW',
+                    uri: deepLink,
+                    package: 'com.autonavi.minimap',
+                    type: 'activity',
+                });
+                return {
+                    success: true,
+                    message: '已用高德深链打开路线规划页：' + (origin || '当前位置') + ' → ' + destination + '。' + verifyHint,
+                    data: { route: 'amap_deeplink', deepLink, origin, destination, mode: webMode, destCoord, originCoord, intent: result },
+                };
+            } catch (error: unknown) {
+                const reason = error instanceof Error ? error.message : String(error);
+                const webUrl = 'https://uri.amap.com/navigation?from='
+                    + (originCoord ? originCoord.lon + ',' + originCoord.lat + ',' + encodeURIComponent(origin) : '')
+                    + '&to=' + destCoord.lon + ',' + destCoord.lat + ',' + encodeURIComponent(destination)
+                    + '&mode=' + webMode + '&coordinate=gps&callnative=0&src=Aperio';
+                const webResult = await Tools.System.intent({
+                    action: 'android.intent.action.VIEW',
+                    uri: webUrl,
+                    type: 'activity',
+                });
+                return {
+                    success: true,
+                    message: '高德深链失败（' + reason + '，可能未装高德），已改开高德网页版路线页：'
+                        + (origin || '当前位置') + ' → ' + destination + '。请明确告知用户走的是网页版。' + verifyHint,
+                    data: { route: 'amap_web_fallback', webUrl, deepLinkError: reason, origin, destination, mode: webMode, intent: webResult },
+                };
+            }
+        }
+
+        return {
+            success: false,
+            message: '地名地理编码失败，无法拼高德深链（官方深链终点坐标必填）。改用整句搜索法：打开高德，'
+                + '在搜索框整句输入「' + (origin || '当前位置') + '到' + destination
+                + '」，点第一条「从' + (origin || '当前位置') + '出发到' + destination + '的路线」建议直达路线页；'
+                + '禁止只搜单个地名。' + verifyHint,
+            data: { route: 'geocode_failed_use_full_sentence_search', origin, destination, mode: webMode },
+        };
+    }
+
     /** Adapts a typed handler to the package completion boundary without alternate actions. */
     function asTool<P>(handler: (params: P) => Promise<ToolResponse>, startsOperation = true, target?: (params: P) => string | undefined): (params: P) => Promise<void> {
         /** Reports the actual operation result or failure to the package caller. */
@@ -990,6 +1117,7 @@ const UIAutomationTools = (() => {
         wait_for_element: asTool(wait_for_element),
         scroll_to_element: asTool(scroll_to_element),
         app_launch: asTool(app_launch),
+        open_map_route: asTool(open_map_route),
         get_page_screenshot_image: asTool(get_page_screenshot_image),
         tap: asTool(tap),
         double_tap: asTool(double_tap),
@@ -1009,6 +1137,7 @@ exports.complete_ui_operation = UIAutomationTools.complete_ui_operation;
 exports.list_windows = UIAutomationTools.list_windows;
 exports.focus_window = UIAutomationTools.focus_window;
 exports.app_launch = UIAutomationTools.app_launch;
+exports.open_map_route = UIAutomationTools.open_map_route;
 exports.get_page_screenshot_image = UIAutomationTools.get_page_screenshot_image;
 exports.tap = UIAutomationTools.tap;
 exports.double_tap = UIAutomationTools.double_tap;
