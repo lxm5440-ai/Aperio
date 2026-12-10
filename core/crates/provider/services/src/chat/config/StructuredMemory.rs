@@ -96,9 +96,12 @@ pub fn parse_entries(raw: &str) -> Vec<StructuredMemoryEntry> {
     entries.into_iter().filter(|entry| entry.usable()).collect()
 }
 
-/// Loads `structured_memory.json` next to `assistant_identity.json`
-/// (same candidate paths as the identity/app-access sections).
-pub fn load_entries(app_files_path: &str) -> Vec<StructuredMemoryEntry> {
+/// Candidate locations of `structured_memory.json` next to
+/// `assistant_identity.json`. Pure path construction only: native
+/// filesystem I/O belongs in platform Hosts (core guard), so the
+/// caller reads the first existing candidate and passes the raw text
+/// to [`parse_entries`].
+pub fn candidate_paths(app_files_path: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     if !app_files_path.trim().is_empty() {
         candidates.push(format!(
@@ -113,10 +116,6 @@ pub fn load_entries(app_files_path: &str) -> Vec<StructuredMemoryEntry> {
     candidates.push("/data/user/0/app.operit/app_flutter/structured_memory.json".to_string());
     candidates.push("/data/user/0/app.operit/files/structured_memory.json".to_string());
     candidates
-        .iter()
-        .find_map(|path| std::fs::read_to_string(path).ok())
-        .map(|raw| parse_entries(&raw))
-        .unwrap_or_default()
 }
 
 /// Cap so a large memory file cannot flood the suffix every turn.

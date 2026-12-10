@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 use crate::chat::config::CapabilityRegistry::{blocked_tools_section, CapabilitySnapshot};
 use crate::chat::config::PromptSkills::mounted_skills_section;
 use crate::chat::config::StructuredMemory::{
-    load_entries as load_structured_memory_entries, memory_suffix_section, StructuredMemoryEntry,
+    candidate_paths as structured_memory_candidate_paths, memory_suffix_section,
+    parse_entries as parse_structured_memory_entries, StructuredMemoryEntry,
 };
 use crate::chat::config::SystemToolPrompts::SystemToolPrompts;
 use crate::chat::hooks::PromptHookRegistry::{PromptHookContext, PromptHookRegistry};
@@ -658,6 +659,18 @@ impl SystemPromptConfig {
     }
 }
 
+
+/// Loads structured-memory entries from the first existing candidate
+/// file. The read lives here because this file is the guard-admitted
+/// prompt-composition reader of user-written sandbox configs;
+/// StructuredMemory itself stays pure parsing.
+fn load_structured_memory_entries(app_files_path: &str) -> Vec<StructuredMemoryEntry> {
+    structured_memory_candidate_paths(app_files_path)
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
+        .map(|raw| parse_structured_memory_entries(&raw))
+        .unwrap_or_default()
+}
 
 /// Reads the assistant identity the user typed manually in Settings
 /// (assistant name, how to address the user, wake words) and renders it

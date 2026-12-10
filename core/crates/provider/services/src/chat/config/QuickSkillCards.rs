@@ -186,9 +186,12 @@ pub fn effective_cards(user_raw: Option<&str>) -> Vec<QuickSkillCard> {
     )
 }
 
-/// Loads the user card file next to `assistant_identity.json` (same
-/// candidate paths as the other host-written configs).
-pub fn load_user_cards_raw(app_files_path: &str) -> Option<String> {
+/// Candidate locations of the user card file next to
+/// `assistant_identity.json`. Pure path construction only: native
+/// filesystem I/O belongs in platform Hosts (core guard), so the host
+/// reads the first existing candidate and passes the raw text to
+/// [`effective_cards`].
+pub fn user_cards_candidate_paths(app_files_path: &str) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
     if !app_files_path.trim().is_empty() {
         candidates.push(format!(
@@ -207,8 +210,6 @@ pub fn load_user_cards_raw(app_files_path: &str) -> Option<String> {
     ));
     candidates.push(format!("/data/user/0/app.operit/files/{QUICK_SKILL_CARDS_FILE}"));
     candidates
-        .iter()
-        .find_map(|path| std::fs::read_to_string(path).ok())
 }
 
 /// Best enabled card for a command: longest matched trigger/alias wins,
