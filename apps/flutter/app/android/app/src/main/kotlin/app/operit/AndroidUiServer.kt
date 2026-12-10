@@ -230,8 +230,14 @@ internal class AndroidUiServer(private val context: Context) {
         } else null
         if (isInput && beforePage != null) {
             // Sensitive/confirm blocks throw before the try below, so
-            // they never count as step failures.
-            checkSensitiveAction(request, beforePage, signature)
+            // they never count as step failures, but they ARE audited:
+            // blocked events are exactly what the operation log is for.
+            try {
+                checkSensitiveAction(request, beforePage, signature)
+            } catch (blocked: Exception) {
+                appendOperationLog(request, beforePage, false, "BLOCKED: " + (blocked.message ?: ""))
+                throw blocked
+            }
             val hash = screenHash(beforePage)
             synchronized(this) {
                 if (signature == repeatSignature && hash == repeatScreenHash) {
@@ -241,8 +247,10 @@ internal class AndroidUiServer(private val context: Context) {
                     repeatScreenHash = hash
                     repeatCount = 1
                 }
-                check(repeatCount < 3) {
-                    "防打转：同一动作已连续执行且界面无变化，已硬拦截。请换一种方法，或停下向用户汇报卡点，不要再重复同一动作。"
+                if (repeatCount >= 3) {
+                    val msg = "防打转：同一动作已连续执行且界面无变化，已硬拦截。请换一种方法，或停下向用户汇报卡点，不要再重复同一动作。"
+                    appendOperationLog(request, beforePage, false, "BLOCKED: $msg")
+                    error(msg)
                 }
             }
         }
