@@ -83,8 +83,16 @@ internal class AndroidUiAutomation(
         override fun onBindingDied(name: ComponentName) { service = null; ready.countDown() }
     }
 
-    /** Connects to the Operit2 companion and checks its explicit wire version. */
+    /** Connects to the Operit2 companion and checks its explicit wire version.
+     * HARD BLOCK: in Shizuku-only mode the accessibility companion is never
+     * bound, whatever path asked for it (fallback, unprivileged, video frame).
+     * The switch is enforced here in the tool layer, not just in the prompt. */
     private fun requireProvider(): IUiAutomationProvider {
+        check(!uiServer.shizukuOnlyMode()) {
+            "仅 Shizuku 模式已开：无障碍通道已被硬拦截，不会调用无障碍。" +
+                "请改走 Shizuku 通道；若 Shizuku 不可用，如实告知用户并询问，不要擅自切回无障碍。" +
+                AndroidUiServer.shizukuGuidance()
+        }
         val binding = synchronized(lock) {
             check(!released) { "UI automation owner has been released" }
             connection?.service?.let { if (it.asBinder().isBinderAlive) return it }
@@ -309,8 +317,10 @@ internal class AndroidUiAutomation(
         readSelectedProvider(request, manualPrivileged ?: uiServer.isAuthorized())
 
     /**
-     * Dual backend: Shizuku/Root shell UiAutomation first (no
-     * AccessibilityService needed), accessibility companion as fallback.
+     * Dual backend (only when Shizuku-only mode is OFF): Shizuku/Root shell
+     * UiAutomation first, accessibility companion as fallback. With
+     * Shizuku-only on (default) there is no fallback at all: failures are
+     * reported with Shizuku guidance and accessibility is never bound.
      * Fallback is deliberately narrow so it cannot break existing
      * behavior: read-only operations only (input is never replayed on a
      * second backend), never for hosted virtual-display targets the
@@ -319,10 +329,28 @@ internal class AndroidUiAutomation(
      * causes plus the Shizuku re-pairing guidance.
      */
     private fun readSelectedProvider(request: JSONObject, privileged: Boolean): JSONObject {
-        if (!privileged) return readResponse(requireProvider(), request)
+        if (!privileged) {
+            // Shizuku-only: never degrade to accessibility; report + ask instead.
+            check(!uiServer.shizukuOnlyMode()) {
+                "Shizuku 当前不可用，且仅 Shizuku 模式已开：不会改用无障碍。" +
+                    "请如实告知用户 Shizuku 的问题并询问是否处理，不要擅自切回无障碍。" +
+                    AndroidUiServer.shizukuGuidance()
+            }
+            return readResponse(requireProvider(), request)
+        }
         try {
             return uiServer.executeAutomation(request)
         } catch (error: Exception) {
+            // Shizuku-only: a Shizuku failure is reported as-is, never silently
+            // retried through the accessibility companion.
+            if (uiServer.shizukuOnlyMode()) {
+                throw IllegalStateException(
+                    "Shizuku 界面操作失败（仅 Shizuku 模式，未改用无障碍）：" +
+                        (error.message ?: error.javaClass.simpleName) + "。" +
+                        AndroidUiServer.shizukuGuidance(),
+                    error,
+                )
+            }
             val operation = request.optString("operation")
             val parameters = request.optJSONObject("parameters")
             val fallbackSafe = operation in setOf(
