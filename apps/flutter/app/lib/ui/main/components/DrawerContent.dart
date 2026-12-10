@@ -1057,7 +1057,7 @@ class _DrawerContentState extends State<DrawerContent> {
             child: SidebarInfoCard(
               brandName: 'Aperio',
               appearance: widget.appearance,
-              trailing: tabs,
+              trailing: const SizedBox.shrink(),
             ),
           ),
           if (onCollapse != null) ...<Widget>[
@@ -1122,29 +1122,12 @@ class _DrawerContentState extends State<DrawerContent> {
                   child: Row(
                     children: <Widget>[
                       Expanded(
-                        child: Text(
-                          '对话列表',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: widget.appearance.itemColor,
+                        child: _NewChatButton(
+                          appearance: widget.appearance,
+                          onClick: () => unawaited(
+                            _createConversation(inheritWorkspace: true),
                           ),
                         ),
-                      ),
-                      _NewChatButton(
-                        appearance: widget.appearance,
-                        onClick: () => unawaited(
-                          _createConversation(inheritWorkspace: true),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _ToolbarIconButton(
-                        icon: Icons.create_new_folder_outlined,
-                        tooltip: '新建工作区',
-                        appearance: widget.appearance,
-                        active: false,
-                        onClick: () =>
-                            unawaited(_showCreateWorkspaceDialog()),
                       ),
                       const SizedBox(width: 6),
                       _ToolbarIconButton(
@@ -1188,13 +1171,14 @@ class _DrawerContentState extends State<DrawerContent> {
                 ),
               ),
             _workspaceHistorySliver(sections, searching),
-            if (sections.isEmpty && !widget.loading)
+            if (sections.isEmpty && searching && !widget.loading)
               SliverToBoxAdapter(
                 child: SidebarStatusText(
-                  text: searching ? '没有匹配的会话' : '暂无会话',
+                  text: '没有匹配的会话',
                   appearance: widget.appearance,
                 ),
               ),
+            if (!searching) ..._roleMemorySlivers(),
             const SliverToBoxAdapter(child: SizedBox(height: 16)),
           ],
         ),
@@ -1213,40 +1197,175 @@ class _DrawerContentState extends State<DrawerContent> {
   }
 
 
-  /// 角色 / 记忆：放在顶部标签下面，只出现一处。
-  Widget _sidebarRoleMemoryEntries() {
-    const wanted = <({String id, String label, IconData icon})>[
-      (id: 'toolpkg:com.operit.character_cards:sidebar', label: '角色', icon: Icons.person_outline),
-      (id: 'toolpkg:com.operit.character_cards:memory-settings', label: '记忆', icon: Icons.psychology_outlined),
-    ];
+  /// One sidebar block header: icon + title + divider line in the block
+  /// colour, so each block holds exactly one kind of entry.
+  Widget _sidebarBlockHeader({
+    required IconData icon,
+    required String label,
+    required Color lightLine,
+    required Color lightIcon,
+    String? trailingLabel,
+    IconData? trailingIcon,
+    VoidCallback? onTrailing,
+  }) {
+    final light = Theme.of(context).brightness == Brightness.light;
+    final line = light
+        ? lightLine
+        : widget.appearance.itemColor.withValues(alpha: 0.25);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
+      padding: const EdgeInsets.fromLTRB(16, 18, 12, 8),
       child: Row(
         children: <Widget>[
-          for (final item in wanted) ...<Widget>[
-            Expanded(
-              child: BottomSidebarAction(
-                icon: item.icon,
-                label: item.label,
-                appearance: widget.appearance,
-                selected: false,
-                onClick: () {
-                  final matches = widget.pluginEntries
-                      .where((e) => e.entryId == item.id)
-                      .toList();
-                  if (matches.isNotEmpty) {
-                    widget.onNavigationEntrySelected(matches.first);
-                  } else {
-                    _openNavigation('main.package_manager');
-                  }
-                },
+          Icon(icon, size: 18, color: light ? lightIcon : widget.appearance.itemColor),
+          const SizedBox(width: 7),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: light
+                  ? const Color(0xFF3A2C20)
+                  : widget.appearance.titleColor,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Container(height: 2, color: line)),
+          if (onTrailing != null) ...<Widget>[
+            const SizedBox(width: 6),
+            InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: onTrailing,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (trailingIcon != null)
+                      Icon(trailingIcon, size: 15, color: widget.appearance.itemColor),
+                    if (trailingLabel != null)
+                      Text(
+                        trailingLabel,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: widget.appearance.itemColor.withValues(alpha: 0.8),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
-            if (item != wanted.last) const SizedBox(width: 8),
           ],
         ],
       ),
     );
+  }
+
+  void _openPluginEntry(String entryId) {
+    final matches =
+        widget.pluginEntries.where((e) => e.entryId == entryId).toList();
+    if (matches.isNotEmpty) {
+      widget.onNavigationEntrySelected(matches.first);
+    } else {
+      _openNavigation('main.package_manager');
+    }
+  }
+
+  /// 角色卡 / 记忆 blocks below the workspace block, one entry each,
+  /// opening the existing character-card plugin surfaces.
+  List<Widget> _roleMemorySlivers() {
+    final light = Theme.of(context).brightness == Brightness.light;
+    Widget card({
+      required IconData icon,
+      required String label,
+      required String subtitle,
+      required Color lightCard,
+      required Color lightIcon,
+      required VoidCallback onTap,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 4),
+        child: Material(
+          color: light
+              ? lightCard
+              : widget.appearance.buttonContainerColor.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(12),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              child: Row(
+                children: <Widget>[
+                  Icon(icon, size: 19, color: light ? lightIcon : widget.appearance.itemColor),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(label, style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700)),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: widget.appearance.itemColor.withValues(alpha: 0.7),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: widget.appearance.itemColor.withValues(alpha: 0.6)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return <Widget>[
+      SliverToBoxAdapter(
+        child: _sidebarBlockHeader(
+          icon: Icons.theater_comedy_outlined,
+          label: '角色卡',
+          lightLine: const Color(0xFFD9C2D6),
+          lightIcon: const Color(0xFF8A6B86),
+          trailingLabel: '全部',
+          onTrailing: () =>
+              _openPluginEntry('toolpkg:com.operit.character_cards:sidebar'),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: card(
+          icon: Icons.theater_comedy_outlined,
+          label: '角色卡',
+          subtitle: '查看、新建和切换角色',
+          lightCard: const Color(0xFFF6ECF4),
+          lightIcon: const Color(0xFF8A6B86),
+          onTap: () =>
+              _openPluginEntry('toolpkg:com.operit.character_cards:sidebar'),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: _sidebarBlockHeader(
+          icon: Icons.psychology_outlined,
+          label: '记忆',
+          lightLine: const Color(0xFFC9CFDD),
+          lightIcon: const Color(0xFF66708A),
+        ),
+      ),
+      SliverToBoxAdapter(
+        child: card(
+          icon: Icons.psychology_outlined,
+          label: '记忆',
+          subtitle: '查看和管理记忆',
+          lightCard: const Color(0xFFEEF0F6),
+          lightIcon: const Color(0xFF66708A),
+          onTap: () => _openPluginEntry(
+            'toolpkg:com.operit.character_cards:memory-settings',
+          ),
+        ),
+      ),
+    ];
   }
 
   /// Keeps global navigation outside plugin content while embedding the real tab host.
@@ -1261,14 +1380,7 @@ class _DrawerContentState extends State<DrawerContent> {
             currentChatId: _isChatRouteSelected ? widget.currentChatId : null,
             activeStreamingChatIds: widget.activeStreamingChatIds,
             headerBuilder: (context, tabs) => Column(
-              children: <Widget>[
-                _sidebarHeader(tabs),
-                if (!widget.conversationsOnly) ...<Widget>[
-                  const SizedBox(height: 8),
-                  _sidebarRoleMemoryEntries(),
-                ],
-                const SizedBox(height: 12),
-              ],
+              children: <Widget>[_sidebarHeader(tabs), const SizedBox(height: 12)],
             ),
             workspaceBuilder: _workspaceContent,
             workspaceWithTabsBuilder: (context, tabs) =>
@@ -1455,15 +1567,20 @@ class _WorkspaceHeader extends StatelessWidget {
       top: flat ? 0 : 8,
       bottom: flat ? 0 : 4,
     ),
-    child: InkWell(
-      borderRadius: BorderRadius.circular(8),
+    child: Material(
+      color: Theme.of(context).brightness == Brightness.light
+          ? const Color(0xFFEEF3EA)
+          : appearance.buttonContainerColor.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+      borderRadius: BorderRadius.circular(12),
       onTap: onToggleExpanded,
       child: Padding(
         padding: EdgeInsetsDirectional.fromSTEB(
-          flat ? 8 : 2,
-          flat ? 4 : 3,
-          flat ? 6 : 4,
-          flat ? 4 : 3,
+          flat ? 8 : 10,
+          flat ? 4 : 7,
+          flat ? 6 : 8,
+          flat ? 4 : 7,
         ),
         child: Row(
           children: <Widget>[
@@ -1540,6 +1657,7 @@ class _WorkspaceHeader extends StatelessWidget {
           ],
         ),
       ),
+      ),
     ),
   );
 }
@@ -1554,8 +1672,13 @@ class _NewChatButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final light = Theme.of(context).brightness == Brightness.light;
+    final contentColor =
+        light ? const Color(0xFF3A2C20) : appearance.selectedContentColor;
     return Material(
-      color: appearance.selectedContainerColor,
+      color: light
+          ? const Color(0xFFF3D9C8)
+          : appearance.selectedContainerColor,
       borderRadius: BorderRadius.circular(999),
       child: InkWell(
         key: const ValueKey('drawer-new-chat'),
@@ -1567,9 +1690,9 @@ class _NewChatButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Icon(
-                Icons.add_comment_outlined,
-                size: 16,
-                color: appearance.selectedContentColor,
+                Icons.add_rounded,
+                size: 17,
+                color: contentColor,
               ),
               const SizedBox(width: 5),
               Text(
@@ -1577,7 +1700,7 @@ class _NewChatButton extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
-                  color: appearance.selectedContentColor,
+                  color: contentColor,
                 ),
               ),
             ],

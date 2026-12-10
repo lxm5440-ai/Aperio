@@ -30,21 +30,73 @@ extension _LazyWorkspaceContent on _DrawerContentState {
               .map((chat) => chat.id)
               .toSet()
         : const <String>{};
-    final rows = <_SidebarRow>[
-      if (showRecent) ..._recentHistoryRows(recent),
-      for (var index = 0; index < sections.length; index++)
-        ..._workspaceSectionRows(
-          _sectionWithout(sections[index], recentShownIds),
+    // Four clearly separated blocks, one kind each: 普通聊天 (unbound
+    // chats, 未分组 appears only here), then 工作区 (bound workspaces).
+    // 角色卡 / 记忆 blocks follow in the owning scroll view.
+    final normalSections =
+        sections.where((section) => section.workspaceId == null).toList();
+    final workspaceSections =
+        sections.where((section) => section.workspaceId != null).toList();
+    Iterable<_SidebarRow> sectionRows(List<_WorkspaceSection> list) sync* {
+      for (var index = 0; index < list.length; index++) {
+        yield* _workspaceSectionRows(
+          _sectionWithout(list[index], recentShownIds),
           searching,
-          topPadding: widget.conversationsOnly
-              ? (index == 0 && !showRecent ? 2 : 12)
-              : 0,
+          topPadding: widget.conversationsOnly && index > 0 ? 8 : 0,
           suppressEmpty:
-              sections[index].histories.isNotEmpty &&
-              sections[index].histories.every(
+              list[index].histories.isNotEmpty &&
+              list[index].histories.every(
                 (chat) => recentShownIds.contains(chat.id),
               ),
+        );
+      }
+    }
+
+    final rows = <_SidebarRow>[
+      if (showRecent) ..._recentHistoryRows(recent),
+      if (!searching || normalSections.isNotEmpty) ...< _SidebarRow>[
+        _SidebarRow(
+          'block:normal',
+          () => _sidebarBlockHeader(
+            icon: Icons.chat_bubble_outline_rounded,
+            label: '普通聊天',
+            lightLine: const Color(0xFFD8BFA5),
+            lightIcon: const Color(0xFF9A6B4F),
+          ),
         ),
+        if (normalSections.isEmpty)
+          _SidebarRow(
+            'block:normal-empty',
+            () => SidebarStatusText(
+              text: '暂无普通聊天',
+              appearance: widget.appearance,
+            ),
+          ),
+        ...sectionRows(normalSections),
+      ],
+      if (!searching || workspaceSections.isNotEmpty) ...<_SidebarRow>[
+        _SidebarRow(
+          'block:workspace',
+          () => _sidebarBlockHeader(
+            icon: Icons.folder_outlined,
+            label: '工作区',
+            lightLine: const Color(0xFFB7C9B8),
+            lightIcon: const Color(0xFF5F7A63),
+            trailingLabel: '新建',
+            trailingIcon: Icons.add_rounded,
+            onTrailing: () => unawaited(_showCreateWorkspaceDialog()),
+          ),
+        ),
+        if (workspaceSections.isEmpty)
+          _SidebarRow(
+            'block:workspace-empty',
+            () => SidebarStatusText(
+              text: '暂无工作区，点右上角新建',
+              appearance: widget.appearance,
+            ),
+          ),
+        ...sectionRows(workspaceSections),
+      ],
     ];
     final indices = <String, int>{
       for (var index = 0; index < rows.length; index++) rows[index].id: index,
@@ -91,6 +143,9 @@ extension _LazyWorkspaceContent on _DrawerContentState {
     final expanded =
         searching && widget.conversationsOnly ||
         !_collapsedWorkspaces.contains(section.key);
+    // The 普通聊天 block header replaces the unbound section header, so
+    // the same title never appears twice.
+    if (section.workspaceId != null)
     yield _SidebarRow(
       'header:${section.key}',
       () => Padding(

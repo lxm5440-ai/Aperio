@@ -2063,19 +2063,27 @@ ColorScheme operitColorScheme(
       onSurfaceVariant: const Color(0xFFD8BFA6),
     );
   } else {
+    // Preview palette: warm cream background, deep brown text, peach
+    // primary container, soft cream cards; dark mode above stays readable.
     return scheme.copyWith(
-      surface: const Color(0xFFFFF8EE),
-      surfaceDim: const Color(0xFFF7E8D5),
-      surfaceBright: const Color(0xFFFFFDF8),
+      surface: const Color(0xFFF7EFE3),
+      surfaceDim: const Color(0xFFF1E4D0),
+      surfaceBright: const Color(0xFFFFF8EE),
       surfaceContainerLowest: const Color(0xFFFFFDF8),
-      surfaceContainerLow: const Color(0xFFFFF3E2),
-      surfaceContainer: const Color(0xFFFBEAD3),
-      surfaceContainerHigh: const Color(0xFFF6DEC0),
-      surfaceContainerHighest: const Color(0xFFF0D2AE),
+      surfaceContainerLow: const Color(0xFFFFF8EE),
+      surfaceContainer: const Color(0xFFF7EFE3),
+      surfaceContainerHigh: const Color(0xFFF3D9C8),
+      surfaceContainerHighest: const Color(0xFFEBD0B8),
+      primaryContainer: const Color(0xFFF3D9C8),
+      onPrimaryContainer: const Color(0xFF3A2C20),
+      secondaryContainer: const Color(0xFFEEF3EA),
+      onSecondaryContainer: const Color(0xFF3A2C20),
+      tertiaryContainer: const Color(0xFFF6ECF4),
+      onTertiaryContainer: const Color(0xFF3A2C20),
       outline: const Color(0xFFB08968),
-      outlineVariant: const Color(0xFFE8D2B8),
-      onSurface: const Color(0xFF4A3226),
-      onSurfaceVariant: const Color(0xFF8A6A55),
+      outlineVariant: const Color(0xFFD8BFA5),
+      onSurface: const Color(0xFF3A2C20),
+      onSurfaceVariant: const Color(0xFF8A7460),
     );
   }
 }

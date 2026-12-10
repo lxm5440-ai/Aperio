@@ -73,7 +73,6 @@ extension _DesktopWorkspaceContent on _DrawerContentState {
   /// Keeps creation above a single list of expanded projects and their groups.
   Widget _desktopWorkspaceContent(BuildContext context, {Widget? tabs}) {
     final sections = _workspaceSections();
-    final recent = _desktopRecentHistories(sections);
     final searching = _searchController.text.trim().isNotEmpty;
     final error = _errorMessage ?? widget.errorMessage;
     final appearance = widget.appearance;
@@ -132,14 +131,15 @@ extension _DesktopWorkspaceContent on _DrawerContentState {
                 key: const PageStorageKey<String>('desktop-workspace-scroll'),
                 primary: false,
                 slivers: <Widget>[
-                  _workspaceHistorySliver(sections, searching, recent: recent),
-                  if (sections.isEmpty && !widget.loading)
+                  _workspaceHistorySliver(sections, searching),
+                  if (sections.isEmpty && searching && !widget.loading)
                     SliverToBoxAdapter(
                       child: SidebarStatusText(
-                        text: searching ? '没有匹配的会话' : '暂无会话',
+                        text: '没有匹配的会话',
                         appearance: appearance,
                       ),
                     ),
+                  if (!searching) ..._roleMemorySlivers(),
                   const SliverToBoxAdapter(child: SizedBox(height: 16)),
                 ],
               ),

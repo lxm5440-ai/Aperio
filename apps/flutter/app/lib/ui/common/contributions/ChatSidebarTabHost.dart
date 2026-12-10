@@ -599,8 +599,10 @@ class _ChatSidebarTabHostState extends State<ChatSidebarTabHost> {
     if (_selectedId == null) {
       return const Center(child: M3LoadingIndicator());
     }
-    final workspaceSelected =
-        selectedId == UserPreferencesManager.CHAT_SIDEBAR_WORKSPACE_TAB;
+    // Sidebar layout is four separated blocks (普通聊天/工作区/角色卡/记忆)
+    // with no top tab switch; plugin surfaces open from their block entry,
+    // so the native workspace surface is always shown here.
+    final workspaceSelected = true;
     final tabs = _tabSwitch();
     final workspaceWithTabs = widget.workspaceWithTabsBuilder;
     if (workspaceSelected && workspaceWithTabs != null) {
