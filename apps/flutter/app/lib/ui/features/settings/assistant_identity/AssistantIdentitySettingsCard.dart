@@ -491,7 +491,9 @@ class _AssistantIdentitySettingsCardState
           select: (identity) => identity.floatingDotEnabled,
           update: (identity, value) =>
               identity.copyWith(floatingDotEnabled: value),
-          onToggled: (value) => unawaited(_toggleDot(value)),
+          onToggled: (value) async {
+            await _toggleDot(value);
+          },
         ),
         Align(
           alignment: Alignment.centerLeft,
