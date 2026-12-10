@@ -143,13 +143,13 @@ extension _NativeWorkspaceGroups on _DrawerContentState {
           name != replacing,
     );
     if (duplicate) {
-      throw StateError('当前项目已存在分组“$name”');
+      throw StateError('当前工作区已存在分组“$name”');
     }
   }
 
   Future<void> _createWorkspaceGroup(_WorkspaceSection section) async {
     if (!section.canCreate) {
-      _showGroupError(StateError('项目记录缺失，无法新建分组'));
+      _showGroupError(StateError('工作区记录缺失，无法新建分组'));
       return;
     }
     final name = await _groupNameDialog('新建分组', '');
@@ -168,7 +168,7 @@ extension _NativeWorkspaceGroups on _DrawerContentState {
     String? name,
   ) async {
     if (!section.canCreate) {
-      throw StateError('项目记录缺失，无法新建对话');
+      throw StateError('工作区记录缺失，无法新建对话');
     }
     final id = await _chatCoreProxy.createNewChat(
       setAsCurrentChat: false,

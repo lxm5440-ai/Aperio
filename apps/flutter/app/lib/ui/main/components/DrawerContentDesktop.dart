@@ -117,7 +117,7 @@ extension _DesktopWorkspaceContent on _DrawerContentState {
                   child: ConversationSearchField(
                     controller: _searchController,
                     appearance: appearance,
-                    hintText: '搜索所有项目的对话',
+                    hintText: '搜索所有工作区的对话',
                   ),
                 )
               : const SizedBox.shrink(),

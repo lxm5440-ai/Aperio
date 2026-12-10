@@ -95,8 +95,8 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
       error = '读取已安装应用失败，点下方按钮重试。';
     }
     // Seed the whitelist from what is currently allowed (restrict off
-    // only) so 功能中心 can turn 「仅允许已选」 on without this page
-    // owning the switch; while restrict is off, deniedApps still govern
+    // only) so 「仅允许已选」 can turn on safely; while restrict is
+    // off, deniedApps still govern
     // and this changes nothing observable.
     if (!config.restrictToSelected &&
         config.allowedApps.isEmpty &&
@@ -127,8 +127,8 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
       .length;
 
   /// Keeps [AppAccessConfig.allowedApps] and [AppAccessConfig.deniedApps]
-  /// in sync on every toggle. The 「仅允许已选」 switch itself lives in
-  /// 工作台 · 功能中心 (read-only status below), and it refuses to turn
+  /// in sync on every toggle. The 「仅允许已选」 switch below refuses
+  /// to turn
   /// on with an empty whitelist — so the whitelist must already reflect
   /// the choices made here while restrict mode is still off.
   Future<void> _toggleApp(InstalledAppEntry app, bool allowed) async {
@@ -216,22 +216,28 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
           '比如银行、支付类建议关掉。选择保存在本机，改完立刻生效。',
           style: TextStyle(color: scheme.onSurfaceVariant),
         ),
-        // Read-only status: the switch lives in 工作台 · 功能中心;
-        // this page is where the per-app choices (the detail) are made.
-        ListTile(
+        SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
           title: const Text('仅允许已选应用'),
           subtitle: Text(
             _config.restrictToSelected
-                ? '已开启：只有下面勾选的应用能被打开操作，其他一律拒绝。开关在工作台 · 功能中心。'
-                : '未开启：除你手动关掉的应用外，其他都能用。先在下面选好应用，再去工作台 · 功能中心打开「仅允许已选」。',
+                ? '已开启：只有下面勾选的应用能被打开操作，其他一律拒绝。'
+                : '未开启：除你手动关掉的应用外，其他都能用。选好应用后直接打开这个开关。',
           ),
-          trailing: Chip(
-            label: Text(_config.restrictToSelected ? '已开' : '已关'),
-            visualDensity: VisualDensity.compact,
-          ),
+          value: _config.restrictToSelected,
+          onChanged: (value) {
+            if (value && _config.allowedApps.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('先在下面选好应用，再开「仅允许已选」')),
+              );
+              return;
+            }
+            unawaited(
+              _save(_config.copyWith(restrictToSelected: value)),
+            );
+          },
         ),
         Row(
           children: <Widget>[

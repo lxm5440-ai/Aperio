@@ -226,14 +226,14 @@ class ConversationActionDialog extends StatelessWidget {
             ),
             _ConversationActionTile(
               icon: Icons.folder_open_outlined,
-              label: '项目绑定',
+              label: '工作区绑定',
               onTap: () =>
                   Navigator.of(context).pop(ConversationAction.bindWorkspace),
             ),
             if (canMoveToWorkspace)
               _ConversationActionTile(
                 icon: Icons.drive_file_move_outlined,
-                label: '移动到项目',
+                label: '移动到工作区',
                 onTap: () => Navigator.of(
                   context,
                 ).pop(ConversationAction.moveToWorkspace),
@@ -339,7 +339,7 @@ class WorkspacePickerDialog extends StatelessWidget {
         .where((workspace) => workspace.id != currentWorkspaceId)
         .toList(growable: false);
     return AlertDialog(
-      title: const Text('移动到项目'),
+      title: const Text('移动到工作区'),
       content: SizedBox(
         width: 360,
         child: ConstrainedBox(

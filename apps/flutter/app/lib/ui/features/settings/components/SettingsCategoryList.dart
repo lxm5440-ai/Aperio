@@ -33,9 +33,9 @@ class SettingsCategoryList extends StatelessWidget {
           categories: <SettingsCategory>[
             SettingsCategory.profile,
             SettingsCategory.model,
+            SettingsCategory.tts,
             SettingsCategory.localModels,
             SettingsCategory.usage,
-            SettingsCategory.tts,
           ],
         ),
         _SettingsCategoryGroup(

@@ -36,9 +36,8 @@ class _AssistantIdentitySettingsCardState
   int _userAvatarStyle = 0;
   String _aiAvatarImagePath = '';
   // 后台常驻唤醒 / 自动朗读 / 悬浮小光点 / 双头像 / 操作悬浮小窗 are
-  // switched in 工作台 · 功能中心 only; this card shows their live
-  // status read-only and keeps the detailed controls, so it holds no
-  // local copy that could go stale or overwrite a 功能中心 toggle.
+  // real switches on this card (same store as 设置首页), so no local
+  // copy is held that could go stale.
   static const _assistantChannel = MethodChannel('app.operit/assistant');
   bool _loaded = false;
   bool _savedFlash = false;
@@ -92,7 +91,7 @@ class _AssistantIdentitySettingsCardState
         aiAvatarStyle: _aiAvatarStyle,
         userAvatarStyle: _userAvatarStyle,
         aiAvatarImagePath: _aiAvatarImagePath,
-        // 功能中心-owned switches and the legacy userAvatarImagePath
+        // Switches edited elsewhere and the legacy userAvatarImagePath
         // are intentionally absent: copyWith keeps the current values.
       ),
     );
@@ -219,19 +218,23 @@ class _AssistantIdentitySettingsCardState
     );
   }
 
-  /// Status row for a switch owned by 工作台 · 功能中心: live state
-  /// from the store, no second toggle here; the detailed controls for
-  /// the feature stay on this card around the row.
+  /// Real switch row: toggling here saves through the same store
+  /// (and native side effects) as the settings-home switches.
   Widget _featureCenterRow({
     required String title,
     required String subtitle,
     required bool Function(AssistantIdentity identity) select,
+    required AssistantIdentity Function(
+      AssistantIdentity identity,
+      bool value,
+    )
+    update,
+    Future<void> Function(bool value)? onToggled,
   }) {
     return ValueListenableBuilder<AssistantIdentity>(
       valueListenable: AssistantIdentityStore.current,
       builder: (context, identity, _) {
-        final on = select(identity);
-        return ListTile(
+        return SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
           visualDensity: VisualDensity.compact,
@@ -239,14 +242,26 @@ class _AssistantIdentitySettingsCardState
             title,
             style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
           ),
-          subtitle: Text('$subtitle\n开关在工作台 · 功能中心，这里只看状态、调细节。'),
-          trailing: Chip(
-            label: Text(on ? '已开' : '已关'),
-            visualDensity: VisualDensity.compact,
-          ),
+          subtitle: Text(subtitle),
+          value: select(identity),
+          onChanged: _loaded
+              ? (value) async {
+                  await AssistantIdentityStore.save(update(identity, value));
+                  await onToggled?.call(value);
+                }
+              : null,
         );
       },
     );
+  }
+
+  Future<void> _channel(String method) async {
+    try {
+      await _assistantChannel.invokeMethod<bool>(method);
+    } catch (_) {
+      // No assistant channel on desktop/tests; saved state applies
+      // next launch on Android.
+    }
   }
 
   Widget _field({
@@ -392,10 +407,14 @@ class _AssistantIdentitySettingsCardState
           title: '后台常驻唤醒（实验）',
           subtitle:
               '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
-              '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后去功能中心关开一次生效。'
+              '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后把上面开关关开一次生效。'
               '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
               '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
           select: (identity) => identity.backgroundWakeEnabled,
+          update: (identity, value) =>
+              identity.copyWith(backgroundWakeEnabled: value),
+          onToggled: (value) =>
+              _channel(value ? 'startBackgroundWake' : 'stopBackgroundWake'),
         ),
 
         _sectionHeader('语音与悬浮'),
@@ -405,6 +424,8 @@ class _AssistantIdentitySettingsCardState
               '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
               '关掉则只显示文字，想听时点回答旁的朗读按钮。朗读声音在设置 → 语音与识别里换。',
           select: (identity) => identity.autoReadReplies,
+          update: (identity, value) =>
+              identity.copyWith(autoReadReplies: value),
         ),
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
@@ -435,6 +456,10 @@ class _AssistantIdentitySettingsCardState
               '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
               '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
           select: (identity) => identity.floatingDotEnabled,
+          update: (identity, value) =>
+              identity.copyWith(floatingDotEnabled: value),
+          onToggled: (value) =>
+              _channel(value ? 'showFloatingDot' : 'hideFloatingDot'),
         ),
         Align(
           alignment: Alignment.centerLeft,
@@ -511,9 +536,11 @@ class _AssistantIdentitySettingsCardState
               'AI 头像在左、你的头像在右，像微信聊天一样；点 AI 头像开始/结束语音。'
               '关掉则隐藏消息头像和悬浮虚拟形象（与外观 → 显示消息头像是同一个开关）。',
           select: (identity) => identity.showAvatars,
+          update: (identity, value) =>
+              identity.copyWith(showAvatars: value),
         ),
         // Detail stays editable even while the switch is off, so the
-        // look can be prepared before turning it on in 功能中心.
+        // look can be prepared before turning it on above.
         _avatarPicker(
           label: 'AI 头像 / 虚拟形象',
           style: _aiAvatarStyle,
@@ -541,6 +568,8 @@ class _AssistantIdentitySettingsCardState
               '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
               '需要先给悬浮窗权限；三星还要把电池设为不受限制，否则小窗可能被杀。没权限时降级为只在应用内显示状态，不会卡死。',
           select: (identity) => identity.floatingWindowEnabled,
+          update: (identity, value) =>
+              identity.copyWith(floatingWindowEnabled: value),
         ),
         Align(
           alignment: Alignment.centerLeft,

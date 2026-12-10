@@ -235,7 +235,7 @@ class _DrawerContentState extends State<DrawerContent> {
     final choice = await showDialog<_WorkspaceBindingChoice>(
       context: context,
       builder: (context) => SimpleDialog(
-        title: const Text('绑定对话到项目'),
+        title: const Text('绑定对话到工作区'),
         children: <Widget>[
           if (_workspaces.any(
             (workspace) =>
@@ -247,8 +247,8 @@ class _DrawerContentState extends State<DrawerContent> {
               child: const ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.folder_special_outlined),
-                title: Text('选择已有项目'),
-                subtitle: Text('把当前对话移动到已有项目'),
+                title: Text('选择已有工作区'),
+                subtitle: Text('把当前对话移动到已有工作区'),
               ),
             ),
           SimpleDialogOption(
@@ -258,7 +258,7 @@ class _DrawerContentState extends State<DrawerContent> {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.folder_open_outlined),
               title: Text('绑定本地文件夹'),
-              subtitle: Text('无项目时创建项目，有项目时追加文件夹'),
+              subtitle: Text('无工作区时创建工作区，有工作区时追加文件夹'),
             ),
           ),
           SimpleDialogOption(
@@ -267,8 +267,8 @@ class _DrawerContentState extends State<DrawerContent> {
             child: const ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.create_new_folder_outlined),
-              title: Text('新建空白项目'),
-              subtitle: Text('创建内部项目并移动当前对话'),
+              title: Text('新建空白工作区'),
+              subtitle: Text('创建工作区并移动当前对话'),
             ),
           ),
         ],
@@ -289,7 +289,7 @@ class _DrawerContentState extends State<DrawerContent> {
           ),
         );
       case _WorkspaceBindingChoice.create:
-        final name = await _groupNameDialog('新建项目', '', labelText: '项目名称');
+        final name = await _groupNameDialog('新建工作区', '', labelText: '工作区名称');
         if (!mounted || name == null) return;
         await _runGroupMutation(() async {
           await _chatCoreProxy.createAndBindWorkspace(
@@ -329,6 +329,80 @@ class _DrawerContentState extends State<DrawerContent> {
       debugPrint('Failed to switch chat: $error\n$stackTrace');
       if (mounted) setState(() => _errorMessage = error.toString());
       rethrow;
+    }
+  }
+
+  /// Dedicated new-workspace window: name it, then a fresh chat is
+  /// created and bound into the new workspace.
+  Future<void> _showCreateWorkspaceDialog() async {
+    final name = await showDialog<String>(
+      context: context,
+      useRootNavigator: true,
+      builder: (context) {
+        var value = '';
+        return AlertDialog(
+          title: const Text('新建工作区'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Text(
+                '工作区是带文件夹的项目空间；普通聊天不绑文件夹。'
+                '新建后会在这个工作区里开一条新对话。',
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                autofocus: true,
+                decoration: const InputDecoration(labelText: '工作区名称'),
+                onChanged: (text) => value = text,
+                onFieldSubmitted: (text) {
+                  if (text.trim().isNotEmpty) {
+                    Navigator.pop(context, text.trim());
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (value.trim().isNotEmpty) {
+                  Navigator.pop(context, value.trim());
+                }
+              },
+              child: const Text('创建工作区'),
+            ),
+          ],
+        );
+      },
+    );
+    if (!mounted || name == null) return;
+    newChatIntroArmed.value = true;
+    try {
+      final chatId = await _chatCoreProxy.createNewChat(
+        setAsCurrentChat: true,
+        sourceChatId: null,
+        parentChatId: null,
+        workspaceId: null,
+        input: null,
+      );
+      await _chatCoreProxy.createAndBindWorkspace(
+        chatId: chatId,
+        name: name,
+      );
+      widget.onConversationActivated();
+    } catch (error) {
+      newChatIntroArmed.value = false;
+      if (mounted) {
+        setState(() => _errorMessage = error.toString());
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.toString())));
+      }
     }
   }
 
@@ -691,11 +765,11 @@ class _DrawerContentState extends State<DrawerContent> {
   String _workspaceLabel(core_proxy.ChatHistoryListItem history) {
     final id = history.workspaceId?.trim();
     if (id == null || id.isEmpty) {
-      return '未关联项目';
+      return '普通聊天';
     }
     final name = history.workspaceName?.trim();
     if (name == null || name.isEmpty) {
-      return '项目记录缺失';
+      return '工作区记录缺失';
     }
     return name;
   }
@@ -736,7 +810,7 @@ class _DrawerContentState extends State<DrawerContent> {
     if (unbound.any((history) => matchingIds.contains(history.id))) {
       final section = _WorkspaceSection(
         key: 'workspace:unbound',
-        label: '未关联项目',
+        label: '普通聊天',
         canCreate: true,
       );
       section.histories.addAll(
@@ -1065,6 +1139,15 @@ class _DrawerContentState extends State<DrawerContent> {
                       ),
                       const SizedBox(width: 6),
                       _ToolbarIconButton(
+                        icon: Icons.create_new_folder_outlined,
+                        tooltip: '新建工作区',
+                        appearance: widget.appearance,
+                        active: false,
+                        onClick: () =>
+                            unawaited(_showCreateWorkspaceDialog()),
+                      ),
+                      const SizedBox(width: 6),
+                      _ToolbarIconButton(
                         icon: _searchExpanded
                             ? Icons.search_off_rounded
                             : Icons.search_rounded,
@@ -1130,10 +1213,9 @@ class _DrawerContentState extends State<DrawerContent> {
   }
 
 
-  /// 工作流 / 角色 / 记忆：只在侧边栏出现一处（底部导航已去掉）。
-  Widget _sidebarPluginEntries() {
+  /// 角色 / 记忆：放在顶部标签下面，只出现一处。
+  Widget _sidebarRoleMemoryEntries() {
     const wanted = <({String id, String label, IconData icon})>[
-      (id: 'toolpkg:com.operit.workflow:sidebar', label: '工作流', icon: Icons.account_tree_outlined),
       (id: 'toolpkg:com.operit.character_cards:sidebar', label: '角色', icon: Icons.person_outline),
       (id: 'toolpkg:com.operit.character_cards:memory-settings', label: '记忆', icon: Icons.psychology_outlined),
     ];
@@ -1170,7 +1252,6 @@ class _DrawerContentState extends State<DrawerContent> {
   /// Keeps global navigation outside plugin content while embedding the real tab host.
   @override
   Widget build(BuildContext context) {
-    final theme = OperitTheme.of(context);
     return Column(
       children: <Widget>[
         Expanded(
@@ -1182,6 +1263,10 @@ class _DrawerContentState extends State<DrawerContent> {
             headerBuilder: (context, tabs) => Column(
               children: <Widget>[
                 _sidebarHeader(tabs),
+                if (!widget.conversationsOnly) ...<Widget>[
+                  const SizedBox(height: 8),
+                  _sidebarRoleMemoryEntries(),
+                ],
                 const SizedBox(height: 12),
               ],
             ),
@@ -1195,7 +1280,6 @@ class _DrawerContentState extends State<DrawerContent> {
                 : null,
           ),
         ),
-        if (!widget.conversationsOnly) _sidebarPluginEntries(),
         if (!widget.conversationsOnly)
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
@@ -1222,14 +1306,6 @@ class _DrawerContentState extends State<DrawerContent> {
                           ScreenRouteRegistry.settings,
                         ),
                     onClick: () => _openNavigation('main.settings'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Builder(
-                  builder: (buttonContext) => _BottomThemeToggleButton(
-                    appearance: widget.appearance,
-                    darkThemeActive: theme.isDark(context),
-                    onToggle: () => theme.toggle(buttonContext),
                   ),
                 ),
               ],
@@ -1391,9 +1467,11 @@ class _WorkspaceHeader extends StatelessWidget {
         ),
         child: Row(
           children: <Widget>[
-            if (!unbound && !flat) ...<Widget>[
+            if (!flat) ...<Widget>[
               Icon(
-                Icons.folder_outlined,
+                unbound
+                    ? Icons.chat_bubble_outline_rounded
+                    : Icons.folder_outlined,
                 size: 15,
                 color: appearance.itemColor.withValues(alpha: 0.82),
               ),
@@ -1416,6 +1494,27 @@ class _WorkspaceHeader extends StatelessWidget {
                 ),
               ),
             ),
+            if (!flat) ...<Widget>[
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 6,
+                  vertical: 1,
+                ),
+                decoration: BoxDecoration(
+                  color: appearance.itemColor.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  unbound ? '普通' : '工作区',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: appearance.itemColor.withValues(alpha: 0.75),
+                  ),
+                ),
+              ),
+            ],
             if (pinned) ...<Widget>[
               const SizedBox(width: 4),
               Icon(
@@ -1442,25 +1541,6 @@ class _WorkspaceHeader extends StatelessWidget {
         ),
       ),
     ),
-  );
-}
-
-class _BottomThemeToggleButton extends StatelessWidget {
-  const _BottomThemeToggleButton({
-    required this.appearance,
-    required this.darkThemeActive,
-    required this.onToggle,
-  });
-
-  final NavigationDrawerAppearance appearance;
-  final bool darkThemeActive;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) => ThemeBottomThemeToggleButton(
-    appearance: appearance,
-    darkThemeActive: darkThemeActive,
-    onToggle: onToggle,
   );
 }
 
@@ -1639,7 +1719,7 @@ class _WorkspaceActionsMenu extends StatelessWidget {
   Widget build(BuildContext context) =>
       SidebarMoreMenuButton<_WorkspaceQuickAction>(
         compact: true,
-        tooltip: '项目操作',
+        tooltip: '工作区操作',
         color: appearance.itemColor.withValues(alpha: 0.78),
         onSelected: onSelected,
         actions: <SidebarMenuAction<_WorkspaceQuickAction>>[
