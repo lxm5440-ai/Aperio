@@ -9,10 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../common/OperitLogoMark.dart';
 import '../../../theme/OperitGlassSurface.dart';
 import '../../../../core/application/OperitBuildIdentity.dart';
-import '../../../../core/update/AppUpdateController.dart';
-import '../../../../core/update/AppUpdateModels.dart';
-import '../../update/AppUpdateBadge.dart';
-import '../../update/AppUpdateDialog.dart';
+import '../../../../core/update/AperioUpdateCheck.dart';
 
 final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
 final Uri _documentationUri = Uri.parse(
@@ -27,7 +24,6 @@ class AboutOperitScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    final updates = AppUpdateScope.maybeOf(context) ?? AppUpdateController.instance;
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
@@ -43,10 +39,8 @@ class AboutOperitScreen extends StatelessWidget {
                 children: <Widget>[
                   _AboutHeader(),
                   SizedBox(height: 24),
-                  if (updates.enabled) ...[
-                    _AboutSection(title: l10n.aboutUpdateSection, child: _AboutUpdateAction()),
-                    SizedBox(height: 12),
-                  ],
+                  _AboutSection(title: l10n.aboutUpdateSection, child: _AboutUpdateAction()),
+                  SizedBox(height: 12),
                   _AboutSection(
                     title: operitAppDisplayName,
                     child: Text(
@@ -151,62 +145,78 @@ class _AboutHeaderState extends State<_AboutHeader> {
   }
 }
 
-/// Presents update discovery and progress as an ordinary settings row.
-class _AboutUpdateAction extends StatelessWidget {
-  /// Creates the About-page update entry.
+/// Aperio update entry: manual check against lxm5440-ai/Aperio
+/// Releases plus the startup-reminder switch.
+class _AboutUpdateAction extends StatefulWidget {
   const _AboutUpdateAction();
+  @override
+  State<_AboutUpdateAction> createState() => _AboutUpdateActionState();
+}
 
-  /// Checks explicitly when needed and opens the shared update flow.
-  Future<void> _openUpdates(
-    BuildContext context,
-    AppUpdateController controller,
-  ) async {
-    if (!controller.visible) await controller.check(force: true);
-    if (!context.mounted) return;
-  final l10n = AppLocalizations.of(context)!;
-    if (controller.visible) {
-      await showAppUpdateDialog(context, controller: controller);
-    } else if (controller.error == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(l10n.aboutUpToDate)));
+class _AboutUpdateActionState extends State<_AboutUpdateAction> {
+  bool _checking = false;
+  bool _reminders = true;
+
+  @override
+  void initState() {
+    super.initState();
+    AperioUpdateCheck.remindersEnabled().then((value) {
+      if (mounted) setState(() => _reminders = value);
+    });
+  }
+
+  Future<void> _check() async {
+    setState(() => _checking = true);
+    try {
+      final release = await AperioUpdateCheck.checkLatest();
+      if (!mounted) return;
+      if (release == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已是最新版本')),
+        );
+      } else {
+        await AperioUpdateCheck.showUpdateDialog(context, release);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('检查更新失败：$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
     }
   }
 
-  /// Uses the same controller and dialog as the sidebar logo.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final controller =
-        AppUpdateScope.maybeOf(context) ?? AppUpdateController.instance;
-    return ListenableBuilder(
-      listenable: controller,
-      builder: (context, _) {
-        final colors = Theme.of(context).colorScheme;
-        final checking = controller.phase == AppUpdatePhase.checking;
-        final subtitle = checking
-            ? l10n.aboutCheckingUpdates
-            : controller.visible
-            ? controller.busy
-                  ? l10n.aboutUpdatingTo(controller.release!.version)
-                  : l10n.appUpdateAvailableVersion(controller.release!.version)
-            : controller.error != null
-            ? l10n.aboutRetryCheck
-            : l10n.aboutCheckHint;
-        return ListTile(
+    final colors = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.system_update_alt, color: colors.primary),
-          title: Text(l10n.extensionsCheckUpdates),
-          subtitle: Text(subtitle),
-          trailing: checking
+          title: const Text('检查更新'),
+          subtitle: const Text('查看 Aperio GitHub Releases 最新版'),
+          trailing: _checking
               ? const SizedBox.square(
                   dimension: 18,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
               : Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
-          onTap: checking ? null : () => _openUpdates(context, controller),
-        );
-      },
+          onTap: _checking ? null : _check,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('更新提醒'),
+          subtitle: const Text('启动时有新版弹窗提示，关闭后仍可手动检查'),
+          value: _reminders,
+          onChanged: (value) async {
+            setState(() => _reminders = value);
+            await AperioUpdateCheck.setRemindersEnabled(value);
+          },
+        ),
+      ],
     );
   }
 }

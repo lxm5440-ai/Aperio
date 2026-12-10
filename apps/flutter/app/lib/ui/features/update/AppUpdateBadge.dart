@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/update/AppUpdateController.dart';
+import '../../../core/update/AperioUpdateCheck.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import '../../../core/update/AppUpdateModels.dart';
 import 'AppUpdateDialog.dart';
@@ -64,7 +65,10 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
     _scopedController = AppUpdateScope.maybeOf(context);
     _bindController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_controller.check());
+      if (mounted) {
+        unawaited(_controller.check());
+        unawaited(AperioUpdateCheck.maybePromptOnStartup(context));
+      }
     });
   }
 
