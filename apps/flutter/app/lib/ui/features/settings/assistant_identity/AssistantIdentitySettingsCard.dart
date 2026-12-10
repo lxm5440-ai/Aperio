@@ -266,6 +266,35 @@ class _AssistantIdentitySettingsCardState
     }
   }
 
+  /// Enabling the dot without the overlay permission used to fail
+  /// silently; say so and jump to the system toggle instead.
+  Future<void> _toggleDot(bool value) async {
+    if (!value) {
+      await _channel('hideFloatingDot');
+      return;
+    }
+    var granted = true;
+    try {
+      granted =
+          await _assistantChannel.invokeMethod<bool>(
+            'overlayPermissionGranted',
+          ) ??
+          true;
+    } catch (_) {}
+    if (!granted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('还差悬浮窗权限：打开「显示在其他应用上层」后光点才会出现'),
+          ),
+        );
+      }
+      await _channel('openOverlaySettings');
+      return;
+    }
+    await _channel('showFloatingDot');
+  }
+
   Widget _field({
     required TextEditingController controller,
     required String label,
@@ -458,12 +487,11 @@ class _AssistantIdentitySettingsCardState
           title: '悬浮小光点',
           subtitle:
               '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
-              '需要悬浮窗权限；三星电池设为不受限制。默认关，手动开。',
+              '需要悬浮窗权限；三星电池设为不受限制。默认开。',
           select: (identity) => identity.floatingDotEnabled,
           update: (identity, value) =>
               identity.copyWith(floatingDotEnabled: value),
-          onToggled: (value) =>
-              _channel(value ? 'showFloatingDot' : 'hideFloatingDot'),
+          onToggled: (value) => unawaited(_toggleDot(value)),
         ),
         Align(
           alignment: Alignment.centerLeft,

@@ -49,7 +49,8 @@ class AssistantIdentity {
     this.userAvatarImagePath = '',
     this.floatingWindowEnabled = true,
     this.autoReadReplies = true,
-    this.floatingDotEnabled = false,
+    this.floatingDotEnabled = true,
+    this.floatingDotMigrated = true,
     this.accessibilityEnabled = false,
   });
 
@@ -104,8 +105,12 @@ class AssistantIdentity {
   /// typed question). Default on; the user can turn it off in Settings.
   final bool autoReadReplies;
 
-  /// Minimized floating dot (tap = mini window, then fullscreen). Default off.
+  /// Minimized floating dot (tap = mini window, then fullscreen).
+  /// Default on (v2.3.24): old configs that never chose get migrated
+  /// on once via [floatingDotMigrated]; after that the user's own
+  /// on/off choice is respected.
   final bool floatingDotEnabled;
+  final bool floatingDotMigrated;
 
   /// Single UI-automation channel: Shizuku is the default and only
   /// channel. The accessibility companion is used only when the user
@@ -129,6 +134,7 @@ class AssistantIdentity {
     bool? floatingWindowEnabled,
     bool? autoReadReplies,
     bool? floatingDotEnabled,
+    bool? floatingDotMigrated,
     bool? accessibilityEnabled,
   }) {
     return AssistantIdentity(
@@ -148,6 +154,7 @@ class AssistantIdentity {
           floatingWindowEnabled ?? this.floatingWindowEnabled,
       autoReadReplies: autoReadReplies ?? this.autoReadReplies,
       floatingDotEnabled: floatingDotEnabled ?? this.floatingDotEnabled,
+      floatingDotMigrated: floatingDotMigrated ?? this.floatingDotMigrated,
       accessibilityEnabled: accessibilityEnabled ?? this.accessibilityEnabled,
     );
   }
@@ -167,6 +174,7 @@ class AssistantIdentity {
     'floatingWindowEnabled': floatingWindowEnabled,
     'autoReadReplies': autoReadReplies,
     'floatingDotEnabled': floatingDotEnabled,
+    'floatingDotMigrated': floatingDotMigrated,
     'accessibilityEnabled': accessibilityEnabled,
   };
 
@@ -198,7 +206,13 @@ class AssistantIdentity {
           .trim(),
       floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
       autoReadReplies: json['autoReadReplies'] as bool? ?? true,
-      floatingDotEnabled: json['floatingDotEnabled'] as bool? ?? false,
+      // v2.3.24 migration: configs written before the dot defaulted
+      // on carry floatingDotEnabled=false without ever choosing;
+      // turn it on once, then respect the stored choice.
+      floatingDotEnabled: (json['floatingDotMigrated'] as bool? ?? false)
+          ? (json['floatingDotEnabled'] as bool? ?? true)
+          : true,
+      floatingDotMigrated: true,
       // Migration: legacy shizukuOnlyMode=false meant the user had
       // explicitly opted into the accessibility companion.
       accessibilityEnabled: json['accessibilityEnabled'] as bool? ??

@@ -77,6 +77,29 @@ class _FeatureCenterState extends State<FeatureCenter> {
     }
   }
 
+  /// Enabling the dot without the overlay permission used to fail
+  /// silently; say so and jump to the system toggle instead.
+  Future<void> _toggleDot(bool value) async {
+    if (!value) {
+      await _channel('hideFloatingDot');
+      return;
+    }
+    var granted = true;
+    try {
+      granted =
+          await _assistantChannel.invokeMethod<bool>(
+            'overlayPermissionGranted',
+          ) ??
+          true;
+    } catch (_) {}
+    if (!granted) {
+      _message('还差悬浮窗权限：打开「显示在其他应用上层」后光点才会出现');
+      await _channel('openOverlaySettings');
+      return;
+    }
+    await _channel('showFloatingDot');
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<AssistantIdentity>(
@@ -146,7 +169,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
           value: identity.floatingDotEnabled,
           onChanged: (value) async {
             await _saveIdentity(identity.copyWith(floatingDotEnabled: value));
-            await _channel(value ? 'showFloatingDot' : 'hideFloatingDot');
+            await _toggleDot(value);
           },
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),

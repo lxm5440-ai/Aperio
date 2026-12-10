@@ -154,7 +154,7 @@ class OperationOverlayService : Service() {
         super.onDestroy()
     }
 
-    /** After 3s idle at the edge, dim to 40% and tuck 1/3 off-screen. */
+    /** After 3s idle at the edge, dim to 85% and tuck 1/3 off-screen. */
     private fun scheduleDotDim(view: View, params: WindowManager.LayoutParams) {
         dimRunnable?.let { mainHandler.removeCallbacks(it) }
         if (mode != MODE_DOT) return
@@ -162,7 +162,7 @@ class OperationOverlayService : Service() {
             if (mode == MODE_DOT && rootView === view) {
                 val density = resources.displayMetrics.density
                 val width = resources.displayMetrics.widthPixels
-                view.alpha = 0.4f
+                view.alpha = 0.85f
                 params.x = if (params.x + view.width / 2 < width / 2) {
                     -(view.width / 3)
                 } else {
@@ -312,10 +312,10 @@ class OperationOverlayService : Service() {
                 // 流光玻璃：半透明渐变+描边，能看到底下对话内容。
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0x99FFF6E8.toInt(), 0x66FFE3C2, 0x80E8F4FF.toInt()),
+                    intArrayOf(0xF2FFF6E8.toInt(), 0xEBFFE3C2.toInt(), 0xE6F3E9D8.toInt()),
                 ).apply {
                     cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), 0x99FFFFFF.toInt())
+                    setStroke(dp(1), 0xCCFFFFFF.toInt())
                 }
                 elevation = dp(12).toFloat()
                 setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -406,10 +406,10 @@ class OperationOverlayService : Service() {
                 // 状态区显示对话内容，可直接打字输入发送。
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0x99FFF6E8.toInt(), 0x66FFE3C2, 0x80E8F4FF.toInt()),
+                    intArrayOf(0xF2FFF6E8.toInt(), 0xEBFFE3C2.toInt(), 0xE6F3E9D8.toInt()),
                 ).apply {
                     cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), 0x99FFFFFF.toInt())
+                    setStroke(dp(1), 0xCCFFFFFF.toInt())
                 }
                 elevation = dp(12).toFloat()
                 setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -422,8 +422,9 @@ class OperationOverlayService : Service() {
                 status.apply {
                     text = lastStatus
                     setTextColor(0xFF3A2A1C.toInt())
-                    maxWidth = dp(280)
-                    minWidth = dp(260)
+                    maxWidth = dp(340)
+                    minWidth = dp(320)
+                    textSize = 15f
                     maxLines = 8
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(0, dp(4), 0, dp(6))
@@ -434,7 +435,7 @@ class OperationOverlayService : Service() {
                     setTextColor(0xFF3A2A1C.toInt())
                     setHintTextColor(0xFF9A7B5F.toInt())
                     textSize = 14f
-                    minWidth = dp(240)
+                    minWidth = dp(320)
                     maxLines = 3
                     imeOptions = EditorInfo.IME_ACTION_SEND
                     background = GradientDrawable().apply {
@@ -776,14 +777,29 @@ class OperationOverlayService : Service() {
         /** Latest task status, shown as progress in the dot mini-window. */
         @Volatile var lastStatus: String = "小欧在听候…"
 
+
+        /** Foreground start can be refused from background; degrade to
+         * a plain start instead of silently vanishing. */
+        private fun startOverlayService(context: Context, intent: Intent) {
+            try {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Foreground start refused, plain start", error)
+                context.startService(intent)
+            }
+        }
+
         private fun startMode(context: Context, mode: String, status: String): Boolean {
             if (!Settings.canDrawOverlays(context)) return false
             return try {
                 val intent = Intent(context, OperationOverlayService::class.java)
                     .setAction(ACTION_SHOW).putExtra(EXTRA_MODE, mode)
                     .putExtra(EXTRA_STATUS, status)
-                if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
-                else context.startService(intent)
+                startOverlayService(context, intent)
                 true
             } catch (error: Exception) {
                 android.util.Log.w(TAG, "Overlay start failed", error); false
@@ -802,12 +818,17 @@ class OperationOverlayService : Service() {
             for (file in candidates) {
                 try {
                     if (!file.exists()) continue
-                    return JSONObject(file.readText())
-                        .optBoolean("floatingDotEnabled", false)
+                    val json = JSONObject(file.readText())
+                    // v2.3.24: pre-migration configs default the dot on.
+                    return if (json.optBoolean("floatingDotMigrated", false)) {
+                        json.optBoolean("floatingDotEnabled", true)
+                    } else {
+                        true
+                    }
                 } catch (_: Exception) {
                 }
             }
-            return false
+            return true
         }
 
         /** App foreground: hide idle dot/mini, keep operation pill. */
@@ -871,11 +892,7 @@ class OperationOverlayService : Service() {
                     .putExtra(EXTRA_STATUS, status)
                     .putExtra(EXTRA_PHASE, phase)
                     .putExtra(EXTRA_LEVEL, level)
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                startOverlayService(context, intent)
                 true
             } catch (error: Exception) {
                 android.util.Log.w(TAG, "Voice overlay update failed", error)
@@ -923,11 +940,7 @@ class OperationOverlayService : Service() {
                 val intent = Intent(context, OperationOverlayService::class.java)
                     .setAction(ACTION_SHOW)
                     .putExtra(EXTRA_STATUS, status)
-                if (Build.VERSION.SDK_INT >= 26) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                startOverlayService(context, intent)
                 true
             } catch (error: Exception) {
                 android.util.Log.w(TAG, "Overlay show failed", error)
