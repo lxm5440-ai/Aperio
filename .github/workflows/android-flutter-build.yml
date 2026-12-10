@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   # Fail fast (about a minute) on version mismatches, duplicate sherpa-onnx
@@ -550,3 +550,25 @@ jobs:
         with:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ env.ANDROID_V8_VERSION }}-${{ hashFiles('tools/build_scripts/prepare_android_v8.py') }}
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*//p' apps/flutter/app/pubspec.yaml | head -n 1 | tr -d '[:space:]')"
+          test -n "$version"
+          tag="v${version}"
+          shopt -s nullglob
+          apks=(tools/release/dist/operit2-app-android-*.apk)
+          test "${#apks[@]}" -gt 0
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${apks[@]}" --clobber
+            gh release edit "$tag" --title "Aperio ${tag}" --draft=false
+          else
+            gh release create "$tag" "${apks[@]}" --target "$GITHUB_SHA" --title "Aperio ${tag}" --notes "Automated Android build from ${GITHUB_SHA}."
+          fi
+          url="$(gh release view "$tag" --json url --jq .url)"
+          echo "Release: ${url}" >> "$GITHUB_STEP_SUMMARY"
