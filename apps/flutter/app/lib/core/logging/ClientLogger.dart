@@ -4,6 +4,7 @@ import 'ClientLogger_io.dart'
     if (dart.library.html) 'ClientLogger_web.dart'
     as platform;
 import 'ClientLogLevel.dart';
+import 'ErrorLog.dart';
 
 export 'ClientLogLevel.dart';
 
@@ -172,12 +173,14 @@ class ClientLogger {
     Object? error,
     StackTrace? stackTrace,
   }) {
+    // Redact secrets at the single write choke point so no caller can
+    // persist an API key into the exportable log by accident.
     final text = formatEntry(
       level: level,
       verboseLevel: verboseLevel,
       tag: tag,
-      message: message,
-      error: error,
+      message: ErrorLog.sanitize(message),
+      error: error == null ? null : ErrorLog.sanitize('$error'),
       stackTrace: stackTrace,
     );
     final writeToConsole = _shouldWriteToConsole(level, verboseLevel);

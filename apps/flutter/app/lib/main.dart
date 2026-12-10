@@ -16,6 +16,7 @@ import 'core/bridge/PlatformCoreProxy.dart';
 import 'ui/rescue/DataRescueApp.dart';
 import 'core/errors/UnhandledErrorReporter.dart';
 import 'core/logging/ClientLogger.dart';
+import 'core/logging/ErrorLog.dart';
 import 'core/notifications/NotificationActivationService.dart';
 import 'core/host/IncomingAttachmentService.dart';
 import 'core/runtime/RuntimeBootstrapManager.dart';
@@ -206,6 +207,8 @@ void main(List<String> arguments) async {
             stackTrace: stackTrace,
           );
         }
+        ErrorLog.crash('Uncaught zone error',
+            error: error, stackTrace: stackTrace);
         UnhandledErrorReporter.report(
           source: 'Zone',
           error: error,
@@ -286,6 +289,8 @@ void _installClientLogHooks() {
       error: details.exception,
       stackTrace: details.stack,
     );
+    ErrorLog.crash(details.toString(),
+        error: details.exception, stackTrace: details.stack);
     FlutterError.presentError(details);
   };
 
@@ -296,6 +301,8 @@ void _installClientLogHooks() {
       error: error,
       stackTrace: stackTrace,
     );
+    ErrorLog.crash('Uncaught platform error',
+        error: error, stackTrace: stackTrace);
     UnhandledErrorReporter.report(
       source: 'Platform dispatcher',
       error: error,

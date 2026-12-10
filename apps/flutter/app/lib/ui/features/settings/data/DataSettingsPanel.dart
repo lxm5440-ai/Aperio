@@ -14,6 +14,7 @@ import '../../../../core/bridge/PlatformCoreProxy.dart';
 import '../../../../core/logging/ClientLogger.dart';
 import '../../../../core/logging/DiagnosticLogExporter.dart';
 import '../../../../core/host/FileSaveService.dart';
+import '../../../../core/host/FileShareService.dart';
 import '../../../../core/host/SelectedFileInput.dart' show SelectedFileInput;
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart';
@@ -458,7 +459,7 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
       }
       final savedPath = await FileSaveService.saveBytes(
         bytes: Uint8List.fromList(utf8.encode(exported.text)),
-        name: 'operit-diagnostics-${DateTime.now().millisecondsSinceEpoch}.log',
+        name: 'aperio-error-log-${DateTime.now().millisecondsSinceEpoch}.log',
         mimeType: 'text/plain',
         acceptedTypeGroups: const <XTypeGroup>[_diagnosticLogFileTypeGroup],
       );
@@ -496,6 +497,59 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
         });
       }
     }
+  }
+
+
+  /// One-tap share of the redacted error/failure log for bug reports.
+  Future<void> _shareDiagnosticLogs() async {
+    final l10n = AppLocalizations.of(context)!;
+    final origin = _shareOrigin();
+    setState(() {
+      _busy = true;
+      _exportingLogs = true;
+    });
+    try {
+      final exporter =
+          widget.diagnosticLogExporter ??
+          DiagnosticLogExporter(clients: widget.clients);
+      final exported = await exporter.collect();
+      if (!mounted) return;
+      await FileShareService.shareBytes(
+        bytes: Uint8List.fromList(utf8.encode(exported.text)),
+        name: 'aperio-error-log-${DateTime.now().millisecondsSinceEpoch}.log',
+        mimeType: 'text/plain',
+        sharePositionOrigin: origin,
+      );
+    } catch (error, stackTrace) {
+      if (ClientLogger.isInitialized) {
+        ClientLogger.e(
+          'Diagnostic log share failed',
+          tag: 'DiagnosticLogExport',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.settingsDataLogsExportError('$error'))),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _exportingLogs = false;
+        });
+      }
+    }
+  }
+
+  Rect _shareOrigin() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) {
+      return const Rect.fromLTWH(0, 0, 1, 1);
+    }
+    return box.localToGlobal(Offset.zero) & box.size;
   }
 
   /// Exports only the selected data type in its portable JSON format.
@@ -614,6 +668,12 @@ class _DataSettingsPanelState extends State<DataSettingsPanel> {
                 ? l10n.settingsDataLogsExporting
                 : l10n.settingsDataExportLogs,
           ),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _shareDiagnosticLogs,
+          icon: const Icon(Icons.share_outlined, size: 18),
+          label: const Text('分享错误日志（已脱敏）'),
         ),
       ],
     );

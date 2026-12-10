@@ -2,8 +2,12 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
+import '../application/OperitBuildIdentity.dart';
 import '../proxy/generated/CoreProxyClients.g.dart';
 import 'ClientLogger.dart';
+import 'ErrorLog.dart';
 
 /// Collects the selected Core's log and this client's log without clearing either.
 class DiagnosticLogExporter {
@@ -45,9 +49,34 @@ class DiagnosticLogExporter {
           ? sourceOrder
           : left.lineIndex.compareTo(right.lineIndex);
     });
+    // Error summary first: counts by category/tag so the maintainer can
+    // triage without reading the whole file. Lines are matched on the
+    // E/ and A/ level codes both log sources use.
+    final errorCounts = <String, int>{};
+    for (final line in lines) {
+      final match = RegExp(r'\s[EA]/([^:]+):').firstMatch(line.text);
+      if (match != null) {
+        final tag = match[1]!.trim();
+        errorCounts[tag] = (errorCounts[tag] ?? 0) + 1;
+      }
+    }
+    final sortedErrors = errorCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     final output = StringBuffer()
-      ..writeln('Operit diagnostic log')
+      ..writeln('Aperio error/failure log')
+      ..writeln('Build: $operitBuildMarker')
+      ..writeln(
+        'Platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}'
+        '${kDebugMode ? ' (debug)' : ''}',
+      )
       ..writeln('Exported at: ${now.toIso8601String()}')
+      ..writeln(
+        'Secrets: API keys/tokens/passwords are auto-redacted (***) '
+        'before writing and again on export.',
+      )
+      ..writeln(
+        'Error summary: ${sortedErrors.isEmpty ? 'no error-level entries' : sortedErrors.map((e) => '${e.key} x${e.value}').join(', ')}',
+      )
       ..writeln('Sources: [CORE] selected Core; [CLIENT] this client')
       ..writeln(
         'Ordering: local HH:mm:ss.SSS; dates are not recorded. '
@@ -65,7 +94,8 @@ class DiagnosticLogExporter {
       output.writeln('(No log entries.)');
     }
     for (final line in lines) {
-      output.writeln('[${line.source}] ${line.text}');
+      // Core log lines bypass ClientLogger, so redact again on export.
+      output.writeln('[${line.source}] ${ErrorLog.sanitize(line.text)}');
     }
     return DiagnosticLogExport(
       text: output.toString(),
