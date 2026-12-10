@@ -37,7 +37,6 @@ internal class AndroidUiAutomation(
     private var released = false
     private var selectedWindowId: String? = null
     private var manualControl: String? = null
-    @Volatile private var manualPrivileged: Boolean? = null
     private val videoLock = Any()
     private var videoProjection: MediaProjectionCaptureManager? = null
     private var displayVideo: AndroidDisplayVideo? = null
@@ -84,13 +83,16 @@ internal class AndroidUiAutomation(
     }
 
     /** Connects to the Operit2 companion and checks its explicit wire version.
-     * HARD BLOCK: in Shizuku-only mode the accessibility companion is never
-     * bound, whatever path asked for it (fallback, unprivileged, video frame).
-     * The switch is enforced here in the tool layer, not just in the prompt. */
+     * Single channel: the accessibility companion is bound only when the
+     * user explicitly turned 无障碍通道 on in Settings. By default the
+     * only channel is Shizuku and this is never reached. Enforced here
+     * in the tool layer, not in the prompt; no accessibility tool is
+     * registered to the model at all. */
     private fun requireProvider(): IUiAutomationProvider {
-        check(!uiServer.shizukuOnlyMode()) {
-            "仅 Shizuku 模式已开：无障碍通道已被硬拦截，不会调用无障碍。" +
-                "请改走 Shizuku 通道；若 Shizuku 不可用，如实告知用户并询问，不要擅自切回无障碍。" +
+        check(uiServer.accessibilityEnabled()) {
+            "默认仅 Shizuku 一条路：无障碍通道未打开，不会调用无障碍。" +
+                "请走 Shizuku 通道；若 Shizuku 不可用，如实告知用户并引导启动/配对，" +
+                "可提示去设置打开无障碍通道作为备选，但不要擅自切换。" +
                 AndroidUiServer.shizukuGuidance()
         }
         val binding = synchronized(lock) {
@@ -131,7 +133,7 @@ internal class AndroidUiAutomation(
     /** Reads the full streamed response and preserves native provider failures. */
     fun execute(request: JSONObject): JSONObject {
         if (request.getString("operation") == "list_displays") {
-            if (uiServer.isAuthorized()) return uiServer.executeAutomation(request)
+            if (uiServer.isAuthorized() && !uiServer.accessibilityEnabled()) return uiServer.executeAutomation(request)
             val displays = JSONArray()
             for (display in context.getSystemService(DisplayManager::class.java).displays) {
                 if (display.displayId != Display.DEFAULT_DISPLAY) continue
@@ -159,7 +161,7 @@ internal class AndroidUiAutomation(
                 val target = if (params.isNull("target_window_id")) null else params.getString("target_window_id")
                 val explicitDisplay = target?.startsWith("display:") == true
                 val hosted = target?.let { id -> uiServer.windows().objects().singleOrNull { it.getString("windowId") == id } }
-                if (hosted != null || uiServer.isAuthorized()) {
+                if (hosted != null || (uiServer.isAuthorized() && !uiServer.accessibilityEnabled())) {
                     val source = hosted ?: uiServer.prepareVideo(target)
                     val video = try { AndroidDisplayVideo(context, uiServer, source, params.getJSONObject("config")) }
                     catch (error: Throwable) {
@@ -212,16 +214,14 @@ internal class AndroidUiAutomation(
         }
         if (operation == "begin_surface_control") {
             check(manualControl == null) { "Another page already controls this device" }
-            val privileged = uiServer.isAuthorized()
-            readSelectedProvider(JSONObject().put("operation", "release_surface_input").put("parameters", JSONObject()), privileged)
-            manualPrivileged = privileged
+            readSelectedProvider(JSONObject().put("operation", "release_surface_input").put("parameters", JSONObject()))
             manualControl = java.util.UUID.randomUUID().toString()
             return@synchronized JSONObject().put("controlId", manualControl)
         }
         if (operation == "end_surface_control") {
             if (manualControl != parameters.getString("control_id")) return@synchronized JSONObject()
             try { readProviderResponse(JSONObject().put("operation", "release_surface_input").put("parameters", JSONObject())) }
-            finally { manualControl = null; manualPrivileged = null }
+            finally { manualControl = null }
             return@synchronized JSONObject()
         }
         if (operation == "capture_surface" || operation == "interact_surface") {
@@ -312,67 +312,40 @@ internal class AndroidUiAutomation(
     /** Iterates Android's JSON arrays without leaking platform metadata into shared contracts. */
     private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
 
-    /** Selects one authorized provider before dispatch. */
+    /** Selects the single user-chosen channel before dispatch. */
     private fun readProviderResponse(request: JSONObject): JSONObject =
-        readSelectedProvider(request, manualPrivileged ?: uiServer.isAuthorized())
+        readSelectedProvider(request)
 
     /**
-     * Dual backend (only when Shizuku-only mode is OFF): Shizuku/Root shell
-     * UiAutomation first, accessibility companion as fallback. With
-     * Shizuku-only on (default) there is no fallback at all: failures are
-     * reported with Shizuku guidance and accessibility is never bound.
-     * Fallback is deliberately narrow so it cannot break existing
-     * behavior: read-only operations only (input is never replayed on a
-     * second backend), never for hosted virtual-display targets the
-     * companion cannot see, and never inside a manual-control lease
-     * (that lease pins its backend). If both fail, the error names both
-     * causes plus the Shizuku re-pairing guidance.
+     * Single channel, no automatic switching and no fallback:
+     * - 无障碍通道 explicitly opened by the user in Settings -> the
+     *   accessibility companion is the channel.
+     * - Otherwise (default) -> Shizuku only. If Shizuku is unavailable
+     *   or fails, the error is reported as-is with self-heal guidance
+     *   and the overlay prompts to start Shizuku; accessibility is
+     *   never used unless the user opens it in Settings.
      */
-    private fun readSelectedProvider(request: JSONObject, privileged: Boolean): JSONObject {
-        if (!privileged) {
-            // Shizuku-only: never degrade to accessibility; report + ask instead.
-            check(!uiServer.shizukuOnlyMode()) {
-                "Shizuku 当前不可用，且仅 Shizuku 模式已开：不会改用无障碍。" +
-                    "请如实告知用户 Shizuku 的问题并询问是否处理，不要擅自切回无障碍。" +
-                    AndroidUiServer.shizukuGuidance()
-            }
+    private fun readSelectedProvider(request: JSONObject): JSONObject {
+        if (uiServer.accessibilityEnabled()) {
             return readResponse(requireProvider(), request)
+        }
+        if (!uiServer.isAuthorized()) {
+            OperationOverlayService.showShizukuUnavailable(context)
+            error(
+                "Shizuku未运行或未授权，界面操作无法进行（默认仅 Shizuku，未改用无障碍）。" +
+                    "请如实告知用户，并引导启动/配对 Shizuku；也可提示去设置打开无障碍通道作为备选，但不要擅自切换。" +
+                    AndroidUiServer.shizukuGuidance()
+            )
         }
         try {
             return uiServer.executeAutomation(request)
         } catch (error: Exception) {
-            // Shizuku-only: a Shizuku failure is reported as-is, never silently
-            // retried through the accessibility companion.
-            if (uiServer.shizukuOnlyMode()) {
-                throw IllegalStateException(
-                    "Shizuku 界面操作失败（仅 Shizuku 模式，未改用无障碍）：" +
-                        (error.message ?: error.javaClass.simpleName) + "。" +
-                        AndroidUiServer.shizukuGuidance(),
-                    error,
-                )
-            }
-            val operation = request.optString("operation")
-            val parameters = request.optJSONObject("parameters")
-            val fallbackSafe = operation in setOf(
-                "get_page_info", "list_windows", "get_window_frame", "list_displays",
-            ) && parameters?.has("display_id") != true && manualPrivileged == null
-            if (!fallbackSafe) throw error
-            Log.w(
-                "OperitUiAutomation",
-                "Privileged $operation failed; falling back to accessibility companion",
+            throw IllegalStateException(
+                "Shizuku 界面操作失败（默认仅 Shizuku，未改用无障碍）：" +
+                    (error.message ?: error.javaClass.simpleName) + "。" +
+                    AndroidUiServer.shizukuGuidance(),
                 error,
             )
-            try {
-                return readResponse(requireProvider(), request)
-            } catch (fallbackError: Exception) {
-                throw IllegalStateException(
-                    "Shizuku 界面读取失败，自动改用无障碍也失败。" +
-                        "Shizuku：${error.message ?: error.javaClass.simpleName}；" +
-                        "无障碍：${fallbackError.message ?: fallbackError.javaClass.simpleName}。" +
-                        AndroidUiServer.shizukuGuidance(),
-                    fallbackError,
-                )
-            }
         }
     }
 

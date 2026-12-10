@@ -198,12 +198,12 @@ class _FeatureCenterState extends State<FeatureCenter> {
           _row(
           context,
           icon: Icons.bolt_outlined,
-          title: '仅 Shizuku 模式',
-          subtitle: '界面读取/操作全走 Shizuku，不再提示无障碍关闭',
-          status: identity.shizukuOnlyMode ? '已开启' : '双后端',
-          value: identity.shizukuOnlyMode,
+          title: '无障碍通道',
+          subtitle: '默认仅 Shizuku 一条路；打开后才可使用无障碍，关掉立即回到仅 Shizuku',
+          status: identity.accessibilityEnabled ? '无障碍' : '仅 Shizuku',
+          value: identity.accessibilityEnabled,
           onChanged: (value) =>
-              _saveIdentity(identity.copyWith(shizukuOnlyMode: value)),
+              _saveIdentity(identity.copyWith(accessibilityEnabled: value)),
           onTap: () => _openSettings(SettingsCategory.globalBehavior),
         ),
         ]),

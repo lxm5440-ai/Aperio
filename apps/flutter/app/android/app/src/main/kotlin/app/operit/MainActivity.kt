@@ -230,6 +230,19 @@ class MainActivity : FlutterActivity() {
                     "overlayPermissionGranted" -> {
                         result.success(android.provider.Settings.canDrawOverlays(this))
                     }
+                    "openShizukuApp" -> {
+                        // Jump to the Shizuku app for start/pairing guidance;
+                        // embedded Shizuku users get an honest error instead.
+                        val launch = packageManager.getLaunchIntentForPackage(
+                            "moe.shizuku.privileged.api",
+                        )
+                        if (launch != null) {
+                            startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            result.success(true)
+                        } else {
+                            result.error("SHIZUKU_NOT_INSTALLED", "Shizuku app not installed", null)
+                        }
+                    }
                     "probeUiNodeTree" -> {
                         // Deploying/reading through the shell UiAutomation
                         // endpoint can take seconds; never block the UI
@@ -239,7 +252,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val json = try {
                                 AndroidUiServer.shared(applicationContext).probeNodeTree()
-                                    .put("shizukuOnlyMode", AndroidUiServer.shared(applicationContext).shizukuOnlyMode())
+                                    .put("accessibilityEnabled", AndroidUiServer.shared(applicationContext).accessibilityEnabled())
                                     .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
                                     .toString()
                             } catch (e: Exception) {
@@ -254,7 +267,7 @@ class MainActivity : FlutterActivity() {
                         Thread {
                             val json = try {
                                 AndroidUiServer.shared(applicationContext).backendStatus()
-                                    .put("shizukuOnlyMode", AndroidUiServer.shared(applicationContext).shizukuOnlyMode())
+                                    .put("accessibilityEnabled", AndroidUiServer.shared(applicationContext).accessibilityEnabled())
                                     .put("accessibilityCompanionEnabled", accessibilityCompanionEnabled())
                                     .toString()
                             } catch (e: Exception) {
@@ -292,7 +305,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Whether the accessibility companion is currently enabled (fallback backend state). */
+    /** Whether the accessibility companion service is currently enabled in system settings. */
     private fun accessibilityCompanionEnabled(): Boolean = try {
         val manager = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         manager.getEnabledAccessibilityServiceList(

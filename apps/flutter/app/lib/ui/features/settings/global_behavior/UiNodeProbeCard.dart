@@ -60,9 +60,11 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
       if (!mounted) return;
       setState(() {
         _ok = map['ok'] == true;
-        final shizukuOnly = AssistantIdentityStore.current.value.shizukuOnlyMode;
+        final accessibilityOn =
+            AssistantIdentityStore.current.value.accessibilityEnabled;
         _message = '${map['message'] ?? '检测完成'}'
-            '${shizukuOnly ? '' : (map['accessibilityCompanionEnabled'] == true ? '（无障碍伴侣当前已开启，可作备用通道）' : '（无障碍伴侣未开启）')}';
+            '${accessibilityOn ? (map['accessibilityCompanionEnabled'] == true ? '（无障碍通道已打开，伴侣已开启）' : '（无障碍通道已打开，但伴侣未开启）') : ''}'
+            '${_ok ? '' : '\nShizuku未运行或未授权时，点下方「打开 Shizuku」启动/配对。'}';
         _sampleLines = lines;
       });
     } on PlatformException catch (error) {
@@ -154,18 +156,20 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   Text(
-                    identity.shizukuOnlyMode
-                        ? '仅 Shizuku 模式已开：全走 Shizuku，不再提示无障碍关闭。'
-                        : '双后端：优先 Shizuku，读不到时改用无障碍伴侣（仅读取）。',
+                    identity.accessibilityEnabled
+                        ? '无障碍通道已打开：界面操作走无障碍。关掉立即回到仅 Shizuku。'
+                        : '默认仅 Shizuku 一条路：界面操作全走 Shizuku，不使用无障碍。',
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    title: const Text('仅 Shizuku 模式'),
-                    subtitle: const Text('直接在这里开关，立刻生效。'),
-                    value: identity.shizukuOnlyMode,
+                    title: const Text('无障碍通道'),
+                    subtitle: const Text(
+                      '默认关。打开后才可使用无障碍；不打开就只有 Shizuku，不会自动切换。',
+                    ),
+                    value: identity.accessibilityEnabled,
                     onChanged: (value) => AssistantIdentityStore.save(
-                      identity.copyWith(shizukuOnlyMode: value),
+                      identity.copyWith(accessibilityEnabled: value),
                     ),
                   ),
                 ],
@@ -182,6 +186,25 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
                 OutlinedButton(
                   onPressed: _showOperationLog,
                   child: const Text('操作日志'),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () async {
+                    try {
+                      await _assistantChannel.invokeMethod<bool>(
+                        'openShizukuApp',
+                      );
+                    } catch (_) {
+                      if (mounted) {
+                        setState(() {
+                          _ok = false;
+                          _message =
+                              '没找到 Shizuku 应用：请先安装 Shizuku，或用本应用内嵌 Shizuku 配对启动。';
+                        });
+                      }
+                    }
+                  },
+                  child: const Text('打开 Shizuku'),
                 ),
               ],
             ),

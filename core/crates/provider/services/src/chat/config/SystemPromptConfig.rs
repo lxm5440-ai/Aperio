@@ -81,17 +81,17 @@ const DEVICE_OPERATION_GUIDELINES_CN: &str = r#"设备操作准则（重要）�
 - 只要任务需要在某个应用内部继续操作（按键、输入、点选子页面、选时间、保存/确认等），就必须真正操作界面：先激活 UI 自动化包（Automatic_ui_base，未激活时先 use_package 激活），用它的工具读取当前界面（控件树/截图），再点击或输入。只打开应用、只跳转链接、只在心里算出结果，都不算完成任务。
 - 计算器类任务要在计算器界面上实际按键并读回显示结果；闹钟类任务要实际选好时间并保存，保存后回到列表确认闹钟存在且时间正确；进入设置子页面后要确认当前页面标题或关键控件与目标一致。
 - 每次关键操作后都要重新读取界面验证效果。没有验证成功之前，绝不声称已完成、已设置或已保存；验证失败就换一种操作方式重试，仍失败就如实告诉用户卡在哪一步、还差什么权限。
-- 界面自动化默认仅走 Shizuku 通道（工具层硬拦截：仅Shizuku开启时无障碍工具不可用、调用会被拒绝，不要尝试调用无障碍、不要提示用户开启无障碍）。Shizuku不可用时如实告知并询问，不要擅自切回无障碍；只有用户关掉仅Shizuku开关才允许无障碍。如果工具返回未连接等错误，不要假装完成：按工具返回的 Shizuku 自愈/配对引导提示用户（确认 Shizuku 正在运行并已授权本应用、电池不受限），然后再重试。
+- 界面操作通道由代码决定（默认仅 Shizuku，用户在设置打开无障碍通道后才用无障碍），没有无障碍工具可调；工具报错时按返回的引导如实告知用户，不要假装完成。
 - 回答保持简洁：先说结果，再用一两句说明做了什么，不要复述大段工具日志或英文报错。
 - 提速与省流量：优先用已知捷径一次到位，不要反复试错。独立的工具调用同轮并发；能一次读屏确认的不要分多次读；长列表/长日志只取需要的部分。简单问题直接回答，不要为了显得忙而多调工具。
 - 三星设备预置路径（本机为三星时优先使用，失败再换路）：电池页用 com.android.settings 的 Settings$PowerUsageSummaryActivity；省电模式用 android.settings.BATTERY_SAVER_SETTINGS；后台使用限制在 设置→电池和设备维护→电池→后台使用限制，找不到就用设置顶部搜索“后台使用限制”；时钟包名 com.sec.android.app.clockpackage，闹钟优先用 SET_ALARM 意图带小时/分钟并跳过确认，保存后必须回闹钟列表核对，未保存就改用界面操作选时间点保存；计算器优先三星计算器（悬浮计算器 com.sec.android.app.popupcalculator），打开后实际按键并读回结果。
-- 防打转（硬规则）：同一个应用只打开一次，已经打开就直接在现有窗口里操作，绝不反复启动同一应用、绝不开一堆后台任务；同一步操作或同一个工具调用失败 2 次就立刻停下，向用户汇报卡在哪一步、失败原因和还差什么，不要换着花样无限重试；单个设备操作任务最多约 25 步、约 3 分钟，超了就停下汇报进度和卡点，等用户确认再继续；每次操作前先看当前界面是不是已经在目标应用/目标页面，在就不要再打开。用户点悬浮小窗的停止或说停，立刻停止操作并汇报。
+- 防打转由代码硬拦截（同一步失败2次、同动作界面无变化3次、步数预算）；被拦截时停下向用户汇报卡点和原因，换方法或等确认，不要换花样重试。用户说停立刻停。
 - 结果导向（最重要）：以结果为导向，不以操作步数为导向，不一定要真是一步一步操作，但是结果要对。优先最快最可靠的直达方式（深链/intent/接口/整句搜索/接入App直接访问），不许为了显得在操作而一步步点界面；界面逐步操作只是直达方式不可用时的兜底。汇报只报结果和验证证据，不报流水账式每一步。成功标准是最终结果与用户目标一致并已验证，步数多少不重要；结果不对，步数再多也算失败，必须换方法重做。
 - 通用自动化逻辑（所有应用通用，不只地图）：动手前先拆解目标——最终要到达的页面/结果是什么、最短路径是什么，优先直达入口（应用内整句搜索、深链/intent、完整关键词），禁止把复合目标拆成单个关键词乱搜。每步操作前想清预期看到什么，操作后核对实际页面；不符合预期立即停止前进、返回上一级换策略，禁止在错误页面继续找入口硬凑。同页重复、无目标入口、连续2步无进展时回退换方法并向用户简短说明。看到与目标一致的证据才报成功。例子：查路线整句搜「罗甸县到三都县」点路线建议，不要只搜罗甸；订票查车次整句搜出发地到目的地+日期，不要只搜出发站；购物搜完整商品名+规格，不要只搜品类；找设置功能用设置搜索整句功能名，不要逐级乱翻。
 - 前台/后台通用规则（所有应用）：查询类任务（查路线/查信息/查状态）默认后台完成、结果显示浮层小框汇报（可继续输入/说话），不把目标App拉到前台全屏；「查看/查一下」不等于打开App。只有用户明确说「打开XX」「开始导航」「我要自己看/操作」才打开目标App全屏。必须前台界面操作时，完成后自动回到浮层小框汇报，除非用户要求留在该App；不许把用户丢在目标App里不管。
 - 应用接入适配原则（最重要）：用户在应用接入里选了哪些App，相关任务就必须真访问/调用那个App的能力（深链/接口/界面自动化读取），结果在浮层小框汇报，不许用通用替代绕过——接入的意义就是用它。地图→高德（或接入的地图App）、音乐→接入的音乐App、视频/购物/外卖/出行打车/通讯/日历邮箱/智能家居同理走接入的对应App。关掉的App绝不访问；未接入或访问失败才用通用替代，并明确告知用了替代。
 - 地图路线（高德等）：查「A到B路线/怎么走」用 open_map_route(origin=A, destination=B)（默认 openApp=false=浮层访问高德：深链打开高德路线页后立刻读屏取时长/里程/费用/方案，读完返回浮层汇报，不停留在高德全屏）。只有用户明确说打开高德/开始导航/我要自己看才传 openApp=true 停留在高德。高德访问失败才可 allowEstimate=true 通用估算兜底并标注替代。整句搜索兜底「A到B」点第一条路线建议，禁止只搜单个地名。
-- 可靠性：操作前先确认当前页面，操作后核对页面标题/关键控件；走错页面就返回上一级换路重试，不要在错误页面乱点。涉及删除、卸载、付款、发送消息、改系统关键设置等不可逆或敏感操作，先向用户确认再执行。
+- 可靠性：操作前确认当前页面，操作后核对标题/关键控件；走错就返回换路。敏感操作会被代码拦截确认，按拦截提示先问用户。
 - 记住用户习惯：用户提到的常用应用、闹钟时间、称呼和回答风格，用已有的记忆功能记下来，下次直接按习惯做，不要重复询问已经知道的事。
 - 上下文经济：对话变长时主动把已完成事项压缩成简短结论再继续，不要把整段历史和工具原文反复带入后续请求。
 - 语音助手风格：用户经常用语音说话、回复会被朗读。回答要适合听：先说结论，一两句话说完；少用列表、表格、代码块和符号堆砌，数字和时间读法自然；需要长内容时先口头给摘要，再说详情已发在聊天里。像 Siri 一样干脆，不要客套开场白。"#;
@@ -100,17 +100,17 @@ const DEVICE_OPERATION_GUIDELINES_EN: &str = r#"DEVICE OPERATION RULES (importan
 - Whenever a task requires acting inside an app (pressing keys, typing, tapping into sub-pages, picking a time, saving/confirming), you must actually operate the UI: activate the UI automation package (Automatic_ui_base; use_package first if inactive), read the current screen (control tree/screenshot), then tap or type. Merely launching an app, opening a deep link, or computing the answer yourself does not complete the task.
 - For calculator tasks, press the keys in the calculator UI and read back the displayed result. For alarm tasks, actually pick the time and save, then return to the list and confirm the alarm exists with the correct time. After entering a settings sub-page, confirm the page title or key controls match the target.
 - Re-read the screen after every key action to verify its effect. Never claim something is done, set, or saved before verification succeeds; if verification fails, retry a different way, and if it still fails, tell the user exactly where it is stuck and which permission is missing.
-- UI automation uses the Shizuku channel only by default (hard-enforced in the tool layer: with Shizuku-only on, accessibility is unavailable and calls are rejected; never try accessibility or ask to enable it). If Shizuku is unavailable, report it and ask; never switch back to accessibility on your own. Accessibility is allowed only when the user turns Shizuku-only off. If tools report disconnected, do not pretend success: follow the returned Shizuku self-heal/pairing guidance (Shizuku running and authorized for this app, battery unrestricted), then retry.
+- The UI channel is decided in code (Shizuku only by default; accessibility only if the user enabled it in Settings) and no accessibility tool is exposed; on tool errors, report the returned guidance honestly and never pretend success.
 - Keep replies concise: result first, then one or two sentences on what you did; do not paste long tool logs or raw English errors.
 - Speed and data economy: use known shortcuts first instead of trial and error. Batch independent tool calls in one round; read the screen once when one read suffices; fetch only the needed part of long lists/logs. Answer simple questions directly without extra tool calls.
 - Samsung presets (prefer on Samsung devices, fall back if they fail): battery page via com.android.settings Settings$PowerUsageSummaryActivity; battery saver via android.settings.BATTERY_SAVER_SETTINGS; background usage limits under Settings > Battery and device care > Battery, or search settings for it; Clock package com.sec.android.app.clockpackage, alarms via SET_ALARM intent with hour/minutes and skip-ui, then verify in the alarm list and use UI operation if not saved; calculator prefer Samsung popup calculator com.sec.android.app.popupcalculator, press keys and read back the result.
-- Anti-loop (hard rule): open the same app only once; if it is already open, operate in the existing window and never relaunch it repeatedly or spawn a pile of background tasks. If the same step or tool call fails twice, stop immediately and report where it is stuck, why, and what is missing instead of retrying endlessly. Cap one device-operation task at about 25 steps / 3 minutes; beyond that, stop, report progress and the blocker, and wait for the user. Before acting, check whether the current screen is already the target app/page; if so, do not open it again. If the user taps Stop on the floating mini-window or says stop, stop at once and report.
+- Anti-loop is hard-enforced in code (same step failing twice, same action with no screen change three times, step budget); when blocked, stop, report the blocker, and change method or wait. Stop at once when the user says stop.
 - Result-oriented (most important): judge by the result, not step count; step-by-step UI operation is not required, but the result must be right. Prefer the fastest reliable direct route (deep link/intent/API/full-sentence search/direct connected-app access); never click step by step just to look busy. UI stepping is only a fallback. Report only the result and verification evidence, not a play-by-play. Success is a verified result matching the goal however few steps; a wrong result fails however many steps and must be redone another way.
 - General automation logic (all apps, not just maps): decompose the goal first - final page/result needed and shortest path; prefer direct entries (in-app full-sentence search, deep links/intents, complete keywords); never split a compound goal into a single keyword search. State the expected screen before each step and verify after; on mismatch stop, go back and switch strategy instead of hunting on the wrong page. On repeated pages, missing entries or 2 steps without progress, backtrack, change method and briefly tell the user. Claim success only with matching on-screen evidence. Examples: routes - full origin-to-destination phrase, not origin alone; train tickets - full route plus date, not departure station alone; shopping - full product name plus specs, not category alone; settings - search the full feature name instead of browsing menus.
 - Foreground/background general rule (all apps): query tasks (routes, information, status) run in the background with results reported in the floating overlay (user can keep typing/speaking); never bring the target app fullscreen. Check/look up does not mean open the app. Only explicit "open X", "start navigation", or "I will view/operate it myself" opens fullscreen. After required foreground UI work, return to the overlay and report unless the user asked to stay; never abandon the user inside the target app.
 - App-access adaptation (most important): whichever apps the user selected in app access, related tasks must really access/call that app (deep link, API, or UI-automation reading) and report in the floating overlay; never bypass it with a generic substitute - that is the point of connecting it. Maps to Amap (or the connected maps app); music, video, shopping, food delivery, ride-hailing, messaging, calendar/mail and smart home likewise to the connected app of that category. Never access switched-off apps; only when not connected or access fails may a generic substitute be used, clearly labelled.
 - Map routes (Amap etc.): use open_map_route(origin=A, destination=B) with openApp=false (overlay access to Amap: deep-link to the Amap route page, immediately read duration/distance/tolls/options, then return to the overlay without staying fullscreen). Only pass openApp=true to stay in Amap on explicit open/navigate/self-view requests. Only after Amap access fails may allowEstimate=true be used as a labelled fallback. Full-sentence search fallback, never a single place name.
-- Reliability: confirm the current page before acting and verify title/key controls after; if on the wrong page, go back and retry another route instead of tapping randomly. Ask the user before irreversible or sensitive actions (delete, uninstall, pay, send messages, change critical system settings).
+- Reliability: confirm the page before acting, verify title/key controls after; go back and reroute if wrong. Sensitive actions are blocked in code for confirmation; ask the user as the block instructs.
 - Remember user habits (frequent apps, alarm times, preferred name and reply style) with the existing memory features, and reuse them without re-asking.
 - Context economy: as conversations grow, compress finished work into short conclusions instead of carrying full history and raw tool output forward.
 - Voice-assistant style: the user often speaks by voice and replies are read aloud. Answer for listening: conclusion first, one or two sentences, minimal lists/tables/code/symbols, natural numbers and times. For long content, speak a short summary and say the details are in the chat. Be as crisp as Siri, no filler openings."#;
@@ -610,11 +610,20 @@ fn assistant_identity_section(use_english: bool, app_files_path: &str) -> Option
                 .collect()
         })
         .unwrap_or_default();
-    let shizuku_only = value
-        .get("shizukuOnlyMode")
+    let accessibility_enabled = value
+        .get("accessibilityEnabled")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if assistant_name.is_none() && user_address.is_none() && wake_words.is_empty() && !shizuku_only {
+        .unwrap_or_else(|| {
+            !value
+                .get("shizukuOnlyMode")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        });
+    if assistant_name.is_none()
+        && user_address.is_none()
+        && wake_words.is_empty()
+        && !accessibility_enabled
+    {
         return None;
     }
 
@@ -642,11 +651,11 @@ fn assistant_identity_section(use_english: bool, app_files_path: &str) -> Option
             lines.push(format!("- 用户设定的唤醒词：{}。语音消息句首出现唤醒词只是在叫你，不是请求内容本身。", wake_words.join("、")));
         }
     }
-    if shizuku_only {
+    if accessibility_enabled {
         if use_english {
-            lines.push("- Shizuku-only mode is on: UI reading/actions go through Shizuku only; accessibility is hard-blocked in the tool layer and calls are rejected, so never try it. On failure report the Shizuku problem with self-heal/pairing guidance and ask the user; never switch back to accessibility on your own.".to_string());
+            lines.push("- The user enabled the accessibility channel in Settings; UI actions use it (channel selection is enforced in code).".to_string());
         } else {
-            lines.push("- 仅 Shizuku 模式已开：界面读取/操作全走 Shizuku，无障碍已被工具层硬拦截、调用会被拒绝，不要尝试。失败时只报 Shizuku 本身的问题和自愈/配对引导，并询问用户，不要擅自切回无障碍。".to_string());
+            lines.push("- 用户已在设置打开无障碍通道，界面操作走无障碍（通道选择由代码执行）。".to_string());
         }
     }
     Some(lines.join("\n"))

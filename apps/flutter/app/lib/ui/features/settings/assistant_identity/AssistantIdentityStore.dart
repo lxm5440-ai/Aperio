@@ -50,7 +50,7 @@ class AssistantIdentity {
     this.floatingWindowEnabled = true,
     this.autoReadReplies = true,
     this.floatingDotEnabled = false,
-    this.shizukuOnlyMode = true,
+    this.accessibilityEnabled = false,
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -107,9 +107,12 @@ class AssistantIdentity {
   /// Minimized floating dot (tap = mini window, then fullscreen). Default off.
   final bool floatingDotEnabled;
 
-  /// Shizuku-only UI automation: never prompt about / fall back to the
-  /// accessibility companion. Default on; user can turn off in 功能中心.
-  final bool shizukuOnlyMode;
+  /// Single UI-automation channel: Shizuku is the default and only
+  /// channel. The accessibility companion is used only when the user
+  /// explicitly turns this on in Settings; turning it off returns to
+  /// Shizuku-only immediately. Default off. There is no automatic
+  /// switching or fallback between channels.
+  final bool accessibilityEnabled;
 
   AssistantIdentity copyWith({
     String? assistantName,
@@ -126,7 +129,7 @@ class AssistantIdentity {
     bool? floatingWindowEnabled,
     bool? autoReadReplies,
     bool? floatingDotEnabled,
-    bool? shizukuOnlyMode,
+    bool? accessibilityEnabled,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -145,7 +148,7 @@ class AssistantIdentity {
           floatingWindowEnabled ?? this.floatingWindowEnabled,
       autoReadReplies: autoReadReplies ?? this.autoReadReplies,
       floatingDotEnabled: floatingDotEnabled ?? this.floatingDotEnabled,
-      shizukuOnlyMode: shizukuOnlyMode ?? this.shizukuOnlyMode,
+      accessibilityEnabled: accessibilityEnabled ?? this.accessibilityEnabled,
     );
   }
 
@@ -164,7 +167,7 @@ class AssistantIdentity {
     'floatingWindowEnabled': floatingWindowEnabled,
     'autoReadReplies': autoReadReplies,
     'floatingDotEnabled': floatingDotEnabled,
-    'shizukuOnlyMode': shizukuOnlyMode,
+    'accessibilityEnabled': accessibilityEnabled,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -196,7 +199,10 @@ class AssistantIdentity {
       floatingWindowEnabled: json['floatingWindowEnabled'] as bool? ?? true,
       autoReadReplies: json['autoReadReplies'] as bool? ?? true,
       floatingDotEnabled: json['floatingDotEnabled'] as bool? ?? false,
-      shizukuOnlyMode: json['shizukuOnlyMode'] as bool? ?? true,
+      // Migration: legacy shizukuOnlyMode=false meant the user had
+      // explicitly opted into the accessibility companion.
+      accessibilityEnabled: json['accessibilityEnabled'] as bool? ??
+          !(json['shizukuOnlyMode'] as bool? ?? true),
     );
   }
 

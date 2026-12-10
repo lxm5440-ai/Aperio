@@ -79,7 +79,7 @@ class _AssistantIdentitySettingsCardState
         .where((word) => word.isNotEmpty)
         .toList(growable: false);
     // copyWith on the current identity, not a fresh AssistantIdentity(...):
-    // fields this card does not edit (e.g. shizukuOnlyMode, toggled in
+    // fields this card does not edit (e.g. accessibilityEnabled, toggled in
     // 功能中心) must survive a save here instead of resetting to defaults.
     await AssistantIdentityStore.save(
       AssistantIdentityStore.current.value.copyWith(

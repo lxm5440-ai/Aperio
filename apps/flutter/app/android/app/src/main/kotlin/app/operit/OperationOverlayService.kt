@@ -227,6 +227,31 @@ class OperationOverlayService : Service() {
             textSize = 13f
             maxWidth = dp(180)
             setPadding(dp(12), dp(8), dp(4), dp(8))
+            // Shizuku-unavailable prompt is tappable: jump to Shizuku
+            // start/pairing instead of leaving the user with no reaction.
+            setOnClickListener {
+                if (text?.toString()?.contains("Shizuku未运行") == true) {
+                    val launch = packageManager.getLaunchIntentForPackage(
+                        "moe.shizuku.privileged.api",
+                    )
+                    try {
+                        if (launch != null) {
+                            startActivity(
+                                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        } else {
+                            startActivity(
+                                Intent(this@OperationOverlayService, MainActivity::class.java)
+                                    .addFlags(
+                                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                                    ),
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
         statusView = status
 
@@ -895,6 +920,14 @@ class OperationOverlayService : Service() {
         }
 
         /** Hides the mini-window, optionally returning to the chat. */
+        /**
+         * Single-channel failure must never look like "no reaction":
+         * when Shizuku is not running/authorized, the overlay says so
+         * and tapping it jumps to Shizuku start/pairing guidance.
+         */
+        fun showShizukuUnavailable(context: Context): Boolean =
+            show(context, "Shizuku未运行，点此启动")
+
         fun hide(context: Context, bringFront: Boolean) {
             try {
                 context.startService(

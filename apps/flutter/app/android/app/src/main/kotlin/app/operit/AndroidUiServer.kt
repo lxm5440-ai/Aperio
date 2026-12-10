@@ -806,9 +806,15 @@ internal class AndroidUiServer(private val context: Context) {
     }
 
     /** Backend snapshot for settings/diagnostics; never prompts or deploys anything. */
-    /** Shizuku-only mode (default on): read assistant_identity.json;
-     * when on, never mention/fall back to the accessibility companion. */
-    fun shizukuOnlyMode(): Boolean {
+    /**
+     * Single UI-automation channel: Shizuku is the default and only
+     * channel. The accessibility companion may be used only when the
+     * user explicitly turned "无障碍通道" on in Settings
+     * (accessibilityEnabled=true, default false). There is no automatic
+     * switching or fallback between channels. Legacy configs with
+     * shizukuOnlyMode=false had explicitly opted into accessibility.
+     */
+    fun accessibilityEnabled(): Boolean {
         val candidates = listOf(
             java.io.File(context.filesDir, "app_flutter/assistant_identity.json"),
             java.io.File(context.filesDir, "assistant_identity.json"),
@@ -816,14 +822,18 @@ internal class AndroidUiServer(private val context: Context) {
         for (file in candidates) {
             try {
                 if (!file.exists()) continue
-                return JSONObject(file.readText()).optBoolean("shizukuOnlyMode", true)
+                val json = JSONObject(file.readText())
+                if (json.has("accessibilityEnabled")) {
+                    return json.optBoolean("accessibilityEnabled", false)
+                }
+                return !json.optBoolean("shizukuOnlyMode", true)
             } catch (_: Exception) { }
         }
-        return true
+        return false
     }
 
     fun backendStatus(): JSONObject = JSONObject()
-        .put("shizukuOnlyMode", shizukuOnlyMode())
+        .put("accessibilityEnabled", accessibilityEnabled())
         .put("sdkInt", Build.VERSION.SDK_INT)
         .put("shizuku", AndroidPrivilegeAuthorization.shizukuAuthorizationStatus().name)
         .put("rootConsent", AndroidPrivilegeAuthorization.hasRootConsent(context))
@@ -844,7 +854,7 @@ internal class AndroidUiServer(private val context: Context) {
         val status = backendStatus()
         if (Build.VERSION.SDK_INT < 30) {
             return status.put("ok", false)
-                .put("message", if (shizukuOnlyMode()) "Shizuku 界面读取需要 Android 11 或更新版本。" else "无障碍-free 界面读取需要 Android 11 或更新版本；当前系统只能走无障碍伴侣。")
+                .put("message", if (accessibilityEnabled()) "当前系统只能走无障碍伴侣（Shizuku 界面读取需要 Android 11 或更新版本）。" else "Shizuku 界面读取需要 Android 11 或更新版本。")
         }
         if (!isAuthorized()) {
             return status.put("ok", false)
