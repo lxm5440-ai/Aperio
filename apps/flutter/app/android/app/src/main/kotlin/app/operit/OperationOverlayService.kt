@@ -212,6 +212,48 @@ class OperationOverlayService : Service() {
         }
     }
 
+    /** Bixby-style flowing glass: near-opaque warm gradient so text
+     * stays readable over any wallpaper, white rim light on top. */
+    private fun glassBackground(dp: (Int) -> Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xF7FFF8EC.toInt(), 0xF2FFE7CC.toInt(), 0xEEF6E8D4.toInt()),
+        ).apply {
+            cornerRadius = dp(32).toFloat()
+            setStroke(dp(1), 0xE6FFFFFF.toInt())
+        }
+
+    /** Inner frosted card holding the result text (Bixby inner panel). */
+    private fun innerCard(dp: (Int) -> Int): GradientDrawable =
+        GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xF2FFFFFF.toInt(), 0xE6FFF3E2.toInt()),
+        ).apply {
+            cornerRadius = dp(22).toFloat()
+            setStroke(dp(1), 0x99FFFFFF.toInt())
+        }
+
+    /** Bottom glowing orb, the Bixby-like listening anchor. */
+    private fun glowOrb(dp: (Int) -> Int): View =
+        View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(58), dp(58)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(6)
+            }
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                gradientType = GradientDrawable.RADIAL_GRADIENT
+                colors = intArrayOf(
+                    0xFFFFFFFF.toInt(),
+                    0xFF9ADBE8.toInt(),
+                    0xFF3E7CB1.toInt(),
+                    0xFF7C5CBF.toInt(),
+                )
+                gradientRadius = dp(29).toFloat()
+            }
+            elevation = dp(10).toFloat()
+        }
+
     private fun ensureOverlay() {
         if (rootView != null) return
         if (!Settings.canDrawOverlays(this)) return
@@ -309,16 +351,10 @@ class OperationOverlayService : Service() {
                 // The whole exchange stays here; 全屏 is the only way in.
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.START
-                // 流光玻璃：半透明渐变+描边，能看到底下对话内容。
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xF2FFF6E8.toInt(), 0xEBFFE3C2.toInt(), 0xE6F3E9D8.toInt()),
-                ).apply {
-                    cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), 0xCCFFFFFF.toInt())
-                }
-                elevation = dp(12).toFloat()
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                // 大浮层流光玻璃：近全屏宽、底色足够不透明可读。
+                background = glassBackground(::dp)
+                elevation = dp(16).toFloat()
+                setPadding(dp(18), dp(14), dp(18), dp(14))
                 val bars = (0 until 5).map { i ->
                     View(this@OperationOverlayService).apply {
                         layoutParams = LinearLayout.LayoutParams(dp(4), dp(10)).apply {
@@ -347,16 +383,24 @@ class OperationOverlayService : Service() {
                 status.apply {
                     text = lastStatus
                     setTextColor(0xFF3A2A1C.toInt())
-                    textSize = 15f
-                    maxWidth = dp(288)
-                    minWidth = dp(260)
-                    maxLines = 6
+                    textSize = 16f
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(10) }
+                    minHeight = dp(200)
+                    maxLines = 12
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(0, dp(6), 0, dp(6))
+                    background = innerCard(::dp)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
                 }
                 addView(status)
                 addView(LinearLayout(this@OperationOverlayService).apply {
                     orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
                     fun voiceButton(label: String, action: () -> Unit) =
                         Button(this@OperationOverlayService).apply {
                             text = label
@@ -387,6 +431,7 @@ class OperationOverlayService : Service() {
                         bringChatToFront()
                         hide(this@OperationOverlayService, bringFront = false)
                     })
+                    gravity = Gravity.CENTER_HORIZONTAL
                     addView(voiceButton("关闭") {
                         MainActivity.currentActivity()
                             ?.requestOverlayVoiceCancel(close = true)
@@ -397,22 +442,17 @@ class OperationOverlayService : Service() {
                         }
                     })
                 })
+                addView(glowOrb(::dp))
             } else if (mode == MODE_MINI) {
                 // Dot mini-window: type + send, watch task progress
                 // (last operation status), stop / voice / fullscreen.
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.START
-                // 流光玻璃小窗：半透明渐变+高光描边，透出底下对话页，
-                // 状态区显示对话内容，可直接打字输入发送。
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xF2FFF6E8.toInt(), 0xEBFFE3C2.toInt(), 0xE6F3E9D8.toInt()),
-                ).apply {
-                    cornerRadius = dp(24).toFloat()
-                    setStroke(dp(1), 0xCCFFFFFF.toInt())
-                }
-                elevation = dp(12).toFloat()
-                setPadding(dp(14), dp(10), dp(14), dp(10))
+                // 大浮层流光玻璃：近全屏宽、圆角大、底色不透明可读，
+                // 结果在内层毛玻璃卡里，底部光球+输入区。
+                background = glassBackground(::dp)
+                elevation = dp(16).toFloat()
+                setPadding(dp(18), dp(14), dp(18), dp(14))
                 addView(TextView(this@OperationOverlayService).apply {
                     text = "Aperio 小窗"
                     setTextColor(0xFF7C4A21.toInt())
@@ -422,27 +462,35 @@ class OperationOverlayService : Service() {
                 status.apply {
                     text = lastStatus
                     setTextColor(0xFF3A2A1C.toInt())
-                    maxWidth = dp(340)
-                    minWidth = dp(320)
-                    textSize = 15f
-                    maxLines = 8
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { topMargin = dp(10); bottomMargin = dp(10) }
+                    minHeight = dp(220)
+                    textSize = 16f
+                    maxLines = 12
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(0, dp(4), 0, dp(6))
+                    background = innerCard(::dp)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
                 }
                 addView(status)
                 val input = EditText(this@OperationOverlayService).apply {
                     hint = "打字发给小欧…"
                     setTextColor(0xFF3A2A1C.toInt())
                     setHintTextColor(0xFF9A7B5F.toInt())
-                    textSize = 14f
-                    minWidth = dp(320)
+                    textSize = 15f
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
                     maxLines = 3
                     imeOptions = EditorInfo.IME_ACTION_SEND
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(12).toFloat()
-                        setColor(0xB3FFFFFF.toInt())
+                        cornerRadius = dp(24).toFloat()
+                        setColor(0xF2FFFFFF.toInt())
+                        setStroke(dp(1), 0x99FFFFFF.toInt())
                     }
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
                 }
                 fun sendInput() {
                     val text = input.text?.toString()?.trim().orEmpty()
@@ -474,6 +522,11 @@ class OperationOverlayService : Service() {
                 addView(input)
                 addView(LinearLayout(this@OperationOverlayService).apply {
                     orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
                     fun panelButton(label: String, action: () -> Unit) = Button(this@OperationOverlayService).apply {
                         text = label
                         textSize = 13f
@@ -499,6 +552,7 @@ class OperationOverlayService : Service() {
                     })
                     addView(panelButton("缩回") { showDot(this@OperationOverlayService) })
                 })
+                addView(glowOrb(::dp))
                 // Focus the input so the keyboard opens ready to type.
                 input.post {
                     input.requestFocus()
@@ -519,8 +573,13 @@ class OperationOverlayService : Service() {
             }
         }
 
+        val largePanel = mode == MODE_MINI || mode == MODE_VOICE
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            if (largePanel) {
+                resources.displayMetrics.widthPixels - dp(24)
+            } else {
+                WindowManager.LayoutParams.WRAP_CONTENT
+            },
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             if (mode == MODE_MINI) {
@@ -533,14 +592,14 @@ class OperationOverlayService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             val prefs = getSharedPreferences("operit_overlay", MODE_PRIVATE)
-            if (mode == MODE_VOICE) {
-                // Voice window sits near the top, clear of the dot spot.
+            if (largePanel) {
+                // Bixby-style sheet: 12dp margins, near the top.
                 x = dp(12)
-                y = dp(72)
+                y = dp(64)
             }
             // Clamp into the current screen (rotation/fold safe).
             val metrics = resources.displayMetrics
-            if (mode != MODE_VOICE) {
+            if (!largePanel) {
                 x = prefs.getInt("x", dp(12)).coerceIn(0, maxOf(0, metrics.widthPixels - dp(48)))
                 y = prefs.getInt("y", dp(120)).coerceIn(0, maxOf(0, metrics.heightPixels - dp(48)))
             }
@@ -592,7 +651,11 @@ class OperationOverlayService : Service() {
                         moved = true
                     }
                     val metrics = resources.displayMetrics
-                    params.x = (startX + dx).coerceIn(-view.width / 3, metrics.widthPixels - view.width * 2 / 3)
+                    if (mode == MODE_MINI || mode == MODE_VOICE) {
+                        params.x = dp(12)
+                    } else {
+                        params.x = (startX + dx).coerceIn(-view.width / 3, metrics.widthPixels - view.width * 2 / 3)
+                    }
                     params.y = (startY + dy).coerceIn(0, maxOf(0, metrics.heightPixels - view.height))
                     try {
                         wm.updateViewLayout(view, params)
@@ -624,7 +687,7 @@ class OperationOverlayService : Service() {
                             bringChatToFront()
                             hide(this@OperationOverlayService, bringFront = false)
                         }
-                    } else if (moved) {
+                    } else if (moved && mode != MODE_MINI && mode != MODE_VOICE) {
                         // Snap to nearest edge and remember position.
                         val width = resources.displayMetrics.widthPixels
                         params.x = if (params.x + view.width / 2 < width / 2) dp(8)
