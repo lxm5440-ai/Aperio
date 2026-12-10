@@ -664,10 +664,12 @@ class OperationOverlayService : Service() {
         }
         voiceActionButton?.text = if (phase == PHASE_SPEAKING) "打断" else "取消"
         if (phase == PHASE_DONE || phase == PHASE_ERROR) {
-            // Leave the reply/failure readable, then return to the dot.
+            // Done: switch to result mini-window (keep typing/speaking);
+            // error: leave readable, then return to the dot.
             val runnable = Runnable {
                 if (mode == MODE_VOICE && rootView != null) {
-                    if (dotEnabledInSettings(this)) showDot(this)
+                    if (phase == PHASE_DONE) showResult(this, lastStatus)
+                    else if (dotEnabledInSettings(this)) showDot(this)
                     else hide(this, bringFront = false)
                 }
             }
@@ -780,6 +782,17 @@ class OperationOverlayService : Service() {
 
         fun showMini(context: Context): Boolean =
             startMode(context, MODE_MINI, lastStatus)
+
+        /**
+         * Background task finished: pop the mini-window with the
+         * result so the user sees it without opening the app, and can
+         * keep typing / speaking right there (发送/说话 buttons).
+         */
+        fun showResult(context: Context, result: String): Boolean {
+            val text = result.trim().take(600)
+            lastStatus = if (text.isEmpty()) "✅ 已完成" else "✅ 已完成\n$text"
+            return startMode(context, MODE_MINI, lastStatus)
+        }
 
         /** Wake voice window with 在听 text; false without overlay permission. */
         fun showVoice(context: Context, status: String): Boolean =

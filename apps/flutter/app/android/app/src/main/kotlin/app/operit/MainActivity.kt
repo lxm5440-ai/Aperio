@@ -176,6 +176,14 @@ class MainActivity : FlutterActivity() {
                         OperationOverlayService.hideVoice(this)
                         result.success(true)
                     }
+                    "showResultOverlay" -> {
+                        // Background task done: result mini-window,
+                        // user can keep typing/speaking there.
+                        val text = call.argument<String>("text") ?: ""
+                        result.success(
+                            OperationOverlayService.showResult(this, text),
+                        )
+                    }
                     "wakeVoiceDone" -> {
                         // Exchange over: WakeWordService re-arms wake
                         // listening when background wake stays enabled.

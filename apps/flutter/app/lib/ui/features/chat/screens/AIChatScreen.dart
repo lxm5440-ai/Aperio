@@ -316,6 +316,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
 
   /// Whether the current turn started by voice and its reply should be spoken.
   bool _voiceReplyPending = false;
+  bool _overlayTaskPending = false;
 
   /// Only AI messages newer than this timestamp may be spoken as the reply.
   int _voiceReplyAfterTimestamp = 0;
@@ -2943,6 +2944,16 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     final chatId = _currentChatId;
     final text = cleanMessageContent(reply.displayText).trim();
+    if (_overlayTaskPending && !_voiceOverlayActive) {
+      _overlayTaskPending = false;
+      unawaited(
+        _assistantChannel
+            .invokeMethod<bool>('showResultOverlay', <String, Object>{
+              'text': text,
+            })
+            .catchError((Object _) => false),
+      );
+    }
     if (_voiceOverlayActive) {
       _voiceOverlayAwaitingReply = false;
       _voiceOverlayReplyText = text;
@@ -3061,6 +3072,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (trimmed.isEmpty || !mounted || widget.embedded) {
       return;
     }
+    _overlayTaskPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _messageController.text = trimmed;
