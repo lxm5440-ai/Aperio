@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360">
+<rect width="1200" height="360" rx="36" fill="#f7efe3"/>
+<circle cx="1050" cy="60" r="150" fill="#f3d9c8" opacity=".7"/><circle cx="90" cy="330" r="120" fill="#eef3ea"/>
+<text x="80" y="130" font-size="84" font-weight="800" fill="#3a2c20" font-family='PingFang SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif'>Aperio</text>
+<text x="84" y="195" font-size="36" fill="#7a5c42" font-family='PingFang SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif'>随身语音助手 · 随叫随到，后台办事，浮层汇报</text>
+<g font-size="24" fill="#3a2c20" font-family='PingFang SC,Microsoft YaHei,Noto Sans CJK SC,sans-serif'>
+<rect x="84" y="235" width="210" height="52" rx="26" fill="#f3d9c8"/><text x="120" y="270">🎙 小欧小欧</text>
+<rect x="320" y="235" width="210" height="52" rx="26" fill="#eef3ea"/><text x="356" y="270">⚙ 后台操作</text>
+<rect x="556" y="235" width="210" height="52" rx="26" fill="#f6ecf4"/><text x="592" y="270">💬 浮层结果</text>
+<rect x="792" y="235" width="230" height="52" rx="26" fill="#eef0f6"/><text x="828" y="270">🛡 仅 Shizuku</text></g>
+<circle cx="1020" cy="190" r="54" fill="#fff8ee" stroke="#d8bfa5" stroke-width="3"/>
+<text x="1020" y="208" font-size="52" text-anchor="middle">✨</text></svg>
