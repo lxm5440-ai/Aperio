@@ -9,3 +9,6 @@ pub mod SystemToolPrompts;
 
 #[path = "SystemToolPromptsInternal.rs"]
 pub mod SystemToolPromptsInternal;
+
+#[path = "CapabilityRegistry.rs"]
+pub mod CapabilityRegistry;

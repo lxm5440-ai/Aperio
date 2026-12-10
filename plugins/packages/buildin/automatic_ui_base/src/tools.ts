@@ -717,6 +717,13 @@ const UIAutomationTools = (() => {
             data: {
                 windowId: page.windowId, packageName: page.packageName, activityName: page.activityName,
                 scope: page.scope, truncated: page.truncated, summary: page.summary,
+                // Pass through native verification signals; dropping them
+                // hid the verification cap and empty-tree hint from the model.
+                verificationCap: (page as any).verificationCap,
+                treeEmptyHint: (page as any).treeEmptyHint,
+                textSummary: (page as any).textSummary,
+                verification: (page as any).verification,
+                pageChanged: (page as any).pageChanged,
                 coordinateNote: page.scope === 'window'
                     ? 'Tree bounds, screenshot pixels and input share window-local coordinates with (0,0) at the top left. Window-list bounds only locate the preview on the desktop. Desktop previews show the selected source without requiring foreground activation. Scroll clipped or offscreen elements into view and read again. Call focus_window without window_id to return to the main screen.'
                     : 'No window is selected. Tree bounds, input and screenshot use desktop coordinates. Supply window_id to select a window and use its local coordinates and screenshot. Scroll clipped or offscreen elements into view and read again.',
