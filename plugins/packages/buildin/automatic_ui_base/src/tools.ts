@@ -1011,6 +1011,31 @@ const UIAutomationTools = (() => {
         return attemptedPaths.filter((a) => !a.ok).map((a) => a.path);
     }
 
+    /**
+     * Opens a VIEW intent (deep link / web URL). Tools.System.intent is not
+     * declared in the v200 plugin types this package compiles against, so it
+     * is probed dynamically; when the host does not provide it, fall back to
+     * launching the target package (or the browser for web URLs) so the
+     * caller can continue with whole-sentence search in that app.
+     */
+    async function openViewIntent(uri: string, packageName?: string): Promise<unknown> {
+        const system = Tools.System as unknown as {
+            intent?: (options: { action: string; uri: string; package?: string; type: string }) => Promise<unknown>;
+        };
+        if (typeof system.intent === 'function') {
+            return system.intent({
+                action: 'android.intent.action.VIEW',
+                uri,
+                ...(packageName ? { package: packageName } : {}),
+                type: 'activity',
+            });
+        }
+        if (packageName) {
+            return Tools.System.startApp(packageName);
+        }
+        throw new Error('host does not provide System.intent for opening ' + uri);
+    }
+
     /** Geocodes a place name to WGS84 coordinates via OpenStreetMap Nominatim; null on any failure. */
     async function geocodePlace(name: string): Promise<{ lat: number; lon: number } | null> {
         try {
@@ -1128,12 +1153,7 @@ const UIAutomationTools = (() => {
             ].filter(Boolean).join('&');
             const deepLink = 'amapuri://route/plan/?' + query;
             try {
-                const result = await Tools.System.intent({
-                    action: 'android.intent.action.VIEW',
-                    uri: deepLink,
-                    package: 'com.autonavi.minimap',
-                    type: 'activity',
-                });
+                const result = await openViewIntent(deepLink, 'com.autonavi.minimap');
                 return {
                     success: true,
                     message: openApp
@@ -1148,17 +1168,23 @@ const UIAutomationTools = (() => {
                     + (originCoord ? originCoord.lon + ',' + originCoord.lat + ',' + encodeURIComponent(origin) : '')
                     + '&to=' + destCoord.lon + ',' + destCoord.lat + ',' + encodeURIComponent(destination)
                     + '&mode=' + webMode + '&coordinate=gps&callnative=0&src=Aperio';
-                const webResult = await Tools.System.intent({
-                    action: 'android.intent.action.VIEW',
-                    uri: webUrl,
-                    type: 'activity',
-                });
-                return {
-                    success: true,
-                    message: '高德深链失败（' + reason + '，可能未装高德），已改开高德网页版路线页：'
-                        + (origin || '当前位置') + ' → ' + destination + '。请明确告知用户走的是网页版。' + verifyHint,
-                    data: { attemptedPaths: recordAttempt('amap_web', true), failedPaths: failedPaths(), route: 'amap_web_fallback', webUrl, deepLinkError: reason, origin, destination, mode: webMode, intent: webResult },
-                };
+                try {
+                    const webResult = await openViewIntent(webUrl);
+                    return {
+                        success: true,
+                        message: '高德深链失败（' + reason + '，可能未装高德），已改开高德网页版路线页：'
+                            + (origin || '当前位置') + ' → ' + destination + '。请明确告知用户走的是网页版。' + verifyHint,
+                        data: { attemptedPaths: recordAttempt('amap_web', true), failedPaths: failedPaths(), route: 'amap_web_fallback', webUrl, deepLinkError: reason, origin, destination, mode: webMode, intent: webResult },
+                    };
+                } catch (webError: unknown) {
+                    const webReason = webError instanceof Error ? webError.message : String(webError);
+                    return {
+                        success: false,
+                        message: '高德深链与网页版都打开失败（' + reason + '；' + webReason + '）。改用整句搜索法：打开高德，整句输入「'
+                            + (origin || '当前位置') + '到' + destination + '」点第一条路线建议；仍失败才以 allowEstimate=true 兜底并标注替代。' + verifyHint,
+                        data: { attemptedPaths: recordAttempt('amap_web', false), failedPaths: failedPaths(), nextPath: 'full_sentence_search', route: 'amap_open_failed', webUrl, deepLinkError: reason, webError: webReason, origin, destination, mode: webMode },
+                    };
+                }
             }
         }
 
