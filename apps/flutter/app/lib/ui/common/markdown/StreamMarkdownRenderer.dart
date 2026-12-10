@@ -96,8 +96,8 @@ class StreamMarkdownRenderer extends StatefulWidget {
   State<StreamMarkdownRenderer> createState() => _StreamMarkdownRendererState();
 }
 
-const Duration markdownStreamRenderInterval = Duration(milliseconds: 200);
-const Duration _nodeFadeInDuration = Duration(milliseconds: 800);
+const Duration markdownStreamRenderInterval = Duration(milliseconds: 60);
+const Duration _nodeFadeInDuration = Duration(milliseconds: 250);
 
 class _StreamMarkdownRendererState extends State<StreamMarkdownRenderer> {
   StreamSubscription<Object>? _subscription;

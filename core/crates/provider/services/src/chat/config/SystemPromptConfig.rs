@@ -128,6 +128,8 @@ PACKAGE_SYSTEM_GUIDELINES_SECTION
 
 AVAILABLE_TOOLS_SECTION
 
+FIXED_GUIDELINES_SECTION
+
 ACTIVE_PACKAGES_SECTION
 
 WORKSPACE_GUIDELINES_SECTION"#;
@@ -139,6 +141,8 @@ TOOL_USAGE_GUIDELINES_SECTION
 PACKAGE_SYSTEM_GUIDELINES_SECTION
 
 AVAILABLE_TOOLS_SECTION
+
+FIXED_GUIDELINES_SECTION
 
 ACTIVE_PACKAGES_SECTION
 
@@ -422,18 +426,20 @@ impl SystemPromptConfig {
                 .replace("AVAILABLE_TOOLS_SECTION", "")
                 .replace(&workspace_guidelines, "");
         }
-        if options.enable_tools {
-            prompt.push_str("\n\n");
-            prompt.push_str(if options.use_english {
-                DEVICE_OPERATION_GUIDELINES_EN
-            } else {
-                DEVICE_OPERATION_GUIDELINES_CN
-            });
-            prompt.push_str("\n\n");
-            prompt.push_str(getAttachmentGuidelines(options.use_english));
-            prompt.push_str("\n\n");
-            prompt.push_str(&getFileSyncGuidelines(options.use_english, options.workspace_path.as_deref().is_some_and(|path| !path.trim().is_empty())));
-        }
+        // Fixed guidelines sit inside the stable prefix, before the
+        // variable active-packages/workspace sections, so a workspace
+        // change no longer invalidates ~3.4k chars of fixed text in
+        // the provider prompt cache. Dynamic identity/app-access/
+        // memory sections stay appended last.
+        let fixed_guidelines = if options.enable_tools {
+            format!(
+                "{}\n\n{}\n\n{}",
+                if options.use_english { DEVICE_OPERATION_GUIDELINES_EN } else { DEVICE_OPERATION_GUIDELINES_CN },
+                getAttachmentGuidelines(options.use_english),
+                getFileSyncGuidelines(options.use_english, options.workspace_path.as_deref().is_some_and(|path| !path.trim().is_empty())),
+            )
+        } else { String::new() };
+        prompt = prompt.replace("FIXED_GUIDELINES_SECTION", &fixed_guidelines);
 
         if let Some(identity_section) =
             assistant_identity_section(options.use_english, &options.app_files_path)
