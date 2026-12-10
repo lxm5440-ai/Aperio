@@ -45,16 +45,104 @@ class InstalledAppEntry {
 ///   behavior is unchanged until the user blocks something.
 /// - [restrictToSelected] on: only [allowedApps] may be opened/operated;
 ///   anything else must be refused with a pointer back to Settings.
+/// A preset direct-access route for a well-known app: deep link / URL
+/// scheme first, Shizuku UI reading+clicking only when no direct route
+/// exists or it fails. Shown in 应用接入 so the user can view/switch
+/// each one; the model receives the enabled routes in its prompt and
+/// does not have to discover schemes by trial.
+class DirectAccessRoute {
+  const DirectAccessRoute({
+    required this.packageName,
+    required this.label,
+    required this.scheme,
+    required this.description,
+  });
+
+  final String packageName;
+  final String label;
+
+  /// URL scheme / deep-link template ({query} = URL-encoded keywords).
+  final String scheme;
+  final String description;
+}
+
+/// Preset direct routes for common apps (schemes are the apps' public
+/// entry schemes; parameterised templates only where the format is
+/// well established, e.g. Amap route planning via open_map_route).
+const directAccessPresets = <DirectAccessRoute>[
+  DirectAccessRoute(
+    packageName: 'com.autonavi.minimap',
+    label: '高德地图',
+    scheme: 'amapuri://route/plan/?dlat={lat}&dlon={lon}&dname={query}&dev=1&t=0',
+    description: '路线/导航直达（查路线优先用 open_map_route 工具）',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.baidu.BaiduMap',
+    label: '百度地图',
+    scheme: 'baidumap://map/direction?destination={query}&mode=driving',
+    description: '路线直达',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.taobao.taobao',
+    label: '淘宝',
+    scheme: 'taobao://s.taobao.com?q={query}',
+    description: '商品搜索直达',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.jingdong.app.mall',
+    label: '京东',
+    scheme: 'openapp.jdmobile://virtual?params={query}',
+    description: '打开京东直达入口',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.sankuai.meituan',
+    label: '美团',
+    scheme: 'imeituan://www.meituan.com/search?q={query}',
+    description: '外卖/团购搜索直达',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.netease.cloudmusic',
+    label: '网易云音乐',
+    scheme: 'orpheus://',
+    description: '打开网易云音乐',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.tencent.qqmusic',
+    label: 'QQ音乐',
+    scheme: 'qqmusic://',
+    description: '打开 QQ 音乐',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.tencent.mm',
+    label: '微信',
+    scheme: 'weixin://',
+    description: '打开微信',
+  ),
+  DirectAccessRoute(
+    packageName: 'com.eg.android.AlipayGphone',
+    label: '支付宝',
+    scheme: 'alipays://platformapi/startapp',
+    description: '打开支付宝（付款类仍需用户确认）',
+  ),
+];
+
 class AppAccessConfig {
   const AppAccessConfig({
     this.restrictToSelected = false,
     this.allowedApps = const <InstalledAppEntry>[],
     this.deniedApps = const <InstalledAppEntry>[],
+    this.directAccessDisabled = const <String>[],
   });
 
   final bool restrictToSelected;
   final List<InstalledAppEntry> allowedApps;
   final List<InstalledAppEntry> deniedApps;
+
+  /// Package names whose preset direct route the user switched off.
+  final List<String> directAccessDisabled;
+
+  bool directAccessEnabled(String packageName) =>
+      !directAccessDisabled.contains(packageName);
 
   bool isAllowed(String packageName) {
     if (restrictToSelected) {
@@ -67,11 +155,13 @@ class AppAccessConfig {
     bool? restrictToSelected,
     List<InstalledAppEntry>? allowedApps,
     List<InstalledAppEntry>? deniedApps,
+    List<String>? directAccessDisabled,
   }) {
     return AppAccessConfig(
       restrictToSelected: restrictToSelected ?? this.restrictToSelected,
       allowedApps: allowedApps ?? this.allowedApps,
       deniedApps: deniedApps ?? this.deniedApps,
+      directAccessDisabled: directAccessDisabled ?? this.directAccessDisabled,
     );
   }
 
@@ -79,6 +169,19 @@ class AppAccessConfig {
     'restrictToSelected': restrictToSelected,
     'allowedApps': allowedApps.map((app) => app.toJson()).toList(),
     'deniedApps': deniedApps.map((app) => app.toJson()).toList(),
+    'directAccessDisabled': directAccessDisabled,
+    // Enabled preset routes, mirrored for the Rust core prompt.
+    'directAccessRoutes': directAccessPresets
+        .where((route) => directAccessEnabled(route.packageName))
+        .map(
+          (route) => <String, dynamic>{
+            'packageName': route.packageName,
+            'label': route.label,
+            'scheme': route.scheme,
+            'description': route.description,
+          },
+        )
+        .toList(),
   };
 
   static List<InstalledAppEntry> _parseList(Object? raw) {
@@ -97,6 +200,9 @@ class AppAccessConfig {
       restrictToSelected: json['restrictToSelected'] as bool? ?? false,
       allowedApps: _parseList(json['allowedApps']),
       deniedApps: _parseList(json['deniedApps']),
+      directAccessDisabled: (json['directAccessDisabled'] as List? ?? const [])
+          .map((item) => item.toString())
+          .toList(growable: false),
     );
   }
 }

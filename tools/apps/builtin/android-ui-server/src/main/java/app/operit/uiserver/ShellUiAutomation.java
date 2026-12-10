@@ -37,10 +37,11 @@ import org.json.JSONObject;
 final class ShellUiAutomation implements AutoCloseable {
     private final Context context;
     private final DisplayInput input;
-    private final HandlerThread callbacks = new HandlerThread("operit-ui-events");
+    private HandlerThread callbacks;
     private final Map<Integer, Long> heldKeys = new LinkedHashMap<>();
     private UiAutomation automation;
     private Exception semanticFailure;
+    private long semanticFailureAtMs;
     private volatile boolean stopping;
     private final Map<String, VideoSource> videoSources = new LinkedHashMap<>();
     private int pointerDisplay, pointerButtons;
@@ -54,41 +55,64 @@ final class ShellUiAutomation implements AutoCloseable {
         this.input = input;
     }
 
-    /** Connects off the main Looper while preserving the user's existing accessibility services. */
+    /**
+     * Connects off the main Looper while preserving the user's existing
+     * accessibility services. This shell-identity UiAutomation connection
+     * is the single-channel (Shizuku) screen reader: it returns the same
+     * node tree an accessibility service would, without accessibility
+     * being enabled and without uiautomator dump. A failed connect is
+     * retried up to 3 times with a fresh callback thread and is never
+     * cached permanently: after a 10s cooldown the next read retries, so
+     * a transient Samsung/framework hiccup cannot blind the assistant
+     * until the server restarts.
+     */
     private synchronized UiAutomation semantic() throws Exception {
         if (stopping) throw new IllegalStateException("Android UI server is stopping");
         if (automation != null) return automation;
-        if (semanticFailure != null) throw new IllegalStateException("The shell UI connection failed; restart the UI server", semanticFailure);
-        UiAutomation created = null;
-        try {
-            callbacks.start();
-            Class<?> connectionType = Class.forName("android.app.IUiAutomationConnection");
-            Object connection = Class.forName("android.app.UiAutomationConnection").getConstructor().newInstance();
-            created = (UiAutomation) UiAutomation.class
-                    .getConstructor(Looper.class, connectionType).newInstance(callbacks.getLooper(), connection);
-            UiAutomation.class.getMethod("connect", int.class).invoke(created,
-                    UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-            AccessibilityServiceInfo info = created.getServiceInfo();
-            info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
-                    | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-                    | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
-            CountDownLatch windowsReady = new CountDownLatch(1);
-            created.setOnAccessibilityEventListener(event -> {
-                if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) windowsReady.countDown();
-            });
-            try {
-                created.setServiceInfo(info);
-                // Window snapshots can already be available without a new TYPE_WINDOWS_CHANGED event.
-                if (!hasWindows(created)) windowsReady.await(5, TimeUnit.SECONDS);
-            } finally { created.setOnAccessibilityEventListener(null); }
-            automation = created;
-            return created;
-        } catch (Exception error) {
-            semanticFailure = error;
-            if (created != null) try { destroy(created); } catch (Exception cleanup) { error.addSuppressed(cleanup); }
-            callbacks.quitSafely();
-            throw error;
+        if (semanticFailure != null
+                && System.currentTimeMillis() - semanticFailureAtMs < 10_000) {
+            throw new IllegalStateException(
+                "Shizuku 界面连接刚失败，稍后自动重试", semanticFailure);
         }
+        Exception lastError = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            UiAutomation created = null;
+            HandlerThread thread = new HandlerThread("operit-ui-events");
+            try {
+                thread.start();
+                Class<?> connectionType = Class.forName("android.app.IUiAutomationConnection");
+                Object connection = Class.forName("android.app.UiAutomationConnection").getConstructor().newInstance();
+                created = (UiAutomation) UiAutomation.class
+                        .getConstructor(Looper.class, connectionType).newInstance(thread.getLooper(), connection);
+                UiAutomation.class.getMethod("connect", int.class).invoke(created,
+                        UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+                AccessibilityServiceInfo info = created.getServiceInfo();
+                info.flags |= AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                        | AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                        | AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+                CountDownLatch windowsReady = new CountDownLatch(1);
+                created.setOnAccessibilityEventListener(event -> {
+                    if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) windowsReady.countDown();
+                });
+                try {
+                    created.setServiceInfo(info);
+                    // Window snapshots can already be available without a new TYPE_WINDOWS_CHANGED event.
+                    if (!hasWindows(created)) windowsReady.await(5, TimeUnit.SECONDS);
+                } finally { created.setOnAccessibilityEventListener(null); }
+                callbacks = thread;
+                automation = created;
+                semanticFailure = null;
+                return created;
+            } catch (Exception error) {
+                lastError = error;
+                if (created != null) try { destroy(created); } catch (Exception cleanup) { error.addSuppressed(cleanup); }
+                thread.quitSafely();
+                if (attempt < 3) Thread.sleep(500L * attempt);
+            }
+        }
+        semanticFailure = lastError;
+        semanticFailureAtMs = System.currentTimeMillis();
+        throw lastError;
     }
 
     /** Checks the actual initial snapshot and releases every temporary framework window handle. */
@@ -326,6 +350,18 @@ final class ShellUiAutomation implements AutoCloseable {
                         : candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION);
                 if (matches && (selected == null || candidate.getLayer() > selected.getLayer())) selected = candidate;
             }
+            if (selected == null && id == null) {
+                // Some OEM builds report no isActive window; fall back to
+                // the top application window on the display instead of
+                // failing the read (single-channel Shizuku must see).
+                for (AccessibilityWindowInfo candidate : windows) {
+                    if (candidate.getDisplayId() == display
+                            && candidate.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                            && (selected == null || candidate.getLayer() > selected.getLayer())) {
+                        selected = candidate;
+                    }
+                }
+            }
             if (selected == null) throw new IllegalStateException("The selected Android window is unavailable; refresh list_windows");
             return new Target(selected, id != null);
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
@@ -341,6 +377,10 @@ final class ShellUiAutomation implements AutoCloseable {
                 if (root == null) throw new IllegalStateException("The selected Android window has no UI tree");
                 return root;
             }
+            // Window list can lag behind the active window on some OEM
+            // builds; the active-window root is the same tree.
+            AccessibilityNodeInfo active = semantic().getRootInActiveWindow();
+            if (active != null) return active;
             throw new IllegalStateException("The selected Android window has closed");
         } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
     }
@@ -732,7 +772,7 @@ final class ShellUiAutomation implements AutoCloseable {
     @Override public void close() throws Exception {
         stopping = true;
         try { releaseInput(); }
-        finally { try { if (automation != null) destroy(automation); } finally { callbacks.quitSafely(); } }
+        finally { try { if (automation != null) destroy(automation); } finally { if (callbacks != null) callbacks.quitSafely(); } }
     }
 
     /** Disconnects the hidden shell connection without depending on non-SDK compile stubs. */

@@ -115,29 +115,34 @@ const DEVICE_OPERATION_GUIDELINES_EN: &str = r#"DEVICE OPERATION RULES (importan
 - Context economy: as conversations grow, compress finished work into short conclusions instead of carrying full history and raw tool output forward.
 - Voice-assistant style: the user often speaks by voice and replies are read aloud. Answer for listening: conclusion first, one or two sentences, minimal lists/tables/code/symbols, natural numbers and times. For long content, speak a short summary and say the details are in the chat. Be as crisp as Siri, no filler openings."#;
 
+// Prompt-cache layout: fixed text first (identity/rules/tool usage),
+// variable text last (active packages, workspace paths; assistant
+// identity and app-access sections are appended after this template).
+// Keeping the stable prefix byte-identical across turns is what lets
+// provider prompt caches hit instead of re-billing the whole prompt.
 pub const SYSTEM_PROMPT_TEMPLATE: &str = r#"BEGIN_SELF_INTRODUCTION_SECTION
-
-WORKSPACE_GUIDELINES_SECTION
 
 TOOL_USAGE_GUIDELINES_SECTION
 
 PACKAGE_SYSTEM_GUIDELINES_SECTION
 
+AVAILABLE_TOOLS_SECTION
+
 ACTIVE_PACKAGES_SECTION
 
-AVAILABLE_TOOLS_SECTION"#;
+WORKSPACE_GUIDELINES_SECTION"#;
 
 pub const SYSTEM_PROMPT_TEMPLATE_CN: &str = r#"BEGIN_SELF_INTRODUCTION_SECTION
 
-WORKSPACE_GUIDELINES_SECTION
-
 TOOL_USAGE_GUIDELINES_SECTION
 
 PACKAGE_SYSTEM_GUIDELINES_SECTION
 
+AVAILABLE_TOOLS_SECTION
+
 ACTIVE_PACKAGES_SECTION
 
-AVAILABLE_TOOLS_SECTION"#;
+WORKSPACE_GUIDELINES_SECTION"#;
 
 pub const SUBTASK_AGENT_PROMPT_TEMPLATE: &str = r#"BEHAVIOR GUIDELINES:
 - You are a subtask-focused AI agent. Your only goal is to complete the assigned task efficiently and accurately.
@@ -275,12 +280,16 @@ impl SystemPromptConfig {
 
         if has_packages {
             packages_section.push_str("Available packages:\n");
-            for package in options
+            // Sorted by name: package order must not churn between turns
+            // or the prompt-cache prefix changes with it.
+            let mut sorted_packages: Vec<_> = options
                 .enabled_packages
                 .iter()
                 .chain(options.mcp_servers.iter())
                 .chain(options.skill_packages.iter())
-            {
+                .collect();
+            sorted_packages.sort_by(|a, b| a.name.cmp(&b.name));
+            for package in sorted_packages {
                 if package.description.is_empty() {
                     packages_section.push_str(&format!("- {}\n", package.name));
                 } else {
@@ -716,7 +725,43 @@ fn app_access_section(use_english: bool, app_files_path: &str) -> Option<String>
     };
     let allowed = parse_apps("allowedApps");
     let denied = parse_apps("deniedApps");
-    if !restrict && denied.is_empty() && allowed.is_empty() {
+    // Preset direct routes (deep link first, Shizuku UI second), mirrored
+    // by the Flutter app-access page; only for apps the user allowed.
+    let denied_packages: Vec<String> = value
+        .get("deniedApps")
+        .and_then(Value::as_array)
+        .map(|apps| {
+            apps.iter()
+                .filter_map(|app| {
+                    app.get("packageName").and_then(Value::as_str).map(str::to_string)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let direct_routes: Vec<String> = value
+        .get("directAccessRoutes")
+        .and_then(Value::as_array)
+        .map(|routes| {
+            routes
+                .iter()
+                .filter_map(|route| {
+                    let package = route.get("packageName").and_then(Value::as_str)?;
+                    if denied_packages.iter().any(|item| item == package) {
+                        return None;
+                    }
+                    let label = route.get("label").and_then(Value::as_str).unwrap_or(package);
+                    let scheme = route.get("scheme").and_then(Value::as_str)?;
+                    let description = route
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    Some(format!("{label}: {scheme} ({description})"))
+                })
+                .take(30)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !restrict && denied.is_empty() && allowed.is_empty() && direct_routes.is_empty() {
         return None;
     }
 
@@ -746,6 +791,12 @@ fn app_access_section(use_english: bool, app_files_path: &str) -> Option<String>
                 denied.join(", ")
             ));
         }
+        if !direct_routes.is_empty() {
+            lines.push(format!(
+                "- Direct routes first (deep link/URL scheme), Shizuku UI reading+clicking only when no direct route exists or it fails: {}.",
+                direct_routes.join("; ")
+            ));
+        }
     } else {
         lines.push("应用接入（用户在设置「应用接入」里亲自选择）：".to_string());
         if restrict {
@@ -769,6 +820,12 @@ fn app_access_section(use_english: bool, app_files_path: &str) -> Option<String>
             lines.push(format!(
                 "- 这些应用被用户关掉了，绝不要打开或操作：{}。被要求时说明可在设置 → 全局行为设置 → 应用接入里重新开启。",
                 denied.join("、")
+            ));
+        }
+        if !direct_routes.is_empty() {
+            lines.push(format!(
+                "- 直达优先：先用深链/URL scheme 直达，没有直达方式或直达失败才用 Shizuku 读界面点击：{}。",
+                direct_routes.join("；")
             ));
         }
     }

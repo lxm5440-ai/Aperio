@@ -261,6 +261,39 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
             ),
           ],
         ),
+        const SizedBox(height: 8),
+        const Text(
+          '直达方式（优先深链直达，没有再用 Shizuku 读界面点击）',
+          style: TextStyle(fontWeight: FontWeight.w600),
+        ),
+        Text(
+          '预置常见应用的直达链接，可逐个开关；关掉后该应用只走界面操作。',
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
+        for (final route in directAccessPresets)
+          if (_apps.any((app) => app.packageName == route.packageName))
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              visualDensity: VisualDensity.compact,
+              title: Text('${route.label} · ${route.description}'),
+              subtitle: Text(
+                route.scheme,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              value: _config.directAccessEnabled(route.packageName),
+              onChanged: (value) {
+                final next = _config.directAccessDisabled
+                    .where((item) => item != route.packageName)
+                    .toList();
+                if (!value) next.add(route.packageName);
+                unawaited(
+                  _save(_config.copyWith(directAccessDisabled: next)),
+                );
+              },
+            ),
+        const SizedBox(height: 8),
         TextField(
           controller: _searchController,
           onChanged: (_) => setState(() {}),

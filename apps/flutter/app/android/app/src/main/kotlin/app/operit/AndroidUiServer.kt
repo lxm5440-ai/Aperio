@@ -58,6 +58,12 @@ internal class AndroidUiServer(private val context: Context) {
     private var repeatSignature: String? = null
     private var repeatScreenHash = 0
     private var repeatCount = 0
+    // Verification cap: consecutive get_page_info reads of an unchanged
+    // screen with no input in between. After 3, the reply carries a hard
+    // stop-and-report instruction instead of letting the model re-read
+    // forever; any input operation resets the counter.
+    private var verifyReadHash = 0
+    private var verifyReadCount = 0
 
     /** Selects the already-authorized platform capability without requesting permissions. */
     fun isAuthorized(): Boolean = Build.VERSION.SDK_INT >= 30 && (liveServer() != null ||
@@ -245,7 +251,28 @@ internal class AndroidUiServer(private val context: Context) {
             if (operation == "get_page_info") {
                 injectAutomationHints(response)
                 addTextSummary(response)
+                val hash = screenHash(response)
+                val reads = synchronized(this) {
+                    if (hash == verifyReadHash) verifyReadCount += 1
+                    else { verifyReadHash = hash; verifyReadCount = 1 }
+                    verifyReadCount
+                }
+                if (reads >= 3) {
+                    response.put(
+                        "verificationCap",
+                        "验证已达上限：同一界面已连续读取${reads}次且无变化。不要再读屏重试；" +
+                            "结果已确认就汇报结果，未确认就浮层汇报失败原因和卡点，等用户决定。",
+                    )
+                }
+                if (pageTexts(response).size < 3) {
+                    response.put(
+                        "treeEmptyHint",
+                        "控件树几乎为空（该页面可能不暴露节点）：改用 capture_screenshot 截图识别文字与坐标再操作，" +
+                            "不要凭空点击；截图也读不到就如实汇报，不要瞎操作。",
+                    )
+                }
             }
+            if (isInput) synchronized(this) { verifyReadCount = 0; verifyReadHash = 0 }
             if (isInput) {
                 addVerification(response, beforePage, request)
                 writeCheckpoint(request, signature, beforePage, response)
