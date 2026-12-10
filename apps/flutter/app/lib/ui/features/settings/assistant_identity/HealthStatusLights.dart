@@ -60,6 +60,9 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
   _LightState _autoStart = _LightState.unknown;
   _LightState _shizuku = _LightState.unknown;
   _LightState _overlay = _LightState.unknown;
+  _LightState _accessibility = _LightState.unknown;
+  String? _deviceLine;
+  Map<String, String> _details = const <String, String>{};
   bool _checking = false;
 
   @override
@@ -141,6 +144,33 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
       'isAutoStartEnabled',
       'getAutoStartEnabled',
     ]);
+    final accessibility = fromSnapshot('accessibility');
+    // Device recognition (AndroidDeviceProfile): brand/model/Android
+    // version/ROM skin/form factor, shown so the user can confirm the
+    // adaptation matches this phone; unknown skin says generic.
+    String? deviceLine;
+    final device = snapshot?['device'];
+    if (device is Map) {
+      deviceLine =
+          '已识别设备：${device['brand'] ?? ''} ${device['model'] ?? ''}'
+          ' · Android ${device['androidVersion'] ?? ''}'
+          ' · ${device['skinLabel'] ?? '通用 Android'}'
+          ' · ${device['formFactor'] ?? ''}'
+          '（${device['screenWidthDp'] ?? '?'}×${device['screenHeightDp'] ?? '?'}dp）';
+    }
+    final details = <String, String>{};
+    for (final key in <String>[
+      'batteryWhitelist',
+      'autostart',
+      'overlay',
+      'shizuku',
+      'accessibility',
+    ]) {
+      final entry = snapshot?[key];
+      if (entry is Map && entry['detail'] is String) {
+        details[key] = entry['detail'] as String;
+      }
+    }
     _checking = false;
     if (!mounted) return;
     setState(() {
@@ -148,15 +178,41 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
       _overlay = _stateOf(overlay);
       _shizuku = _stateOf(shizuku);
       _autoStart = _stateOf(autoStart);
+      _accessibility = _stateOf(accessibility);
+      _deviceLine = deviceLine;
+      _details = details;
     });
   }
 
   Future<void> _open(String method, String fallbackHint) async {
     var opened = false;
-    try {
-      opened = await _channel.invokeMethod<bool>(method) ?? false;
-    } catch (_) {
-      opened = false;
+    // Per-skin settings page first (AndroidDeviceProfile via
+    // openStatusLightSetting), legacy generic method as fallback.
+    const keyOf = <String, String>{
+      'openBatterySettings': 'batteryWhitelist',
+      'openAutoStartSettings': 'autostart',
+      'openOverlaySettings': 'overlay',
+      'openShizukuApp': 'shizuku',
+      'openAccessibilitySettings': 'accessibility',
+    };
+    final key = keyOf[method];
+    if (key != null) {
+      try {
+        opened =
+            await _channel.invokeMethod<bool>('openStatusLightSetting', {
+              'key': key,
+            }) ??
+            false;
+      } catch (_) {
+        opened = false;
+      }
+    }
+    if (!opened) {
+      try {
+        opened = await _channel.invokeMethod<bool>(method) ?? false;
+      } catch (_) {
+        opened = false;
+      }
     }
     if (!mounted) return;
     if (!opened) {
@@ -179,7 +235,7 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
       _Light(
         label: '电池白名单',
         state: _battery,
-        hint: _hint(_battery, '点开查看电池设置'),
+        hint: _details['batteryWhitelist'] ?? _hint(_battery, '点开查看电池设置'),
         onTap: () => unawaited(
           _open('openBatterySettings', '打不开电池设置，请到系统设置里把本应用电池设为不受限制'),
         ),
@@ -187,9 +243,9 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
       _Light(
         label: '自启动后台',
         state: _autoStart,
-        hint: _hint(_autoStart, '系统不提供检测，点开去后台设置确认'),
+        hint: _details['autostart'] ?? _hint(_autoStart, '系统不提供检测，点开去后台设置确认'),
         onTap: () => unawaited(
-          _open('openBatterySettings', '打不开后台设置，请到系统设置里确认自启动/后台运行'),
+          _open('openAutoStartSettings', '打不开后台设置，请到系统设置里确认自启动/后台运行'),
         ),
       ),
       _Light(
@@ -201,9 +257,17 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
         ),
       ),
       _Light(
+        label: '无障碍(可选)',
+        state: _accessibility,
+        hint: _details['accessibility'] ?? '默认不用，仅 Shizuku；需要时点开开启',
+        onTap: () => unawaited(
+          _open('openAccessibilitySettings', '打不开无障碍设置，请到系统设置→无障碍里开启'),
+        ),
+      ),
+      _Light(
         label: '悬浮窗权限',
         state: _overlay,
-        hint: _hint(_overlay, '点开悬浮窗权限设置确认'),
+        hint: _details['overlay'] ?? _hint(_overlay, '点开悬浮窗权限设置确认'),
         onTap: () => unawaited(
           _open('openOverlaySettings', '打不开悬浮窗设置，请到系统设置里允许显示在其他应用上层'),
         ),
@@ -212,6 +276,17 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
+        if (_deviceLine != null) ...<Widget>[
+          Text(
+            _deviceLine!,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
         Wrap(
           spacing: 8,
           runSpacing: 8,

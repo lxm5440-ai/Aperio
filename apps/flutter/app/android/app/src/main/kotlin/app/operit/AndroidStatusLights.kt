@@ -10,8 +10,8 @@ import android.provider.Settings
  * Native side of the Dart status lights （状态灯自检）: battery
  * whitelist, autostart/background limits, overlay permission and
  * Shizuku authorization, each with a jump-to-settings intent.
- * Samsung One UI pages are tried first where they exist, generic
- * Android settings are the fallback. Statuses are honest strings:
+ * Per-skin pages come from AndroidDeviceProfile (Samsung/Xiaomi/
+ * Huawei/OPPO/vivo/...), generic Android settings are the fallback. Statuses are honest strings:
  * "granted" / "missing" / "unavailable" / "unknown" — autostart has
  * no readable API on Samsung (it lives in the per-app battery page:
  * 不受限制 / 永不休眠）, so it reports "unknown" rather than faking a
@@ -22,9 +22,17 @@ internal object AndroidStatusLights {
     const val KEY_AUTOSTART = "autostart"
     const val KEY_OVERLAY = "overlay"
     const val KEY_SHIZUKU = "shizuku"
+    const val KEY_ACCESSIBILITY = "accessibility"
 
-    private fun isSamsung(): Boolean =
-        Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+    /** Whether any accessibility service of this app is enabled. */
+    private fun accessibilityEnabled(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ).orEmpty()
+        // Companion service may live in its own package; match ours.
+        return enabled.split(':').any { it.contains("operit", ignoreCase = true) }
+    }
 
     /** Channel-safe nested map for Dart: key -> {status, detail}. */
     fun status(context: Context): Map<String, Any?> {
@@ -35,6 +43,7 @@ internal object AndroidStatusLights {
         }
         return mapOf(
             "manufacturer" to Build.MANUFACTURER,
+            "device" to AndroidDeviceProfile.summary(context),
             "voiceSessionState" to WakeWordService.voiceSessionState.name,
             KEY_BATTERY to mapOf(
                 "status" to if (isIgnoringBatteryOptimizations(context)) {
@@ -42,21 +51,13 @@ internal object AndroidStatusLights {
                 } else {
                     "missing"
                 },
-                "detail" to if (isSamsung()) {
-                    "三星：电池页选「不受限制」，并把应用加入「永不休眠」"
-                } else {
-                    "允许忽略电池优化，后台唤醒才不会被杀"
-                },
+                "detail" to AndroidDeviceProfile.guidance("battery"),
             ),
             KEY_AUTOSTART to mapOf(
                 // No public API reads One UI background limits; the
                 // user confirms on the battery page we jump to.
                 "status" to "unknown",
-                "detail" to if (isSamsung()) {
-                    "三星无自启动开关：在电池页确认「不受限制/永不休眠」即等效放行"
-                } else {
-                    "系统无统一自启动状态接口，请在应用详情里确认后台权限"
-                },
+                "detail" to AndroidDeviceProfile.guidance("autostart"),
             ),
             KEY_OVERLAY to mapOf(
                 "status" to if (Settings.canDrawOverlays(context)) {
@@ -64,7 +65,7 @@ internal object AndroidStatusLights {
                 } else {
                     "missing"
                 },
-                "detail" to "悬浮窗权限决定唤醒后能否停留在语音小窗",
+                "detail" to AndroidDeviceProfile.guidance("overlay"),
             ),
             KEY_SHIZUKU to mapOf(
                 "status" to when (shizuku) {
@@ -79,6 +80,16 @@ internal object AndroidStatusLights {
                         "Shizuku 未运行（或未安装），点开后按引导启动/配对"
                 },
             ),
+            KEY_ACCESSIBILITY to mapOf(
+                // Optional channel: off is the expected default
+                // (Shizuku-only), so report unknown rather than bad.
+                "status" to if (accessibilityEnabled(context)) {
+                    "granted"
+                } else {
+                    "unknown"
+                },
+                "detail" to AndroidDeviceProfile.guidance("accessibility"),
+            ),
         )
     }
 
@@ -89,22 +100,13 @@ internal object AndroidStatusLights {
      */
     fun openSetting(context: Context, key: String): Boolean {
         val candidates: List<Intent?> = when (key) {
-            KEY_BATTERY -> batteryWhitelistIntents(context)
-            KEY_AUTOSTART -> listOf(
-                // One UI: per-app battery page holds 不受限制/永不休眠.
-                appBatteryUsageIntent(context),
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", context.packageName, null),
-                ),
-            )
-            KEY_OVERLAY -> listOf(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}"),
-                ),
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
-            )
+            // Per-skin pages first, generic Android fallback inside
+            // AndroidDeviceProfile (unknown skin = generic only).
+            KEY_BATTERY -> AndroidDeviceProfile.settingIntents(context, "battery")
+            KEY_AUTOSTART -> AndroidDeviceProfile.settingIntents(context, "autostart")
+            KEY_OVERLAY -> AndroidDeviceProfile.settingIntents(context, "overlay")
+            KEY_ACCESSIBILITY ->
+                AndroidDeviceProfile.settingIntents(context, "accessibility")
             KEY_SHIZUKU -> listOf(
                 context.packageManager
                     .getLaunchIntentForPackage("moe.shizuku.privileged.api"),
