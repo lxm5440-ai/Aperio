@@ -115,7 +115,9 @@ class WakeWordService : Service() {
             isDaemon = true
             start()
         }
-        return START_NOT_STICKY
+        // Sticky: if the system kills us under memory pressure while
+        // background wake is enabled, restart and re-arm listening.
+        return START_STICKY
     }
 
     /** Re-arms wake listening after a voice session, if still enabled. */
@@ -243,6 +245,11 @@ class WakeWordService : Service() {
             val samplesBuffer = FloatArray(SAMPLE_RATE / 10)
             var rebuilt = false
             var badReadSinceMs = 0L
+            // Energy VAD gate: silent frames never reach the KWS model
+            // (battery), and the last ~1s of audio is kept in a ring
+            // pre-buffer so speech right after the wake word is not lost.
+            val preBuffer = ArrayDeque<ShortArray>()
+            var noiseFloor = 120.0
             while (listening) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (read <= 0) {
@@ -267,6 +274,15 @@ class WakeWordService : Service() {
                     continue
                 }
                 badReadSinceMs = 0L
+                preBuffer.addLast(buffer.copyOf(read))
+                while (preBuffer.size > 10) preBuffer.removeFirst()
+                var sumSq = 0.0
+                for (i in 0 until read) { val v = buffer[i].toDouble(); sumSq += v * v }
+                val rms = kotlin.math.sqrt(sumSq / read.coerceAtLeast(1))
+                if (rms < noiseFloor * 2.2) {
+                    noiseFloor = noiseFloor * 0.98 + rms * 0.02
+                    continue
+                }
                 // While TTS is speaking, drop samples instead of decoding
                 // so the assistant never wakes itself with its own voice.
                 if (ttsSpeaking) continue
@@ -285,6 +301,15 @@ class WakeWordService : Service() {
                         val now = System.currentTimeMillis()
                         if (now - lastWakeHitAtMs < 1_500) continue
                         lastWakeHitAtMs = now
+                        VoiceTiming.mark(this@WakeWordService, "wake")
+                        try {
+                            val out = java.io.File(filesDir, "wake_prebuffer.pcm")
+                            out.outputStream().use { os ->
+                                for (chunk in preBuffer) for (v in chunk) {
+                                    os.write(v.toInt() and 0xff); os.write((v.toInt() shr 8) and 0xff)
+                                }
+                            }
+                        } catch (_: Exception) {}
                         onWakeHit()
                         return
                     }
