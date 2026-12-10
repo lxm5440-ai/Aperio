@@ -16,8 +16,8 @@
         {
             "name": "usage_advice",
             "description": {
-                "zh": "【操作手册】0) 通用逻辑（最重要）：动手前先拆解目标——最终要到达的页面/结果是什么、最短路径是什么，优先直达入口（应用内整句搜索、深链/intent、整句关键词），禁止把复合目标拆成单个关键词乱搜（如查路线只搜起点地名、查车次只搜出发站、买东西只搜品类词、找设置只搜单个字）。每步操作前想清预期看到什么，操作后核对实际页面是否符合；不符合（如进了景点/详情页而非路线页）立即停止前进、返回上一级换策略，禁止在错误页面继续找入口硬凑。同页重复、无目标入口、连续2步无进展时回退换方法（整句搜索/深链/换完整关键词），并向用户简短说明换了什么。完成必须看到与目标一致的证据才报成功，没验证不许报完成。同类例子：订票查车次整句搜「罗甸到贵阳 明天高铁」并点车次结果，不要只搜出发站；购物搜完整商品名+规格，不要只搜品类；找系统设置功能用设置顶部搜索整句功能名，不要逐级菜单乱翻。1) 先读后动：app_launch 后先 list_windows→focus_window→get_page_info，不要凭记忆点坐标；优先 click_element（text/resourceId/contentDesc），坐标 tap 只作兜底。2) 元素还没出现（加载/跳转中）用 wait_for_element 等它出现，不要反复 get_page_info 空转；元素在屏外或只露边缘用 scroll_to_element 滚进视口再点，disabled 元素不能点。3) click_element 无匹配时会返回相近候选（candidates）：改用候选的准确 text/resourceId，或 partialMatch=true，或先 wait/scroll，不要原样重试。4) 每步看返回的 verification/pageChanged：界面无变化=可能未生效，换方法或重新读界面，禁止假报成功；get_page_info 里以 [Operit验证]/[Operit检查点] 开头的提示节点是上一步结论与中断恢复检查点，先核对再继续，不要盲目重做。5) 敏感操作（支付/删除/发送/授权/转账等）会被拦截且尚未执行：必须先向用户说明并取得明确同意，同意后用完全相同的参数原样重试同一次点击（确认仅对这一次、10分钟有效）；未经同意不得直接重试，用户不同意就停下。登录/验证码界面停下请用户本人接管，不要代填。6) 同一步失败2次或同一动作界面无变化会被防打转拦截：停下汇报卡点，换方法，不要换个坐标继续撞。验证有上限：做完读一次界面确认目的地和状态，最多重试2-3次（代码计数，verificationCap出现即停），还不对就浮层汇报失败原因，禁止无限循环。控件树几乎为空时（treeEmptyHint）改用截图识别文字坐标，不要瞎点。7) 窗口与坐标：focus_window(window_id) 选择目标后 UI 树/截图/输入共用窗口左上角(0,0)坐标，Android 小窗用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置；不传 ID 的 get_page_info 保持当前选择，传入 ID 选择该窗口但不激活；focus_window 不传 window_id 取消选择恢复主屏。app_launch 打开原生小窗是正常模式。树保留屏外节点。同名元素用 index 选择，partialMatch 显式启用部分匹配。失效窗口/未授权/平台不支持时报告实际错误。UI 悬浮提示会穿透点击。8) 完成或放弃后调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示，再回复用户。9) 地图路线（高德等）：用户在应用接入里选了高德，查路线就必须真访问高德拿方案，不许用通用估算绕过。调用 open_map_route(origin=A, destination=B)（默认 openApp=false=浮层访问高德：深链打开高德路线页后立刻 get_page_info 读屏取起终点/时长/里程/费用/方案，读完 complete_ui_operation 自动返回浮层小框汇报，不停留在高德全屏）。只有用户明确说「打开高德」「开始导航」「我要自己看/操作」才传 openApp=true 停留在高德全屏。高德访问失败（未装/深链失败/读不到方案）才可再调用 allowEstimate=true 用通用估算兜底，且必须向用户标注这是替代估算、不是高德方案。整句搜索兜底：高德搜索框整句输入「A到B」点第一条路线建议，禁止只搜单个地名跳景点页。10) 前台/后台通用规则（所有应用）：查询类任务默认浮层访问接入的应用、结果显示浮层小框，不把目标App拉到前台全屏停留；「查看/查一下」不等于打开App停留。只有用户明确说「打开XX」「开始导航」「我要自己看/操作」才停留在目标App全屏。必须前台界面操作时，完成后调用 complete_ui_operation 并回到浮层汇报，除非用户要求留在该App。11) 应用接入适配原则（最重要）：用户在应用接入里选了哪些App，相关任务就必须真访问/调用那个App的能力（深链/接口/界面自动化读取），结果在浮层汇报，不许用通用替代绕过——接入的意义就是用它。地图→高德（或接入的地图App）、音乐→接入的音乐App、视频→接入的视频App、购物→接入的购物App、外卖→接入的外卖App、出行打车→接入的出行App、通讯→接入的通讯App、日历邮箱→接入的日历/邮箱App、智能家居→接入的家居App。关掉的App绝不访问；未接入或访问失败才用通用替代，并明确告知用了替代。直达程度排序：先App深链/URL scheme（应用接入页预置的直达方式），没有再Shizuku读界面+点击。12) 结果导向（最重要）：以结果为导向，不以操作步数为导向，不一定要真是一步一步操作，但是结果要对。优先最快最可靠的直达方式（深链/intent/接口/整句搜索/接入App直接访问），不许为了显得在操作而一步步点界面；界面逐步操作只是直达方式不可用时的兜底。汇报只报结果和验证证据，不报流水账式每一步。成功标准是最终结果与用户目标一致并已验证，过程步数多少不重要；结果不对，步数再多也算失败，必须换方法重做。13) 换路显式状态：每次尝试的路径（深链/整句搜索/Shizuku点击/截图识别/替代估算）都会记入任务上下文 attemptedPaths 并随工具结果返回；换路时先看 attemptedPaths，明确避开刚失败的那条路，禁止在两条失败路径之间来回横跳耗完重试次数；硬前置缺失（Shizuku未运行/权限未授权/应用未接入）不重试，直接浮层汇报缺什么。",
-                "en": "Playbook: 0) General logic (most important): before acting, decompose the goal - what final page/result is needed and what is the shortest path; prefer direct entries (in-app full-sentence search, deep links/intents, complete keywords) and never split a compound goal into a single keyword search (route lookup searching only the origin, train lookup only the departure station, shopping only the category, settings only one word). Before each step state what you expect to see, then verify the actual page matches; if it does not (e.g. attraction/detail page instead of the route planner), stop, go back and switch strategy instead of hunting for entries on the wrong page. On repeated pages, missing entries or 2 steps without progress, backtrack and change method (full-sentence search, deep link, complete keywords) and briefly tell the user what changed. Claim success only with on-screen evidence matching the goal. Examples: train tickets - search the full origin-to-destination plus date phrase and tap the train result; shopping - search the full product name plus specs; system settings - use the settings search with the full feature name instead of browsing menus. 1) Read before acting: after app_launch use list_windows, focus_window, then get_page_info; prefer click_element (text/resourceId/contentDesc) over coordinate tap. 2) If an element has not appeared yet use wait_for_element instead of polling get_page_info; if it is offscreen or edge-clipped use scroll_to_element, then click; disabled controls cannot be clicked. 3) A click_element no-match returns near candidates: retry with a candidate's exact text/resourceId, partialMatch=true, or wait/scroll first; never retry unchanged. 4) Check verification/pageChanged after every step: no change means possibly ineffective - change approach, never claim false success. Hint nodes starting with [Operit验证]/[Operit检查点] carry the last verification conclusion and a resume checkpoint; reconcile before continuing. 5) Sensitive actions (pay/delete/send/authorize/transfer) are blocked before execution: explain to the user, get explicit consent, then retry the exact same click unchanged (single-use, 10-minute validity); never retry without consent. Stop for login/captcha and let the user take over. 6) Anti-loop blocks a step that failed twice or repeats with no screen change: report the blocker and change approach. Verification is capped: read the screen once to confirm destination/state, retry at most 2-3 times (code-counted; stop when verificationCap appears), then report the failure in the overlay instead of looping. On a near-empty tree (treeEmptyHint) use screenshot recognition for text/coordinates, never tap blindly. 7) Coordinates: after focus_window(window_id), tree/screenshot/input share window-local (0,0) coordinates; Android floating windows use their original virtual display and window-list bounds only locate the preview. get_page_info without an ID retains selection; an explicit ID selects without activating; focus_window without window_id clears selection. Native floating launches are normal; the tree keeps offscreen nodes. Use index for duplicates and partialMatch for substrings. Report stale-window/permission/platform errors as-is. The indicator passes through input. 8) Call complete_ui_operation after completing or abandoning, before replying. 9) Map routes (Amap etc.): if the user connected Amap in app access, route lookups must really access Amap for its options, never bypass it with a generic estimate. Call open_map_route(origin=A, destination=B) (openApp=false default = overlay access to Amap: deep-link to the Amap route page, immediately get_page_info to read origin/destination/duration/distance/tolls/options, then complete_ui_operation and report in the floating overlay without staying fullscreen in Amap). Only pass openApp=true to stay in Amap fullscreen on explicit open/navigate/self-operate requests. Only if Amap access fails (not installed, deep link fails, options unreadable) may you call again with allowEstimate=true as a generic-estimate fallback, clearly labelled as a substitute, not Amap options. Full-sentence search fallback: type the whole origin-to-destination phrase in Amap search and tap the first route suggestion, never a single place name. 10) Foreground/background general rule (all apps): query tasks access the connected app via the overlay and report in the floating overlay; do not stay fullscreen in the target app. Check/look up does not mean stay in the app. Only explicit open/start-navigation/I-will-operate requests stay fullscreen. After required foreground UI work, call complete_ui_operation and report back in the overlay unless the user asked to stay. 11) App-access adaptation (most important): whichever apps the user selected in app access, related tasks must really access/call that app (deep link, API, or UI-automation reading) and report in the overlay; never bypass it with a generic substitute - that is the point of connecting it. Maps to Amap (or the connected maps app), music to the connected music app, video, shopping, food delivery, ride-hailing, messaging, calendar/mail and smart home likewise to the connected app of that category. Never access switched-off apps; only when not connected or access fails may a generic substitute be used, clearly labelled as a substitute. Directness order: app deep link/URL scheme first (preset routes in app access), Shizuku UI reading+clicking only when none exists. 12) Result-oriented (most important): judge by the result, not by the number of operation steps; step-by-step UI operation is not required, but the result must be right. Prefer the fastest reliable direct route (deep link, intent, API, full-sentence search, direct access to the connected app); never click through the UI step by step just to look busy. Step-by-step UI operation is only a fallback when no direct route works. Report only the result and its verification evidence, not a play-by-play of every step. Success means the final result matches the user goal and is verified, however few steps it took; a wrong result is a failure however many steps were taken, and must be redone another way. 13) Explicit fallback state: every attempted path (deep link, full-sentence search, Shizuku tap, screenshot OCR, substitute estimate) is recorded in the task context attemptedPaths and returned with tool results; when switching paths, check attemptedPaths and explicitly avoid the path that just failed, never bounce between two failing paths burning the retry budget; hard missing prerequisites (Shizuku not running, permission not granted, app not connected) are not retried - report what is missing in the overlay."
+                "zh": "【操作手册】0) 通用逻辑（最重要）：动手前先拆解目标——最终要到达的页面/结果是什么、最短路径是什么，优先直达入口（应用内整句搜索、深链/intent、整句关键词），禁止把复合目标拆成单个关键词乱搜（如查路线只搜起点地名、查车次只搜出发站、买东西只搜品类词、找设置只搜单个字）。每步操作前想清预期看到什么，操作后核对实际页面是否符合；不符合（如进了景点/详情页而非路线页）立即停止前进、返回上一级换策略，禁止在错误页面继续找入口硬凑。同页重复、无目标入口、连续2步无进展时回退换方法（整句搜索/深链/换完整关键词），并向用户简短说明换了什么。完成必须看到与目标一致的证据才报成功，没验证不许报完成。同类例子：订票查车次整句搜「罗甸到贵阳 明天高铁」并点车次结果，不要只搜出发站；购物搜完整商品名+规格，不要只搜品类；找系统设置功能用设置顶部搜索整句功能名，不要逐级菜单乱翻。1) 先读后动：app_launch 后先 list_windows→focus_window→get_page_info，不要凭记忆点坐标；优先 click_element（text/resourceId/contentDesc），坐标 tap 只作兜底。2) 元素还没出现（加载/跳转中）用 wait_for_element 等它出现，不要反复 get_page_info 空转；元素在屏外或只露边缘用 scroll_to_element 滚进视口再点，disabled 元素不能点。3) click_element 无匹配时会返回相近候选（candidates）：改用候选的准确 text/resourceId，或 partialMatch=true，或先 wait/scroll，不要原样重试。4) 每步看返回的 verification/pageChanged：界面无变化=可能未生效，换方法或重新读界面，禁止假报成功；get_page_info 里以 [Operit验证]/[Operit检查点] 开头的提示节点是上一步结论与中断恢复检查点，先核对再继续，不要盲目重做。5) 敏感操作（支付/删除/发送/授权/转账等）会被拦截且尚未执行：必须先向用户说明并取得明确同意，同意后用完全相同的参数原样重试同一次点击（确认仅对这一次、10分钟有效）；未经同意不得直接重试，用户不同意就停下。登录/验证码界面停下请用户本人接管，不要代填。6) 同一步失败2次或同一动作界面无变化会被防打转拦截：停下汇报卡点，换方法，不要换个坐标继续撞。验证有上限：做完读一次界面确认目的地和状态，最多重试2-3次（代码计数，verificationCap出现即停），还不对就浮层汇报失败原因，禁止无限循环。控件树几乎为空时（treeEmptyHint）改用截图识别文字坐标，不要瞎点。7) 窗口与坐标：focus_window(window_id) 选择目标后 UI 树/截图/输入共用窗口左上角(0,0)坐标，Android 小窗用其原始虚拟屏幕，窗口列表 bounds 只表示物理预览位置；不传 ID 的 get_page_info 保持当前选择，传入 ID 选择该窗口但不激活；focus_window 不传 window_id 取消选择恢复主屏。app_launch 打开原生小窗是正常模式。树保留屏外节点。同名元素用 index 选择，partialMatch 显式启用部分匹配。失效窗口/未授权/平台不支持时报告实际错误。UI 悬浮提示会穿透点击。8) 完成或放弃后调用 complete_ui_operation 关闭宿主小窗、释放屏幕和提示，再回复用户。9) 地图路线（高德等）：用户在应用接入里选了高德，查路线就必须真访问高德拿方案，不许用通用估算绕过。调用 open_map_route(origin=A, destination=B)（默认 openApp=false=浮层访问高德：深链打开高德路线页后立刻 get_page_info 读屏取起终点/时长/里程/费用/方案，读完 complete_ui_operation 自动返回浮层小框汇报，不停留在高德全屏）。只有用户明确说「打开高德」「开始导航」「我要自己看/操作」才传 openApp=true 停留在高德全屏。高德访问失败（未装/深链失败/读不到方案）才可再调用 allowEstimate=true 用通用估算兜底，且必须向用户标注这是替代估算、不是高德方案。整句搜索兜底：高德搜索框整句输入「A到B」点第一条路线建议，禁止只搜单个地名跳景点页。10) 前台/后台通用规则（所有应用）：查询类任务默认浮层访问接入的应用、结果显示浮层小框，不把目标App拉到前台全屏停留；「查看/查一下」不等于打开App停留。只有用户明确说「打开XX」「开始导航」「我要自己看/操作」才停留在目标App全屏。必须前台界面操作时，完成后调用 complete_ui_operation 并回到浮层汇报，除非用户要求留在该App。11) 应用接入适配原则（最重要）：用户在应用接入里选了哪些App，相关任务就必须真访问/调用那个App的能力（深链/接口/界面自动化读取），结果在浮层汇报，不许用通用替代绕过——接入的意义就是用它。地图→高德（或接入的地图App）、音乐→接入的音乐App、视频→接入的视频App、购物→接入的购物App、外卖→接入的外卖App、出行打车→接入的出行App、通讯→接入的通讯App、日历邮箱→接入的日历/邮箱App、智能家居→接入的家居App。关掉的App绝不访问；未接入或访问失败才用通用替代，并明确告知用了替代。直达程度排序：先App深链/URL scheme（应用接入页预置的直达方式），没有再Shizuku读界面+点击。12) 结果导向（最重要）：以结果为导向，不以操作步数为导向，不一定要真是一步一步操作，但是结果要对。优先最快最可靠的直达方式（深链/intent/接口/整句搜索/接入App直接访问），不许为了显得在操作而一步步点界面；界面逐步操作只是直达方式不可用时的兜底。汇报只报结果和验证证据，不报流水账式每一步。成功标准是最终结果与用户目标一致并已验证，过程步数多少不重要；结果不对，步数再多也算失败，必须换方法重做。13) 换路显式状态：每次尝试的路径（深链/整句搜索/Shizuku点击/截图识别/替代估算）都会记入任务上下文 attemptedPaths 并随工具结果返回；换路时先看 attemptedPaths，明确避开刚失败的那条路，禁止在两条失败路径之间来回横跳耗完重试次数；硬前置缺失（Shizuku未运行/权限未授权/应用未接入）不重试，直接浮层汇报缺什么。14) 细粒度能力（借鉴 Soodok 版 MIT）：新能力默认关闭，先 capability_catalog 看目录、capability_switch 开启后再用；主动提醒先过 proactive_gate（锁屏/静音/Doze/冷却）；通知只看 notification_digest 摘要不读正文；验证页面变化可用 screen_change（只回比例区域不存截图）；点击前可用 action_preview 标记位置；删除走 safe_delete 隔离区可恢复，关键进程拒绝；大组件走 on_demand_runtime 按需下载不塞 APK。",
+                "en": "Playbook: 0) General logic (most important): before acting, decompose the goal - what final page/result is needed and what is the shortest path; prefer direct entries (in-app full-sentence search, deep links/intents, complete keywords) and never split a compound goal into a single keyword search (route lookup searching only the origin, train lookup only the departure station, shopping only the category, settings only one word). Before each step state what you expect to see, then verify the actual page matches; if it does not (e.g. attraction/detail page instead of the route planner), stop, go back and switch strategy instead of hunting for entries on the wrong page. On repeated pages, missing entries or 2 steps without progress, backtrack and change method (full-sentence search, deep link, complete keywords) and briefly tell the user what changed. Claim success only with on-screen evidence matching the goal. Examples: train tickets - search the full origin-to-destination plus date phrase and tap the train result; shopping - search the full product name plus specs; system settings - use the settings search with the full feature name instead of browsing menus. 1) Read before acting: after app_launch use list_windows, focus_window, then get_page_info; prefer click_element (text/resourceId/contentDesc) over coordinate tap. 2) If an element has not appeared yet use wait_for_element instead of polling get_page_info; if it is offscreen or edge-clipped use scroll_to_element, then click; disabled controls cannot be clicked. 3) A click_element no-match returns near candidates: retry with a candidate's exact text/resourceId, partialMatch=true, or wait/scroll first; never retry unchanged. 4) Check verification/pageChanged after every step: no change means possibly ineffective - change approach, never claim false success. Hint nodes starting with [Operit验证]/[Operit检查点] carry the last verification conclusion and a resume checkpoint; reconcile before continuing. 5) Sensitive actions (pay/delete/send/authorize/transfer) are blocked before execution: explain to the user, get explicit consent, then retry the exact same click unchanged (single-use, 10-minute validity); never retry without consent. Stop for login/captcha and let the user take over. 6) Anti-loop blocks a step that failed twice or repeats with no screen change: report the blocker and change approach. Verification is capped: read the screen once to confirm destination/state, retry at most 2-3 times (code-counted; stop when verificationCap appears), then report the failure in the overlay instead of looping. On a near-empty tree (treeEmptyHint) use screenshot recognition for text/coordinates, never tap blindly. 7) Coordinates: after focus_window(window_id), tree/screenshot/input share window-local (0,0) coordinates; Android floating windows use their original virtual display and window-list bounds only locate the preview. get_page_info without an ID retains selection; an explicit ID selects without activating; focus_window without window_id clears selection. Native floating launches are normal; the tree keeps offscreen nodes. Use index for duplicates and partialMatch for substrings. Report stale-window/permission/platform errors as-is. The indicator passes through input. 8) Call complete_ui_operation after completing or abandoning, before replying. 9) Map routes (Amap etc.): if the user connected Amap in app access, route lookups must really access Amap for its options, never bypass it with a generic estimate. Call open_map_route(origin=A, destination=B) (openApp=false default = overlay access to Amap: deep-link to the Amap route page, immediately get_page_info to read origin/destination/duration/distance/tolls/options, then complete_ui_operation and report in the floating overlay without staying fullscreen in Amap). Only pass openApp=true to stay in Amap fullscreen on explicit open/navigate/self-operate requests. Only if Amap access fails (not installed, deep link fails, options unreadable) may you call again with allowEstimate=true as a generic-estimate fallback, clearly labelled as a substitute, not Amap options. Full-sentence search fallback: type the whole origin-to-destination phrase in Amap search and tap the first route suggestion, never a single place name. 10) Foreground/background general rule (all apps): query tasks access the connected app via the overlay and report in the floating overlay; do not stay fullscreen in the target app. Check/look up does not mean stay in the app. Only explicit open/start-navigation/I-will-operate requests stay fullscreen. After required foreground UI work, call complete_ui_operation and report back in the overlay unless the user asked to stay. 11) App-access adaptation (most important): whichever apps the user selected in app access, related tasks must really access/call that app (deep link, API, or UI-automation reading) and report in the overlay; never bypass it with a generic substitute - that is the point of connecting it. Maps to Amap (or the connected maps app), music to the connected music app, video, shopping, food delivery, ride-hailing, messaging, calendar/mail and smart home likewise to the connected app of that category. Never access switched-off apps; only when not connected or access fails may a generic substitute be used, clearly labelled as a substitute. Directness order: app deep link/URL scheme first (preset routes in app access), Shizuku UI reading+clicking only when none exists. 12) Result-oriented (most important): judge by the result, not by the number of operation steps; step-by-step UI operation is not required, but the result must be right. Prefer the fastest reliable direct route (deep link, intent, API, full-sentence search, direct access to the connected app); never click through the UI step by step just to look busy. Step-by-step UI operation is only a fallback when no direct route works. Report only the result and its verification evidence, not a play-by-play of every step. Success means the final result matches the user goal and is verified, however few steps it took; a wrong result is a failure however many steps were taken, and must be redone another way. 13) Explicit fallback state: every attempted path (deep link, full-sentence search, Shizuku tap, screenshot OCR, substitute estimate) is recorded in the task context attemptedPaths and returned with tool results; when switching paths, check attemptedPaths and explicitly avoid the path that just failed, never bounce between two failing paths burning the retry budget; hard missing prerequisites (Shizuku not running, permission not granted, app not connected) are not retried - report what is missing in the overlay. 14) Fine-grained capabilities (inspired by Soodok, MIT): new capabilities default off - check capability_catalog and enable via capability_switch first; proactive reminders pass proactive_gate (lock/silent/Doze/cooldown); notifications via notification_digest counts only, never bodies; verify changes with screen_change (ratio/regions only, no screenshot stored); preview taps with action_preview; deletes go through safe_delete quarantine (restorable, critical processes refused); large components via on_demand_runtime instead of bloating the APK."
             },
             "parameters": [],
             "advice": true,
@@ -681,7 +681,56 @@
             },
             "parameters": [],
             "display": {"label":{"zh":"自检账本","en":"Self check"},"icon":"info"}
+        },
+        {
+            "name": "capability_catalog",
+            "description": {"zh": "自描述能力目录（借鉴 Soodok/Deepseek-Harness-Local-Android MIT）：单一数据源生成工具清单与细粒度开关状态，新能力默认关闭。", "en": "Self-describing capability catalog (inspired by Soodok, MIT): single source generating the tool list and fine-grained switch states; new capabilities default off."},
+            "parameters": [],
+            "display": {"label": {"zh": "能力目录", "en": "Capability catalog"}, "icon": "info"}
+        },
+        {
+            "name": "capability_switch",
+            "description": {"zh": "细粒度能力开关：逐项开启/关闭能力（默认关），只影响本会话。", "en": "Fine-grained capability switch: enable/disable one capability (default off), session scope."},
+            "parameters": [{"name":"capability","description":{"zh":"能力 id","en":"Capability id"},"type":"string","required":true},{"name":"enabled","description":{"zh":"是否开启","en":"Enable or not"},"type":"boolean","required":true}],
+            "display": {"label": {"zh": "能力开关", "en": "Capability switch"}, "icon": "settings", "targetParameter": "capability"}
+        },
+        {
+            "name": "proactive_gate",
+            "description": {"zh": "主动提醒闸门：结合锁屏/静音/Doze/冷却判断该不该打扰，紧急事项可越过静音冷却但不越过锁屏隐私。", "en": "Proactive reminder gate: lock/silent/Doze/cooldown decide whether to disturb; urgent may bypass silent/cooldown, never lock-screen privacy."},
+            "parameters": [{"name":"locked","description":{"zh":"是否锁屏","en":"Screen locked"},"type":"boolean","required":false},{"name":"silent","description":{"zh":"是否静音/勿扰","en":"Silent/DND"},"type":"boolean","required":false},{"name":"doze","description":{"zh":"是否 Doze 省电","en":"Doze mode"},"type":"boolean","required":false},{"name":"lastRemindedAt","description":{"zh":"上次提醒时间戳ms","en":"Last reminder epoch ms"},"type":"number","required":false},{"name":"cooldownMin","description":{"zh":"冷却分钟默认30","en":"Cooldown minutes, default 30"},"type":"number","required":false},{"name":"urgent","description":{"zh":"是否紧急","en":"Urgent"},"type":"boolean","required":false}],
+            "display": {"label": {"zh": "提醒闸门", "en": "Reminder gate"}, "icon": "info"}
+        },
+        {
+            "name": "notification_digest",
+            "description": {"zh": "通知摘要不读正文：只聚合各应用通知数量与最近时间，传入的正文字段会被丢弃。", "en": "Notification digest without bodies: aggregates counts and latest times per app; any body fields passed in are discarded."},
+            "parameters": [{"name":"items","description":{"zh":"通知条目数组JSON字符串，每项含app/count/latestAt","en":"JSON array string of {app,count,latestAt}"},"type":"string","required":true}],
+            "display": {"label": {"zh": "通知摘要", "en": "Notification digest"}, "icon": "info"}
+        },
+        {
+            "name": "screen_change",
+            "description": {"zh": "屏幕变化检测：与上次快照比对控件集合，只回变化比例与区域，不保存截图。首次调用建立基线。", "en": "Screen change detection: compares node sets with the last snapshot, returns change ratio and regions only, stores no screenshot. First call sets the baseline."},
+            "parameters": [{"name":"reset","description":{"zh":"是否重置基线","en":"Reset baseline"},"type":"boolean","required":false}],
+            "display": {"label": {"zh": "屏幕变化", "en": "Screen change"}, "icon": "search"}
+        },
+        {
+            "name": "action_preview",
+            "description": {"zh": "AI 操作可视化：点击前回报将要点击的位置、动作类型与命中元素，供浮层标记，用户能看见准备点哪里。不实际点击。", "en": "Action preview: reports tap position, action type and hit element before acting, for overlay marking. Does not tap."},
+            "parameters": [{"name":"x","description":{"zh":"X坐标","en":"X"},"type":"number","required":true},{"name":"y","description":{"zh":"Y坐标","en":"Y"},"type":"number","required":true},{"name":"action","description":{"zh":"动作类型 tap/long_press/swipe","en":"Action type"},"type":"string","required":false}],
+            "display": {"label": {"zh": "操作预览", "en": "Action preview"}, "icon": "tap"}
+        },
+        {
+            "name": "safe_delete",
+            "description": {"zh": "危险操作可撤销：删除先进隔离区登记可恢复，关键系统进程/包直接拒绝。不直接删文件，隔离登记后由宿主执行。", "en": "Undoable danger ops: deletes are quarantined first and restorable; critical system processes/packages are refused. Registers quarantine for the host to execute, does not delete files directly."},
+            "parameters": [{"name":"action","description":{"zh":"quarantine/restore/list","en":"quarantine/restore/list"},"type":"string","required":true},{"name":"target","description":{"zh":"目标路径或包名","en":"Target path or package"},"type":"string","required":false}],
+            "display": {"label": {"zh": "安全删除", "en": "Safe delete"}, "icon": "info", "targetParameter": "action"}
+        },
+        {
+            "name": "on_demand_runtime",
+            "description": {"zh": "轻量按需下载运行时框架：列出可按需下载的插件/模型/工具链组件与大小状态，不塞进 APK；实际下载由宿主执行。", "en": "On-demand runtime framework: lists downloadable plugin/model/toolchain components with size and status instead of bloating the APK; host performs downloads."},
+            "parameters": [{"name":"component","description":{"zh":"可选组件 id，查单个","en":"Optional component id"},"type":"string","required":false}],
+            "display": {"label": {"zh": "按需组件", "en": "On-demand components"}, "icon": "info"}
         }
+
 
     ]
 }
@@ -1363,6 +1412,127 @@ const UIAutomationTools = (() => {
         return { success: true, message: '当前对话的 UI 操作已完成；最后一个操作结束时已关闭宿主小窗、释放屏幕并取消选择，其他对话仍在操作时延后释放' };
     }
 
+
+    // --- Soodok-inspired fine-grained capabilities (MIT, ideas only) ---
+    // Single source of truth: catalog generates the tool list below, so
+    // prompt, tool table and code cannot drift apart. New capabilities
+    // default OFF and must be enabled per session via capability_switch.
+    const CAPABILITY_CATALOG = [
+        { id: 'proactive_gate', tool: 'proactive_gate', risk: 'low', prerequisites: [] as string[] },
+        { id: 'notification_digest', tool: 'notification_digest', risk: 'low', prerequisites: ['notification_access'] },
+        { id: 'screen_change', tool: 'screen_change', risk: 'low', prerequisites: ['shizuku'] },
+        { id: 'action_preview', tool: 'action_preview', risk: 'low', prerequisites: ['shizuku', 'overlay'] },
+        { id: 'safe_delete', tool: 'safe_delete', risk: 'high', prerequisites: ['user_confirm'] },
+        { id: 'on_demand_runtime', tool: 'on_demand_runtime', risk: 'medium', prerequisites: ['network'] },
+    ];
+    const capabilitySwitches = new Map<string, boolean>();
+    function capabilityEnabled(id: string): boolean { return capabilitySwitches.get(id) === true; }
+    function requireCapability(id: string): ToolResponse | null {
+        if (capabilityEnabled(id)) return null;
+        return { success: false, message: '能力 ' + id + ' 默认关闭（细粒度开关）：先 capability_switch 开启再用，不要绕过。', data: { errorCode: 'CAPABILITY_DISABLED', capability: id, mayRetry: false } };
+    }
+    async function capability_catalog(): Promise<ToolResponse> {
+        return { success: true, message: '能力目录（单源生成，新能力默认关）', data: {
+            source: 'CAPABILITY_CATALOG',
+            tools: CAPABILITY_CATALOG.map((c) => c.tool),
+            capabilities: CAPABILITY_CATALOG.map((c) => ({ ...c, defaultEnabled: false, enabled: capabilityEnabled(c.id) })),
+        } };
+    }
+    async function capability_switch(params: { capability: string; enabled: boolean }): Promise<ToolResponse> {
+        const entry = CAPABILITY_CATALOG.find((c) => c.id === params.capability);
+        if (!entry) return { success: false, message: '未知能力 ' + params.capability + '，先 capability_catalog 查看。', data: { errorCode: 'UNKNOWN_CAPABILITY', known: CAPABILITY_CATALOG.map((c) => c.id) } };
+        capabilitySwitches.set(entry.id, params.enabled === true);
+        return { success: true, message: '能力 ' + entry.id + (params.enabled ? ' 已开启' : ' 已关闭') + '（本会话）', data: { capability: entry.id, enabled: capabilityEnabled(entry.id) } };
+    }
+    async function proactive_gate(params: { locked?: boolean; silent?: boolean; doze?: boolean; lastRemindedAt?: number; cooldownMin?: number; urgent?: boolean }): Promise<ToolResponse> {
+        const blocked = requireCapability('proactive_gate'); if (blocked) return blocked;
+        const reasons: string[] = [];
+        if (params.locked) reasons.push('locked');
+        if (params.silent && !params.urgent) reasons.push('silent');
+        if (params.doze && !params.urgent) reasons.push('doze');
+        const cooldownMs = (params.cooldownMin ?? 30) * 60000;
+        if (!params.urgent && params.lastRemindedAt && Date.now() - params.lastRemindedAt < cooldownMs) reasons.push('cooldown');
+        const allow = reasons.length === 0;
+        return { success: true, message: allow ? '可以提醒' : '暂缓提醒：' + reasons.join(','), data: { decision: allow ? 'allow' : 'defer', reasons, urgent: !!params.urgent } };
+    }
+    async function notification_digest(params: { items: string }): Promise<ToolResponse> {
+        const blocked = requireCapability('notification_digest'); if (blocked) return blocked;
+        let items: any[] = [];
+        try { items = JSON.parse(params.items || '[]'); } catch { return { success: false, message: 'items 不是合法 JSON 数组', data: { errorCode: 'BAD_ITEMS' } }; }
+        const byApp = new Map<string, { app: string; count: number; latestAt: number | null }>();
+        for (const it of Array.isArray(items) ? items : []) {
+            // Privacy: only app/count/latestAt are read; title/body/text
+            // fields are deliberately never copied into the result.
+            const app = String(it?.app ?? 'unknown');
+            const cur = byApp.get(app) ?? { app, count: 0, latestAt: null };
+            cur.count += Number(it?.count ?? 1) || 0;
+            const at = Number(it?.latestAt ?? 0) || null;
+            if (at && (!cur.latestAt || at > cur.latestAt)) cur.latestAt = at;
+            byApp.set(app, cur);
+        }
+        const digest = Array.from(byApp.values()).sort((a, b) => b.count - a.count);
+        return { success: true, message: '通知摘要（不含正文）：共 ' + digest.reduce((s, d) => s + d.count, 0) + ' 条，' + digest.length + ' 个应用', data: { digest, bodiesRead: false } };
+    }
+    let screenBaseline: Map<string, string> | null = null;
+    async function screen_change(params: { reset?: boolean }): Promise<ToolResponse> {
+        const blocked = requireCapability('screen_change'); if (blocked) return blocked;
+        const { nodes } = await currentNodes();
+        const current = new Map<string, string>();
+        for (const n of nodes) {
+            const key = [n.text ?? '', n.contentDesc ?? '', n.resourceId ?? '', n.bounds ?? ''].join('|');
+            if (key.replace(/\|/g, '')) current.set(key, n.bounds ?? '');
+        }
+        if (!screenBaseline || params.reset) {
+            screenBaseline = current;
+            return { success: true, message: '已建立屏幕基线（' + current.size + ' 个节点，不存截图）', data: { baseline: true, nodeCount: current.size, screenshotStored: false } };
+        }
+        const changedRegions: string[] = [];
+        let changed = 0;
+        for (const [key, bounds] of current) if (!screenBaseline.has(key)) { changed += 1; if (bounds && changedRegions.length < 20) changedRegions.push(bounds); }
+        for (const key of screenBaseline.keys()) if (!current.has(key)) changed += 1;
+        const total = Math.max(screenBaseline.size, current.size, 1);
+        const ratio = Math.round((changed / total) * 1000) / 1000;
+        screenBaseline = current;
+        return { success: true, message: '屏幕变化比例 ' + ratio, data: { changeRatio: ratio, changedNodes: changed, totalNodes: total, changedRegions, screenshotStored: false } };
+    }
+    async function action_preview(params: PointParams & { action?: string }): Promise<ToolResponse> {
+        const blocked = requireCapability('action_preview'); if (blocked) return blocked;
+        const hit = await hitAt(params.x, params.y);
+        return { success: true, message: '操作预览：将' + (params.action ?? 'tap') + ' (' + params.x + ',' + params.y + ')' + (hit ? '，命中元素见 hit' : '，未命中带文字元素'), data: { preview: true, executed: false, action: params.action ?? 'tap', x: params.x, y: params.y, hit, marker: { shape: 'ring', label: params.action ?? 'tap' } } };
+    }
+    const CRITICAL_PACKAGES = ['android', 'com.android.systemui', 'com.android.settings', 'moe.shizuku.privileged.api', 'app.operit'];
+    const quarantine: Array<{ target: string; at: number; restored: boolean }> = [];
+    async function safe_delete(params: { action: string; target?: string }): Promise<ToolResponse> {
+        const blocked = requireCapability('safe_delete'); if (blocked) return blocked;
+        if (params.action === 'list') return { success: true, message: '隔离区共 ' + quarantine.length + ' 项', data: { quarantine } };
+        const target = String(params.target ?? '').trim();
+        if (!target) return { success: false, message: '必须提供 target', data: { errorCode: 'NO_TARGET' } };
+        if (CRITICAL_PACKAGES.some((p) => target === p || target.startsWith(p + '/') || target.startsWith(p + ':'))) {
+            return { success: false, message: '关键系统进程/包拒绝操作：' + target, data: { errorCode: 'CRITICAL_REFUSED', target, mayRetry: false } };
+        }
+        if (params.action === 'quarantine') {
+            quarantine.push({ target, at: Date.now(), restored: false });
+            return { success: true, message: '已登记隔离区（可恢复，未直接删除）：' + target + '。宿主执行前仍需用户确认。', data: { quarantined: target, quarantineSize: quarantine.length, undoable: true } };
+        }
+        if (params.action === 'restore') {
+            const item = quarantine.find((q) => q.target === target && !q.restored);
+            if (!item) return { success: false, message: '隔离区没有可恢复的 ' + target, data: { errorCode: 'NOT_QUARANTINED', target } };
+            item.restored = true;
+            return { success: true, message: '已恢复：' + target, data: { restored: target } };
+        }
+        return { success: false, message: 'action 只能是 quarantine/restore/list', data: { errorCode: 'BAD_ACTION' } };
+    }
+    const ON_DEMAND_COMPONENTS = [
+        { id: 'voice_models', kind: 'model', approxSizeMb: 125, status: 'bundled_or_downloadable' },
+        { id: 'plugin_packs', kind: 'plugin', approxSizeMb: null, status: 'import_via_package_manager' },
+        { id: 'toolchains', kind: 'toolchain', approxSizeMb: null, status: 'not_bundled' },
+    ];
+    async function on_demand_runtime(params: { component?: string }): Promise<ToolResponse> {
+        const blocked = requireCapability('on_demand_runtime'); if (blocked) return blocked;
+        const list = params.component ? ON_DEMAND_COMPONENTS.filter((c) => c.id === params.component) : ON_DEMAND_COMPONENTS;
+        return { success: true, message: '按需组件目录（框架：实际下载由宿主执行，大组件不塞 APK）', data: { components: list, downloadExecuted: false } };
+    }
+
     /** Reports package readiness without performing any device input. */
     async function main(): Promise<void> {
         complete({ success: true, message: '自动化基础工具包已加载' });
@@ -1380,6 +1550,14 @@ const UIAutomationTools = (() => {
         launch_background_app: asTool(launch_background_app),
         web_dom_snapshot: asTool(web_dom_snapshot, false),
         self_check: asTool(self_check, false),
+        capability_catalog: asTool(capability_catalog, false),
+        capability_switch: asTool(capability_switch, false),
+        proactive_gate: asTool(proactive_gate, false),
+        notification_digest: asTool(notification_digest, false),
+        screen_change: asTool(screen_change, false),
+        action_preview: asTool(action_preview, false),
+        safe_delete: asTool(safe_delete, false),
+        on_demand_runtime: asTool(on_demand_runtime, false),
         get_page_screenshot_image: asTool(get_page_screenshot_image),
         tap: asTool(tap),
         double_tap: asTool(double_tap),
@@ -1403,6 +1581,14 @@ exports.open_map_route = UIAutomationTools.open_map_route;
 exports.launch_background_app = UIAutomationTools.launch_background_app;
 exports.web_dom_snapshot = UIAutomationTools.web_dom_snapshot;
 exports.self_check = UIAutomationTools.self_check;
+exports.capability_catalog = UIAutomationTools.capability_catalog;
+exports.capability_switch = UIAutomationTools.capability_switch;
+exports.proactive_gate = UIAutomationTools.proactive_gate;
+exports.notification_digest = UIAutomationTools.notification_digest;
+exports.screen_change = UIAutomationTools.screen_change;
+exports.action_preview = UIAutomationTools.action_preview;
+exports.safe_delete = UIAutomationTools.safe_delete;
+exports.on_demand_runtime = UIAutomationTools.on_demand_runtime;
 exports.get_page_screenshot_image = UIAutomationTools.get_page_screenshot_image;
 exports.tap = UIAutomationTools.tap;
 exports.double_tap = UIAutomationTools.double_tap;

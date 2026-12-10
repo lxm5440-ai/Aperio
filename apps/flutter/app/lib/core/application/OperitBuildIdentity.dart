@@ -12,4 +12,4 @@ const operitAppDisplayName = operitDebugVariant ? 'Aperio Debug' : 'Aperio';
 /// Settings so the user can confirm the new build is installed.
 /// Keep in sync with pubspec.yaml version (tools/build_scripts/
 /// preflight_check.py enforces this before the full build starts).
-const operitBuildMarker = 'v2.3.21+107 Aperio·虚拟屏与结构化回报';
+const operitBuildMarker = 'v2.3.22+108 Aperio·细粒度能力与安全闸门';
