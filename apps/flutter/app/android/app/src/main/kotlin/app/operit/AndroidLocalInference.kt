@@ -19,6 +19,13 @@ import org.json.JSONObject
 internal object AndroidLocalInference {
     private val loadLock = Any()
     private var loadedEngineDirectory: String? = null
+    // Resident engines: model load cost is paid once per model directory,
+    // not per phrase/segment. Each call still creates its own stream.
+    private val engineLock = Any()
+    private var cachedRecognizer: OnlineRecognizer? = null
+    private var cachedRecognizerKey: String? = null
+    private var cachedTts: OfflineTts? = null
+    private var cachedTtsKey: String? = null
 
     private data class TaggedDriver(val name: String, val payload: JSONObject)
 
@@ -35,7 +42,12 @@ internal object AndroidLocalInference {
         require(wave.sampleRate > 0) { "LOCAL_MODEL STT WAV sample rate must be positive" }
         require(wave.samples.isNotEmpty()) { "LOCAL_MODEL STT WAV contains no samples" }
 
-        val recognizer = OnlineRecognizer(
+        val recognizerKey = modelDirectory.absolutePath + "|" + wave.sampleRate
+        val recognizer = synchronized(engineLock) {
+            val hit = cachedRecognizer
+            if (hit != null && cachedRecognizerKey == recognizerKey) hit else {
+                hit?.release()
+                OnlineRecognizer(
             config = OnlineRecognizerConfig(
                 featConfig = FeatureConfig(sampleRate = wave.sampleRate, featureDim = 80),
                 modelConfig = OnlineModelConfig(
@@ -50,10 +62,17 @@ internal object AndroidLocalInference {
                     provider = "cpu",
                     modelType = driver.getString("modelType"),
                 ),
-                enableEndpoint = false,
+                enableEndpoint = true,
+                endpointConfig = com.k2fsa.sherpa.onnx.EndpointConfig(
+                    rule1 = com.k2fsa.sherpa.onnx.EndpointRule(false, 0.7f, 0.0f),
+                    rule2 = com.k2fsa.sherpa.onnx.EndpointRule(true, 0.7f, 0.0f),
+                    rule3 = com.k2fsa.sherpa.onnx.EndpointRule(false, 0.0f, 20.0f),
+                ),
                 decodingMethod = "greedy_search",
             ),
-        )
+                ).also { cachedRecognizer = it; cachedRecognizerKey = recognizerKey }
+            }
+        }
         val stream = recognizer.createStream()
         try {
             stream.acceptWaveform(wave.samples, wave.sampleRate)
@@ -72,7 +91,7 @@ internal object AndroidLocalInference {
                 .toString()
         } finally {
             stream.release()
-            recognizer.release()
+            // Recognizer stays resident for the next phrase.
         }
     }
 
@@ -94,9 +113,15 @@ internal object AndroidLocalInference {
         }
         val requestedOutputPath = request.getString("outputPath")
         val outputPath = requiredOutputFile(requestedOutputPath)
-        val tts = OfflineTts(
-            config = ttsConfigForDriver(taggedDriver.name, driver, modelDirectory),
-        )
+        val ttsKey = taggedDriver.name + "|" + modelDirectory.absolutePath
+        val tts = synchronized(engineLock) {
+            val hit = cachedTts
+            if (hit != null && cachedTtsKey == ttsKey) hit else {
+                hit?.release()
+                OfflineTts(config = ttsConfigForDriver(taggedDriver.name, driver, modelDirectory))
+                    .also { cachedTts = it; cachedTtsKey = ttsKey }
+            }
+        }
         try {
             require(tts.numSpeakers() == speakerCount) {
                 "LOCAL_MODEL TTS speaker count does not match the installed model manifest"
@@ -120,7 +145,8 @@ internal object AndroidLocalInference {
                 .put("outputFormat", "wav")
                 .toString()
         } finally {
-            tts.release()
+            // TTS engine stays resident; first sentence plays while the
+            // next is synthesized by the caller queue.
         }
     }
 
