@@ -15,6 +15,16 @@ use crate::tools::ToolResultDataClasses::{stringResultData, JsonResultData, Tool
 pub const PACKAGE_CALL_WAIT_MS: u64 = 20_000;
 pub const PACKAGE_WAIT_MS: u64 = 30_000;
 pub const PACKAGE_WAIT_MAX_MS: u64 = 120_000;
+/// Hard execution deadline, distinct from the foreground/package_wait
+/// *waiting* budgets above: a background package task that produces no
+/// intermediate output for this long is terminated (its future is dropped,
+/// which cancels the underlying JS request), not merely left running while
+/// the waiter times out. Progress output extends the idle window, so a
+/// slow-but-advancing task is not cut off.
+pub const PACKAGE_EXECUTION_IDLE_DEADLINE_MS: u64 = 300_000;
+/// Absolute cap even for tasks that keep emitting output, so no package
+/// execution can occupy its engine/queue forever.
+pub const PACKAGE_EXECUTION_MAX_MS: u64 = 1_800_000;
 const MAX_OUTPUT_JSON_BYTES: usize = 20_000;
 
 tokio::task_local! {
@@ -412,6 +422,71 @@ mod tests {
         assert!(observed.get("result").is_none());
     }
 
+    /// Hard deadline drops the invocation future (cancelling its JS/native
+    /// work) instead of only timing out the waiter.
+    #[tokio::test]
+    async fn idle_deadline_terminates_pending_execution_and_drops_its_future() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) { self.0.store(true, Ordering::SeqCst); }
+        }
+        let manager = PackageExecutionManager::default();
+        let execution = execution(&manager, "stuck", "chat");
+        let scheduler: Arc<dyn HostRuntimeTaskSchedulerHost> =
+            Arc::new(operit_host_native_scheduler::NativeHostRuntimeTaskSchedulerHost::new());
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = DropFlag(dropped.clone());
+        let error = execution
+            .runWithDeadlines(scheduler, async move {
+                let _flag = flag;
+                std::future::pending::<Result<Vec<ToolResult>, String>>().await
+            }, 30, 60_000)
+            .await
+            .unwrap_err();
+        assert!(error.contains("timed out and was terminated"), "{error}");
+        assert!(dropped.load(Ordering::SeqCst), "deadline must drop the invocation future");
+    }
+
+    /// Progress output extends the idle window, but the absolute cap still
+    /// terminates an execution that never finishes.
+    #[tokio::test]
+    async fn progress_extends_idle_deadline_but_absolute_cap_terminates() {
+        let manager = PackageExecutionManager::default();
+        let execution = execution(&manager, "chatty", "chat");
+        let scheduler: Arc<dyn HostRuntimeTaskSchedulerHost> =
+            Arc::new(operit_host_native_scheduler::NativeHostRuntimeTaskSchedulerHost::new());
+        let emitting = execution.clone();
+        let started = std::time::Instant::now();
+        let error = execution
+            .runWithDeadlines(scheduler, async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    emitting.state.lock().unwrap().output.push("progress".into());
+                }
+            }, 80, 250)
+            .await
+            .unwrap_err();
+        assert!(error.contains("maximum execution time"), "{error}");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(200),
+            "progress must extend past the 80ms idle deadline: {:?}", started.elapsed());
+    }
+
+    /// Work finishing before the deadline returns its result unchanged.
+    #[tokio::test]
+    async fn execution_completing_before_deadline_is_unaffected() {
+        let manager = PackageExecutionManager::default();
+        let execution = execution(&manager, "quick", "chat");
+        let scheduler: Arc<dyn HostRuntimeTaskSchedulerHost> =
+            Arc::new(operit_host_native_scheduler::NativeHostRuntimeTaskSchedulerHost::new());
+        let results = execution
+            .runWithDeadlines(scheduler, async { result() }, 30, 60_000)
+            .await
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(results[0].success);
+    }
+
     /// Observes an empty selection immediately without emitting empty arrays or zero counters.
     #[tokio::test]
     async fn empty_wait_reports_idle() {
@@ -441,6 +516,99 @@ impl PackageExecution {
                 execution.state.lock().expect("Package execution is poisoned").output.push(value);
             }) as Arc<dyn Fn(String) + Send + Sync>
         }).ok()
+    }
+
+    /// Runs one background invocation under the hard execution deadline.
+    ///
+    /// On expiry the invocation future is dropped before returning, which
+    /// is what actually terminates the work: dropping the JS completion
+    /// future drops its script-request lease, interrupting the JS call and
+    /// scheduling its cancellation step; native tool futures cancel at
+    /// their next await point. (A future blocked in synchronous native
+    /// code cannot be preempted and ends when it next yields.)
+    pub async fn runWithDeadline<F>(
+        self: Arc<Self>,
+        scheduler: Arc<dyn HostRuntimeTaskSchedulerHost>,
+        future: F,
+    ) -> Result<Vec<ToolResult>, String>
+    where
+        F: std::future::Future<Output = Result<Vec<ToolResult>, String>>,
+    {
+        self.runWithDeadlines(
+            scheduler,
+            future,
+            PACKAGE_EXECUTION_IDLE_DEADLINE_MS,
+            PACKAGE_EXECUTION_MAX_MS,
+        )
+        .await
+    }
+
+    /// Deadline core with explicit budgets so tests can use milliseconds.
+    async fn runWithDeadlines<F>(
+        self: Arc<Self>,
+        scheduler: Arc<dyn HostRuntimeTaskSchedulerHost>,
+        future: F,
+        idleDeadlineMs: u64,
+        maxMs: u64,
+    ) -> Result<Vec<ToolResult>, String>
+    where
+        F: std::future::Future<Output = Result<Vec<ToolResult>, String>>,
+    {
+        let mut future = Box::pin(future);
+        let started = scheduler
+            .monotonicTimeMillis()
+            .map_err(|error| error.to_string())?;
+        let mut lastProgressAt = started;
+        let mut lastOutputCount = self.outputCount();
+        loop {
+            let now = scheduler
+                .monotonicTimeMillis()
+                .map_err(|error| error.to_string())?;
+            let idleRemaining = idleDeadlineMs.saturating_sub(now.saturating_sub(lastProgressAt));
+            let totalRemaining = maxMs.saturating_sub(now.saturating_sub(started));
+            if idleRemaining == 0 || totalRemaining == 0 {
+                // Drop first: cancellation of the underlying JS/native work
+                // must be issued before the timeout result is recorded.
+                drop(future);
+                return Err(if totalRemaining == 0 {
+                    format!(
+                        "Package execution timed out and was terminated: it exceeded the maximum execution time of {}s (hard deadline). Do not package_wait for it again; split the work into smaller steps or report the blocker to the user.",
+                        maxMs / 1000
+                    )
+                } else {
+                    format!(
+                        "Package execution timed out and was terminated: no progress output for {}s (hard deadline). Do not package_wait for it again; retry with a smaller/faster step or report the blocker to the user.",
+                        idleDeadlineMs / 1000
+                    )
+                });
+            }
+            tokio::select! {
+                result = &mut future => return result,
+                elapsed = scheduler.waitForHostRuntimeDelay(idleRemaining.min(totalRemaining)) => {
+                    // A failed platform timer means the deadline can no
+                    // longer be enforced; fail closed instead of spinning
+                    // or silently running unbounded.
+                    if let Err(error) = elapsed {
+                        drop(future);
+                        return Err(format!(
+                            "Package execution was terminated: deadline timer failed ({error})"
+                        ));
+                    }
+                    let outputCount = self.outputCount();
+                    if outputCount != lastOutputCount {
+                        lastOutputCount = outputCount;
+                        lastProgressAt = scheduler
+                            .monotonicTimeMillis()
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Counts intermediate output events, the progress signal for the idle deadline.
+    fn outputCount(&self) -> usize {
+        self.state.lock().expect("Package execution is poisoned").output.len()
     }
 
     /// Records actual completion once; foreground wait expiry never enters this path.

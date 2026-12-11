@@ -434,6 +434,13 @@ class OwnerSystemCapabilityChannel(
                 Log.e(TAG, "Android system operation failed: $operation", error)
                 val causes = generateSequence(error) { it.cause }
                     .joinToString("\nCaused by: ") { it.toString() }
+                // Hard stops must reach the user even if the model does
+                // not relay them: overlay asks for typed/voice correction.
+                if (causes.contains("防绕圈") || causes.contains("防打转") ||
+                    causes.contains("LOC_HARD_STOP")) {
+                    OperationOverlayService.show(activity,
+                        "已停止重复操作。请打字或语音纠偏，告诉我该怎么做。")
+                }
                 activity.runOnUiThread {
                     result.error("OWNER_SYSTEM_OPERATION_ERROR", "$operation failed: $causes", null)
                 }

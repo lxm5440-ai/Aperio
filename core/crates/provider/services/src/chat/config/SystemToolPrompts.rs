@@ -2,7 +2,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::{self, Display};
 
 use operit_host_api::HostEnvironmentDescriptor;
-use operit_tools::PackageExecution::{PACKAGE_WAIT_MAX_MS, PACKAGE_WAIT_MS};
+use operit_tools::PackageExecution::{
+    PACKAGE_EXECUTION_IDLE_DEADLINE_MS, PACKAGE_EXECUTION_MAX_MS, PACKAGE_WAIT_MAX_MS,
+    PACKAGE_WAIT_MS,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -794,7 +797,7 @@ fn basic_tools_en() -> SystemToolPromptCategory {
         vec![
             tool(
                 "package_wait",
-                "Collect new output and results from an existing execution. Before waiting, complete any useful work that can proceed without the pending result. Call package_wait only when no such work remains and further progress requires that result. To collect several results concurrently, specify a distinct execution_id for each wait in the same response. Omitting the ID collects one pending result. current_time records when the receipt was returned.",
+                &format!("Collect new output and results from an existing execution. Before waiting, complete any useful work that can proceed without the pending result. Call package_wait only when no such work remains and further progress requires that result. To collect several results concurrently, specify a distinct execution_id for each wait in the same response. Omitting the ID collects one pending result. current_time records when the receipt was returned. Executions have a hard deadline: one with no progress output for {}s, or running over {}s total, is terminated and returns a timeout failure; do not wait for it again after that.", PACKAGE_EXECUTION_IDLE_DEADLINE_MS / 1000, PACKAGE_EXECUTION_MAX_MS / 1000),
                 vec![
                     param("execution_id", "string", "Execution ID returned by a package call", false, None),
                     param("timeout_ms", "integer", &format!("Maximum wait in milliseconds (0 to {PACKAGE_WAIT_MAX_MS}, defaults to {PACKAGE_WAIT_MS}). Use 0 to read immediately, a small positive value for a brief check, or a longer budget when the next step requires completion. Returns early on completion."), false, Some(&default_wait_ms)),
@@ -838,7 +841,7 @@ fn basic_tools_cn() -> SystemToolPromptCategory {
         vec![
             tool(
                 "package_wait",
-                "领取已有执行的新增输出和结果。等待前先完成所有不依赖该结果、能推进当前任务的工作。只有这些工作都已做完，且继续推进必须用到该结果时，才调用 package_wait。需要同轮并发领取多个结果时，为每次等待指定不同的 execution_id。省略 ID 时领取一份待领取结果。current_time 记录回执返回时间。",
+                &format!("领取已有执行的新增输出和结果。等待前先完成所有不依赖该结果、能推进当前任务的工作。只有这些工作都已做完，且继续推进必须用到该结果时，才调用 package_wait。需要同轮并发领取多个结果时，为每次等待指定不同的 execution_id。省略 ID 时领取一份待领取结果。current_time 记录回执返回时间。执行有硬截止：{}秒无进展输出、或总时长超过{}秒的执行会被真终止并返回超时失败，之后不要再等它。", PACKAGE_EXECUTION_IDLE_DEADLINE_MS / 1000, PACKAGE_EXECUTION_MAX_MS / 1000),
                 vec![
                     param("execution_id", "string", "包调用返回的执行 ID", false, None),
                     param("timeout_ms", "integer", &format!("等待上限为 0 至 {PACKAGE_WAIT_MAX_MS} 毫秒，省略时为 {PACKAGE_WAIT_MS}。0 表示立即读取，较小的正值用于短暂查看，下一步必须等到任务结束时可给更长预算。任务完成会提前返回。"), false, Some(&default_wait_ms)),

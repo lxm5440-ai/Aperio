@@ -14,6 +14,7 @@ import '../local_models/LocalModelSettingsPanel.dart';
 import '../models/SettingsModels.dart';
 import '../profile/UserProfileSettingsPanel.dart';
 import '../tts/TtsSettingsPanel.dart';
+import '../task_log/TaskLogSettingsPanel.dart';
 import '../tools/ToolSettingsPanel.dart';
 import '../workspace/WorkspaceSettingsPanel.dart';
 
@@ -57,6 +58,7 @@ class SettingsDetailView extends StatelessWidget {
         ),
         SettingsCategory.appearance => const AppearanceSettingsPanel(),
         SettingsCategory.data => const DataSettingsPanel(),
+        SettingsCategory.taskLog => const TaskLogSettingsPanel(),
         SettingsCategory.accessLinks => AccessLinksSettingsPanel(
           onOpenProfile: onOpenProfile,
         ),

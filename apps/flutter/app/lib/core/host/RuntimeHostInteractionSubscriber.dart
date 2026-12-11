@@ -58,6 +58,21 @@ class RuntimeHostInteractionSubscriber {
   static const MethodChannel _channel = MethodChannel('operit/runtime');
   static const String _browserInputLogTag = 'RuntimeBrowserInput';
   static const int _browserInteractHostSummaryIntervalMs = 500;
+  // Layered foreground-location failure counts, kept across chat rounds
+  // for the life of the process (native Android counts persist on disk).
+  static final Map<String, int> _locationFailureCounts = <String, int>{};
+  static int _locationConsecutiveFailures = 0;
+
+  static StateError _locationFailure(String code, String zh, String advice) {
+    final count = (_locationFailureCounts[code] ?? 0) + 1;
+    _locationFailureCounts[code] = count;
+    _locationConsecutiveFailures += 1;
+    return StateError(
+      '[$code] $zh。这是该类第$count次、连续失败第$_locationConsecutiveFailures次'
+      '（跨轮次累计）。$advice。不要换工具对同一目标反复重试。'
+      '累计计数=$_locationFailureCounts',
+    );
+  }
   static const GeneratedCoreProxyClients _clients = GeneratedCoreProxyClients(
     ProxyCoreRuntimeBridge(coreProxy: platformCoreProxy),
   );
@@ -679,27 +694,37 @@ class RuntimeHostInteractionSubscriber {
 
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
     if (!serviceEnabled) {
-      throw StateError('Windows location service is disabled');
+      throw _locationFailure('LOC_LOCATION_OFF', '系统定位开关已关闭',
+          '请用户打开系统定位开关，或直接打字/语音告诉我位置');
     }
     var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) {
       permission = await Geolocator.requestPermission();
     }
     if (permission == LocationPermission.denied) {
-      throw StateError('Windows location permission was denied');
+      throw _locationFailure('LOC_PERMISSION_DENIED', '定位权限未授权（权限关）',
+          '请用户在系统设置里打开定位权限，或直接打字/语音告诉我位置');
     }
     if (permission == LocationPermission.deniedForever) {
-      throw StateError('Windows location permission is permanently denied');
+      throw _locationFailure('LOC_PERMISSION_DENIED', '定位权限已被永久拒绝（权限关）',
+          '请用户在系统设置里手动打开定位权限，或直接打字/语音告诉我位置');
     }
 
-    final position = await Geolocator.getCurrentPosition(
-      locationSettings: LocationSettings(
-        accuracy: highAccuracy
-            ? LocationAccuracy.best
-            : LocationAccuracy.medium,
-        timeLimit: Duration(seconds: timeout),
-      ),
-    );
+    final Position position;
+    try {
+      position = await Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(
+          accuracy: highAccuracy
+              ? LocationAccuracy.best
+              : LocationAccuracy.medium,
+          timeLimit: Duration(seconds: timeout),
+        ),
+      );
+    } on TimeoutException {
+      throw _locationFailure('LOC_FUSED_TIMEOUT', '融合定位超时（没返回结果）',
+          '到室外重试，或直接打字/语音告诉我位置，不要反复重试定位');
+    }
+    _locationConsecutiveFailures = 0;
     final result = <String, Object?>{
       'latitude': position.latitude,
       'longitude': position.longitude,

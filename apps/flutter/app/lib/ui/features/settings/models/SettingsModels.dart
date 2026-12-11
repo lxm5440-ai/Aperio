@@ -16,6 +16,7 @@ enum SettingsCategory {
   globalBehavior,
   appearance,
   data,
+  taskLog,
   accessLinks,
   about,
 }
@@ -109,6 +110,14 @@ class SettingsCategorySpec {
         subtitle: l10n.settingsCategoryDataSubtitle,
         description: l10n.settingsCategoryDataDescription,
         icon: Icons.backup_outlined,
+      ),
+      // Hardcoded like the settings group titles; this page is a
+      // local audit log, not yet localized.
+      SettingsCategory.taskLog => const SettingsCategorySpec(
+        title: '任务日志',
+        subtitle: '每次任务的路径与判定',
+        description: '查看每一次任务的执行过程、每步结果和最终判定（已脱敏）',
+        icon: Icons.receipt_long_outlined,
       ),
       SettingsCategory.accessLinks => SettingsCategorySpec(
         title: l10n.settingsCategoryAccessLinksTitle,

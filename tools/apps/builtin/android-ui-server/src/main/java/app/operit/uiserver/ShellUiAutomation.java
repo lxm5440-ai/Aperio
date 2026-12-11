@@ -40,6 +40,7 @@ final class ShellUiAutomation implements AutoCloseable {
     private HandlerThread callbacks;
     private final Map<Integer, Long> heldKeys = new LinkedHashMap<>();
     private UiAutomation automation;
+    private long lastSemanticResetAtMs;
     private Exception semanticFailure;
     private long semanticFailureAtMs;
     private volatile boolean stopping;
@@ -320,10 +321,35 @@ final class ShellUiAutomation implements AutoCloseable {
 
     /** Queries every display through one shell-owned system automation connection. */
     private List<AccessibilityWindowInfo> windows() throws Exception {
+        List<AccessibilityWindowInfo> result = queryWindows();
+        // An empty list on a live device means the cached UiAutomation
+        // connection went stale (e.g. framework restarted it): drop it
+        // and reconnect once instead of reporting no windows forever.
+        // The cooldown keeps a genuinely windowless state (early boot,
+        // lock transition) from thrashing reconnects on every read.
+        if (result.isEmpty() && resetStaleSemantic()) result = queryWindows();
+        return result;
+    }
+
+    private List<AccessibilityWindowInfo> queryWindows() throws Exception {
         SparseArray<List<AccessibilityWindowInfo>> displays = semantic().getWindowsOnAllDisplays();
         List<AccessibilityWindowInfo> result = new ArrayList<>();
         for (int i = 0; i < displays.size(); i++) result.addAll(displays.valueAt(i));
         return result;
+    }
+
+    /** Drops a stale semantic connection so semantic() reconnects fresh. */
+    private synchronized boolean resetStaleSemantic() {
+        if (stopping || automation == null) return false;
+        long now = System.currentTimeMillis();
+        if (now - lastSemanticResetAtMs < 30_000) return false;
+        lastSemanticResetAtMs = now;
+        try { destroy(automation); } catch (Exception ignored) { }
+        automation = null;
+        if (callbacks != null) callbacks.quitSafely();
+        callbacks = null;
+        semanticFailure = null;
+        return true;
     }
 
     /** Selects an exact window or the top application of the declared display without raising previews. */
@@ -370,19 +396,28 @@ final class ShellUiAutomation implements AutoCloseable {
     /** Obtains a live semantic root for the same immutable window identity. */
     private AccessibilityNodeInfo root(Target target) throws Exception {
         if (target.id == null) target = semanticTarget(null, target.display);
-        List<AccessibilityWindowInfo> windows = windows();
-        try {
-            for (AccessibilityWindowInfo window : windows) if (Integer.toString(window.getId()).equals(target.id)) {
-                AccessibilityNodeInfo root = window.getRoot();
-                if (root == null) throw new IllegalStateException("The selected Android window has no UI tree");
-                return root;
-            }
-            // Window list can lag behind the active window on some OEM
-            // builds; the active-window root is the same tree.
-            AccessibilityNodeInfo active = semantic().getRootInActiveWindow();
-            if (active != null) return active;
-            throw new IllegalStateException("The selected Android window has closed");
-        } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
+        // A window whose root is momentarily null (transition, OEM lag)
+        // gets one refreshed window-list retry before failing; the
+        // client layer above additionally refreshes/reconnects once.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) Thread.sleep(300);
+            List<AccessibilityWindowInfo> windows = windows();
+            try {
+                for (AccessibilityWindowInfo window : windows) if (Integer.toString(window.getId()).equals(target.id)) {
+                    AccessibilityNodeInfo root = window.getRoot();
+                    if (root != null) return root;
+                    if (attempt == 1) throw new IllegalStateException("The selected Android window has no UI tree");
+                    break;
+                }
+                if (attempt == 0) continue;
+                // Window list can lag behind the active window on some OEM
+                // builds; the active-window root is the same tree.
+                AccessibilityNodeInfo active = semantic().getRootInActiveWindow();
+                if (active != null) return active;
+                throw new IllegalStateException("The selected Android window has closed");
+            } finally { for (AccessibilityWindowInfo window : windows) window.recycle(); }
+        }
+        throw new IllegalStateException("The selected Android window has no UI tree");
     }
 
     /** Exposes the same window schema as the ordinary Android provider. */

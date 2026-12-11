@@ -243,16 +243,42 @@ async function get_app_usage_time(params: UsageParams): Promise<ToolResponse> {
 
 /** Gets the current device location. */
 let locationCache: { at: number; data: unknown } | null = null;
+let locationFailure: { at: number; message: string } | null = null;
 async function get_device_location(params: { high_accuracy?: boolean; timeout?: number }): Promise<ToolResponse> {
     if (locationCache && Date.now() - locationCache.at < 60000) {
         return { success: true, message: "缓存位置（60秒内，勿重复调用）", data: locationCache.data };
     }
-    const result: any = await Tools.System.getLocation(params.high_accuracy ?? false, params.timeout ?? 10);
-    if (!result || typeof result.latitude !== "number" || typeof result.longitude !== "number" || (result.latitude === 0 && result.longitude === 0)) {
-        return { success: false, message: "定位无有效坐标，已停止重复定位；请提醒用户打字或语音纠偏，或检查定位开关", data: result };
+    // A just-failed location (layered LOC_* code from native) is not
+    // retried immediately; counts/hard-stop live in the native reader
+    // across rounds, this only avoids burning another GPS wake-up.
+    if (locationFailure && Date.now() - locationFailure.at < 15000) {
+        return { success: false, message: locationFailure.message, data: null };
     }
-    locationCache = { at: Date.now(), data: result };
-    return { success: true, message: "成功获取位置信息", data: result };
+    let result: any;
+    try {
+        result = await Tools.System.getLocation(params.high_accuracy ?? false, params.timeout ?? 10);
+    } catch (error: any) {
+        const message = String(error?.message ?? error);
+        locationFailure = { at: Date.now(), message };
+        return { success: false, message, data: null };
+    }
+    if (!result || typeof result.latitude !== "number" || typeof result.longitude !== "number" || (result.latitude === 0 && result.longitude === 0)) {
+        const message = "[LOC_UNKNOWN] 定位无有效坐标，已停止重复定位；请提醒用户打字或语音纠偏，或检查定位开关";
+        locationFailure = { at: Date.now(), message };
+        return { success: false, message, data: result };
+    }
+    locationFailure = null;
+    let diagnostics: any = null;
+    try { diagnostics = JSON.parse(result.rawData ?? "{}"); } catch { diagnostics = null; }
+    const warnings = typeof diagnostics?.warnings === "string" ? diagnostics.warnings : "";
+    if (diagnostics?.source !== "stale") {
+        locationCache = { at: Date.now(), data: result };
+    }
+    return {
+        success: true,
+        message: warnings ? `成功获取位置信息，但注意：${warnings}` : "成功获取位置信息",
+        data: result,
+    };
 }
 
 /** Requests Bluetooth nearby-device permission. */

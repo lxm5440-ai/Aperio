@@ -192,6 +192,10 @@ internal class AndroidUiServer(private val context: Context) {
         val isInput = operation in INPUT_OPERATIONS
         val isReadOnly = operation in READ_ONLY_OPERATIONS
         val signature = normalizedSignature(request)
+        // Cross-operation target key: tap/click_element/long_press on the
+        // same element (or same rounded point) share one failure count,
+        // so switching operations cannot bypass the anti-loop limit.
+        val targetKey = targetSignature(request, signature)
         // Read-only reads never consume the step budget and are never
         // fail-blocked: the model must always be able to look again.
         val step = synchronized(this) {
@@ -205,12 +209,20 @@ internal class AndroidUiServer(private val context: Context) {
             if (isReadOnly) {
                 stepCount
             } else {
-                check((failCounts[signature] ?: 0) < 2) {
+                if ((failCounts[targetKey] ?: 0) >= 2) {
+                    OperationOverlayService.show(context,
+                        "这一步已失败2次，已停止。请打字或语音纠偏，或告诉我换什么方法。")
+                }
+                check((failCounts[targetKey] ?: 0) < 2) {
                     "防打转：同一步已失败2次，已停止这一步。请向用户汇报卡在哪一步和失败原因，不要再重试同一步；换方法或先读界面确认状态。"
                 }
                 stepCount += 1
                 // Base 80, +40 per 20 distinct successful steps, max 240.
                 val budget = minOf(240, 80 + (distinctSuccess.size / 20) * 40)
+                if (stepCount > budget) {
+                    OperationOverlayService.show(context,
+                        "操作步数已达上限且无新进展，已停止。请打字或语音纠偏。")
+                }
                 check(stepCount <= budget) {
                     "防打转：长时间没有新进展（已操作${stepCount}步），已停止。请向用户汇报进度和卡点，等用户确认再继续。"
                 }
@@ -240,15 +252,17 @@ internal class AndroidUiServer(private val context: Context) {
             }
             val hash = screenHash(beforePage)
             synchronized(this) {
-                if (signature == repeatSignature && hash == repeatScreenHash) {
+                if (targetKey == repeatSignature && hash == repeatScreenHash) {
                     repeatCount += 1
                 } else {
-                    repeatSignature = signature
+                    repeatSignature = targetKey
                     repeatScreenHash = hash
                     repeatCount = 1
                 }
                 if (repeatCount >= 3) {
-                    val msg = "防打转：同一动作已连续执行且界面无变化，已硬拦截。请换一种方法，或停下向用户汇报卡点，不要再重复同一动作。"
+                    val msg = "防打转：同一目标已连续操作且界面无变化（换操作方式也计数），已硬拦截。请换一种方法，或停下向用户汇报卡点，不要再重复同一目标。"
+                    OperationOverlayService.show(context,
+                        "同一目标操作无变化，已停止。请打字或语音纠偏。")
                     appendOperationLog(request, beforePage, false, "BLOCKED: $msg")
                     error(msg)
                 }
@@ -266,6 +280,8 @@ internal class AndroidUiServer(private val context: Context) {
                     verifyReadCount
                 }
                 if (reads > 3) {
+                    OperationOverlayService.show(context,
+                        "界面无变化，已停止重复读取。请打字或语音纠偏。")
                     error("防打转：同一界面已连续读取${reads}次且无变化，已硬停止。请在浮层提醒用户可打字或语音纠偏，并汇报卡点，不要再读屏重试。")
                 }
                 if (reads >= 3) {
@@ -291,7 +307,7 @@ internal class AndroidUiServer(private val context: Context) {
             if (!isReadOnly) appendOperationLog(request, beforePage, true, null)
             if (operation in COMPLETE_OPERATIONS) clearCheckpoint()
             synchronized(this) {
-                failCounts.remove(signature)
+                failCounts.remove(targetKey)
                 if (!isReadOnly) distinctSuccess.add(signature)
                 lastSuccessAtMs = System.currentTimeMillis()
                 val now = System.currentTimeMillis()
@@ -304,7 +320,7 @@ internal class AndroidUiServer(private val context: Context) {
         } catch (error: Exception) {
             if (!isReadOnly) appendOperationLog(request, beforePage, false, error.message)
             if (!isReadOnly) synchronized(this) {
-                failCounts[signature] = (failCounts[signature] ?: 0) + 1
+                failCounts[targetKey] = (failCounts[targetKey] ?: 0) + 1
             }
             throw error
         }
@@ -439,6 +455,30 @@ internal class AndroidUiServer(private val context: Context) {
             }
         }
         return request.optString("operation") + ":" + canonical.toString().hashCode()
+    }
+
+    /**
+     * Target identity ignoring the operation verb: element text/desc/id,
+     * else rounded coordinates, else app package, else the full signature.
+     */
+    private fun targetSignature(request: JSONObject, signature: String): String {
+        val parameters = request.optJSONObject("parameters") ?: return signature
+        for (key in listOf("text", "contentDesc", "resourceId", "label")) {
+            val value = parameters.optString(key).trim().lowercase()
+            if (value.isNotEmpty() && request.optString("operation") in INPUT_OPERATIONS) {
+                return "ui:$value"
+            }
+        }
+        if (parameters.has("x") && parameters.has("y")) {
+            val x = Math.round(parameters.optDouble("x") / 10.0) * 10
+            val y = Math.round(parameters.optDouble("y") / 10.0) * 10
+            return "ui:@$x,$y"
+        }
+        for (key in listOf("packageName", "package", "targetPackage", "component")) {
+            val value = parameters.optString(key).trim().lowercase()
+            if (value.isNotEmpty()) return "app:${value.substringBefore('/')}"
+        }
+        return signature
     }
 
     /** Snapshot reads must target the same window/display as the input. */
@@ -803,43 +843,155 @@ internal class AndroidUiServer(private val context: Context) {
     }
 
     /**
-     * Transport for one automation request with dead-Binder self-heal.
-     * Read-only operations are retried once on a freshly deployed server;
-     * input operations are never replayed (the tap may already have
-     * landed), they fail once with the stale endpoint cleared so the
-     * next step reconnects.
+     * Transport for one automation request with self-heal, each recovery
+     * at most once so a genuinely empty/secure page cannot loop:
+     * - dead Binder: read-only operations retry once on a freshly
+     *   deployed server; input operations are never replayed (the tap
+     *   may already have landed), they fail once with the stale endpoint
+     *   cleared so the next step reconnects.
+     * - stale window (get_page_info returns no UI tree, or the server
+     *   reports the selected window unavailable/closed/without a tree):
+     *   refresh the window list, drop a vanished window_id, reconnect
+     *   the UI server when the list itself is empty/unreadable, then
+     *   retry the read once. The reply carries a windowRecovery note so
+     *   the model never mistakes the fallback active window for the
+     *   original target.
      */
     private fun executeAutomationRaw(request: JSONObject): JSONObject {
         val operation = request.optString("operation")
         val readOnly = operation in READ_ONLY_OPERATIONS
-        var attempt = 0
+        var current = request
+        var deadRetried = false
+        var windowRecovered = false
+        var recoveryNote: String? = null
         while (true) {
             val endpoint = synchronized(this) { requireServer() }
             try {
-                check(endpoint.asBinder().isBinderAlive) { "界面服务已断连" }
-                val descriptor = checkNotNull(endpoint.executeAutomation(request.toString())) {
-                    "界面服务没有返回数据"
+                val data = callAutomation(endpoint, current)
+                if (operation == "get_page_info" && !windowRecovered && hasNoUiTree(data)) {
+                    windowRecovered = true
+                    val (adjusted, note) = recoverStaleWindow(endpoint, current)
+                    current = adjusted
+                    recoveryNote = note
+                    continue
                 }
-                val response = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
-                    .bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
-                check(response.getBoolean("success")) { response.getString("error") }
-                return response.getJSONObject("data")
+                if (recoveryNote != null) data.put("windowRecovery", recoveryNote)
+                return data
             } catch (error: Exception) {
                 val dead = error is DeadObjectException || error is RemoteException ||
                     !endpoint.asBinder().isBinderAlive
-                if (!dead) throw error
-                forgetServer(endpoint)
-                android.util.Log.w("OperitUiServer", "UI server binder died during $operation", error)
-                if (readOnly && attempt == 0) {
-                    attempt += 1
+                if (dead) {
+                    forgetServer(endpoint)
+                    android.util.Log.w("OperitUiServer", "UI server binder died during $operation", error)
+                    if (readOnly && !deadRetried) {
+                        deadRetried = true
+                        continue
+                    }
+                    throw IllegalStateException(
+                        if (readOnly) "界面服务断连，自动重连后仍失败。${shizukuGuidance()}"
+                        else "界面服务断连，已自动清理；为避免重复操作本次未重试，下一步会自动重连。",
+                        error,
+                    )
+                }
+                if (operation == "get_page_info" && !windowRecovered && isStaleWindowError(error)) {
+                    windowRecovered = true
+                    val (adjusted, note) = recoverStaleWindow(endpoint, current)
+                    current = adjusted
+                    recoveryNote = note
                     continue
                 }
-                throw IllegalStateException(
-                    if (readOnly) "界面服务断连，自动重连后仍失败。${shizukuGuidance()}"
-                    else "界面服务断连，已自动清理；为避免重复操作本次未重试，下一步会自动重连。",
-                    error,
-                )
+                if (windowRecovered && operation == "get_page_info") {
+                    throw IllegalStateException(
+                        "窗口已失效，自动刷新窗口列表/重连界面服务重试一次后仍读不到界面：" +
+                            (error.message ?: error.javaClass.simpleName) +
+                            "。请先 list_windows 确认窗口，或如实向用户汇报，不要反复读屏。",
+                        error,
+                    )
+                }
+                throw error
             }
+        }
+    }
+
+    /** One automation round-trip; success=false surfaces as an exception. */
+    private fun callAutomation(endpoint: IUiServer, request: JSONObject): JSONObject {
+        check(endpoint.asBinder().isBinderAlive) { "界面服务已断连" }
+        val descriptor = checkNotNull(endpoint.executeAutomation(request.toString())) {
+            "界面服务没有返回数据"
+        }
+        val response = ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+            .bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+        check(response.getBoolean("success")) { response.getString("error") }
+        return response.getJSONObject("data")
+    }
+
+    /** True when a page reply carries no usable tree (missing root, or a
+     *  childless root with no text/description). A lone labelled node
+     *  (e.g. a toast) still counts as a tree. */
+    private fun hasNoUiTree(data: JSONObject): Boolean {
+        val root = data.optJSONObject("uiElements") ?: return true
+        val children = root.optJSONArray("children")
+        if (children != null && children.length() > 0) return false
+        return root.optString("text").isEmpty() && root.optString("contentDesc").isEmpty()
+    }
+
+    /** Server-side stale-window signals from ShellUiAutomation. */
+    private fun isStaleWindowError(error: Exception): Boolean {
+        val message = error.message ?: return false
+        return "no UI tree" in message || "window is unavailable" in message ||
+            "window has closed" in message || "refresh list_windows" in message
+    }
+
+    /**
+     * Prepares the single stale-window retry: refreshes the window list
+     * on the current server; a requested window_id that vanished (or a
+     * server that must be reconnected, invalidating old ids) is dropped
+     * so the retry reads the active window. An empty/unreadable list
+     * means the server's semantic connection is stale, so the endpoint
+     * is forgotten and requireServer() redeploys/reconnects on retry.
+     */
+    private fun recoverStaleWindow(
+        endpoint: IUiServer,
+        request: JSONObject,
+    ): Pair<JSONObject, String> {
+        val adjusted = JSONObject(request.toString())
+        val parameters = adjusted.optJSONObject("parameters") ?: JSONObject().also {
+            adjusted.put("parameters", it)
+        }
+        val requestedId = parameters.opt("window_id")?.toString()
+            ?.takeIf { it.isNotEmpty() && it != "null" }
+        fun dropWindowId() { if (requestedId != null) parameters.remove("window_id") }
+        return try {
+            val windows = callAutomation(
+                endpoint,
+                JSONObject().put("operation", "list_windows").put("parameters", JSONObject()),
+            ).optJSONArray("windows") ?: JSONArray()
+            val ids = (0 until windows.length()).mapNotNull {
+                windows.optJSONObject(it)?.optString("windowId")?.takeIf { id -> id.isNotEmpty() }
+            }.toSet()
+            when {
+                ids.isEmpty() -> {
+                    forgetServer(endpoint)
+                    dropWindowId()
+                    android.util.Log.w("OperitUiServer", "Window list empty; reconnecting UI server")
+                    adjusted to "原窗口无界面树且窗口列表为空，已自动重连界面服务并改读当前活动窗口；" +
+                        "请核对返回的 packageName，不要假设仍是原窗口。"
+                }
+                requestedId != null && requestedId !in ids -> {
+                    dropWindowId()
+                    android.util.Log.w("OperitUiServer", "Window $requestedId vanished; reading active window")
+                    adjusted to "原窗口（$requestedId）已失效，已自动刷新窗口列表并改读当前活动窗口；" +
+                        "请核对返回的 packageName，不要假设仍是原窗口，需操作原应用时先 list_windows 重新选择。"
+                }
+                else -> adjusted to "原窗口无界面树，已自动刷新窗口列表并重试一次；" +
+                    "若仍为空，该页面可能不暴露节点，改用截图识别，不要凭空点击。"
+            }
+        } catch (error: Exception) {
+            forgetServer(endpoint)
+            dropWindowId()
+            android.util.Log.w("OperitUiServer", "Window list refresh failed; reconnecting UI server", error)
+            adjusted to "原窗口无界面树且窗口列表刷新失败，已自动重连界面服务并改读当前活动窗口；" +
+                "请核对返回的 packageName，不要假设仍是原窗口。"
         }
     }
 

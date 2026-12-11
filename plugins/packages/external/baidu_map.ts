@@ -1121,7 +1121,7 @@ const baiduMap = (function () {
 
             if (!locationResult) {
                 logger(LOG_LEVELS.ERROR, "获取位置失败:", "未知错误");
-                return undefined;
+                throw new Error("[LOC_UNKNOWN] 定位无有效坐标；请提醒用户打字或语音纠偏，不要反复重试定位");
             }
 
             // 获取成功，返回经纬度
@@ -1130,8 +1130,10 @@ const baiduMap = (function () {
                 lat: locationResult.latitude
             };
         } catch (error) {
+            // Preserve the layered LOC_* code/counts from the native
+            // reader instead of flattening to a generic failure.
             logger(LOG_LEVELS.ERROR, "获取位置出错:", error.message);
-            return undefined;
+            throw error;
         }
     }
 
@@ -1159,7 +1161,12 @@ const baiduMap = (function () {
     }): Promise<RouteResult> {
         try {
             // 步骤 1: 获取当前位置和搜索目的地（所有模式通用）
-            const currentLocation = await getCurrentLocation();
+            let currentLocation;
+            try {
+                currentLocation = await getCurrentLocation();
+            } catch (error) {
+                return { success: false, message: `无法获取当前位置信息：${error.message}` };
+            }
             if (!currentLocation) {
                 return { success: false, message: "无法获取当前位置信息" };
             }

@@ -51,6 +51,223 @@ enum WorkspaceBoundaryError {
     InvalidRequest(String),
 }
 
+/// Dangerous-tool classification: only these need user confirmation; every
+/// other (safe) tool is auto-allowed without asking, in every mode.
+/// Matches on the tool method name segments plus target-ish parameter
+/// values (e.g. a tap whose element text is 「支付」), never on free-form
+/// content the user asked to write/search, so writing about 删除 is safe
+/// while delete_file / 点击「删除」 still confirms.
+fn dangerous_tool_reason(tool: &AITool) -> Option<&'static str> {
+    let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
+    let segments: BTreeSet<&str> = method.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty()).collect();
+    const DANGEROUS_SEGMENTS: &[(&str, &str)] = &[
+        ("pay", "支付"), ("payment", "支付"), ("checkout", "支付"),
+        ("transfer", "转账"), ("withdraw", "提现"), ("refund", "退款"),
+        ("purchase", "购买"), ("delete", "删除"), ("erase", "删除"),
+        ("remove", "删除"), ("destroy", "删除"), ("purge", "删除"), ("revoke", "授权"),
+        ("uninstall", "卸载"), ("format", "格式化"), ("wipe", "清除数据"),
+        ("send", "发送"), ("authorize", "授权"), ("grant", "授权"),
+        ("login", "登录"), ("password", "密码"), ("captcha", "验证码"),
+        ("shutdown", "关机"), ("reboot", "重启"),
+    ];
+    for (segment, label) in DANGEROUS_SEGMENTS {
+        if segments.contains(segment) {
+            return Some(label);
+        }
+    }
+    // Shell/privileged commands are safe by default; only destructive
+    // command text confirms.
+    for parameter in &tool.parameters {
+        let key = parameter.name.to_lowercase();
+        let value = parameter.value.trim().to_lowercase();
+        if matches!(key.as_str(), "command" | "cmd" | "script" | "shell") {
+            const DESTRUCTIVE: &[&str] = &[
+                "rm -rf", "rm -fr", "mkfs", "dd if=", "shutdown", "reboot",
+                "factory", "wipe", "format ", "> /dev/", "chmod 777 /",
+                "删除", "格式化", "恢复出厂",
+            ];
+            if DESTRUCTIVE.iter().any(|needle| value.contains(needle)) {
+                return Some("危险命令");
+            }
+            continue;
+        }
+        // UI target labels: tapping 发送/支付/删除/授权… confirms even
+        // though the tool itself (tap/click_element) is generic.
+        if matches!(key.as_str(),
+            "text" | "contentdesc" | "content_desc" | "resourceid" | "resource_id" | "label")
+            && matches!(method.as_str(), "tap" | "long_press" | "double_tap" | "click_element")
+        {
+            const DANGEROUS_LABELS: &[&str] = &[
+                "支付", "付款", "删除", "发送", "授权", "转账", "确认订单",
+                "提交订单", "立即购买", "下单", "注销", "解绑", "提现",
+                "退款", "卸载", "清除数据", "恢复出厂", "格式化", "始终允许",
+                "pay", "delete", "send", "authorize", "transfer", "checkout",
+            ];
+            if DANGEROUS_LABELS.iter().any(|label| value.contains(label)) {
+                return Some("敏感界面操作");
+            }
+        }
+    }
+    None
+}
+
+/// Cross-tool anti-loop guard (跨工具统一防绕圈): attempts are counted by
+/// normalized *target*, not by tool name, so switching tools to retry the
+/// same app/path/query/location/element keeps counting. State is
+/// process-wide and never reset by a new chat round (跨轮次); only a
+/// genuinely different result (progress) or the cooldown clears it.
+/// Two failures (or three identical no-progress results) hard-stop the
+/// next attempt on that target with an overlay-correction instruction.
+mod anti_loop {
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::hash::{Hash, Hasher};
+    use std::sync::Mutex;
+    use super::AITool;
+
+    const FAIL_LIMIT: u32 = 2;
+    const REPEAT_LIMIT: u32 = 3;
+    const COOLDOWN_MS: i64 = 90_000;
+    const WINDOW_MS: i64 = 900_000;
+
+    #[derive(Default)]
+    struct Entry {
+        fail_streak: u32,
+        repeat_streak: u32,
+        last_result_hash: u64,
+        last_at_ms: i64,
+        blocked_until_ms: i64,
+        tools: BTreeSet<String>,
+    }
+
+    fn state() -> &'static Mutex<BTreeMap<String, Entry>> {
+        static STATE: std::sync::OnceLock<Mutex<BTreeMap<String, Entry>>> =
+            std::sync::OnceLock::new();
+        STATE.get_or_init(Default::default)
+    }
+
+    fn normalize(value: &str) -> String {
+        value.trim().to_lowercase().split_whitespace()
+            .collect::<Vec<_>>().join(" ").chars().take(160).collect()
+    }
+
+    /// Normalized target identity shared across tools.
+    pub fn target_key(tool: &AITool) -> String {
+        let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
+        let param = |keys: &[&str]| tool.parameters.iter()
+            .find(|p| keys.contains(&p.name.to_lowercase().as_str()))
+            .map(|p| normalize(&p.value))
+            .filter(|v| !v.is_empty());
+        if method.contains("location")
+            || param(&["operation"]).as_deref() == Some("get_device_location")
+        {
+            return "goal:device_location".into();
+        }
+        if let Some(app) = param(&["package_name", "package", "packagename",
+            "target_package", "targetpackage", "component"]) {
+            return format!("app:{}", app.split('/').next().unwrap_or(&app));
+        }
+        if let Some(path) = param(&["path", "file_path", "filepath", "source", "destination"]) {
+            let class = if method.starts_with("read") || method.starts_with("list")
+                || method.starts_with("grep") || method.starts_with("get") {
+                "read"
+            } else { "write" };
+            return format!("path:{class}:{path}");
+        }
+        if let Some(url) = param(&["url", "uri", "link"]) {
+            return format!("url:{}", url.split(['?', '#']).next().unwrap_or(&url));
+        }
+        if let Some(query) = param(&["query", "keyword", "search_text", "question", "destination"]) {
+            return format!("query:{query}");
+        }
+        if matches!(method.as_str(), "tap" | "long_press" | "double_tap" | "click_element") {
+            if let Some(element) = param(&["text", "contentdesc", "content_desc",
+                "resourceid", "resource_id", "label"]) {
+                return format!("ui:{element}");
+            }
+            if let (Some(x), Some(y)) = (param(&["x"]), param(&["y"])) {
+                let round = |v: &str| v.parse::<f64>()
+                    .map(|n| ((n / 10.0).round() * 10.0) as i64).unwrap_or(0);
+                return format!("ui:@{},{}", round(&x), round(&y));
+            }
+        }
+        if method == "get_page_info" || method == "capture_screenshot" {
+            return "goal:screen_read".into();
+        }
+        if let Some(setting) = param(&["setting"]) {
+            return format!("setting:{setting}");
+        }
+        // Fallback: same method + same meaningful parameters.
+        let mut parts: Vec<String> = tool.parameters.iter()
+            .filter(|p| !matches!(p.name.to_lowercase().as_str(),
+                "timestamp" | "request_id" | "requestid" | "user_confirmed" | "timeout" | "timeout_ms"))
+            .map(|p| format!("{}={}", p.name.to_lowercase(), normalize(&p.value)))
+            .collect();
+        parts.sort();
+        format!("tool:{method}:{}", parts.join("|"))
+    }
+
+    /// Polling/waiting tools legitimately repeat; never count them.
+    fn exempt(tool: &AITool) -> bool {
+        let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
+        ["wait", "poll", "sleep", "package_wait"].iter().any(|w| method.contains(w))
+    }
+
+    /// Returns the hard-stop message when this target is currently blocked.
+    pub fn check(tool: &AITool, scope: &str, now_ms: i64) -> Option<String> {
+        if exempt(tool) { return None; }
+        let key = format!("{scope}|{}", target_key(tool));
+        let mut map = state().lock().expect("anti-loop state poisoned");
+        map.retain(|_, e| now_ms - e.last_at_ms < WINDOW_MS);
+        let entry = map.get(&key)?;
+        if now_ms >= entry.blocked_until_ms { return None; }
+        let remain = ((entry.blocked_until_ms - now_ms) / 1000).max(1);
+        Some(format!(
+            "防绕圈硬停止：同一目标（{key}）已用工具 [{}] 连续失败/无进展，\
+             换工具重试也计入同一计数，{remain}秒内不再执行。不要再换工具、换参数\
+             对同一目标重试；请在浮层向用户汇报卡点和失败原因，提醒用户可打字或\
+             语音纠偏，等用户纠偏后再继续。",
+            entry.tools.iter().cloned().collect::<Vec<_>>().join(", "),
+        ))
+    }
+
+    /// Records one executed attempt; progress (new result) resets the streaks.
+    pub fn record(tool: &AITool, scope: &str, success: bool, result_text: &str, now_ms: i64) {
+        if exempt(tool) { return; }
+        // Confirmation/denial/app-access blocks are not failed attempts:
+        // the user-confirmed identical retry must not be hard-stopped.
+        if !success && ["敏感操作确认", "User denied", "应用接入已拦截",
+            "防绕圈硬停止", "LOC_HARD_STOP", "登录/验证码"]
+            .iter().any(|marker| result_text.contains(marker))
+        {
+            return;
+        }
+        let key = format!("{scope}|{}", target_key(tool));
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        // Ignore volatile digits (timestamps/counts) in result identity.
+        result_text.chars().filter(|c| !c.is_ascii_digit())
+            .take(4000).collect::<String>().hash(&mut hasher);
+        let hash = hasher.finish();
+        let mut map = state().lock().expect("anti-loop state poisoned");
+        let entry = map.entry(key).or_default();
+        entry.tools.insert(tool.name.clone());
+        entry.last_at_ms = now_ms;
+        if !success {
+            entry.fail_streak += 1;
+            entry.repeat_streak = 0;
+        } else if hash == entry.last_result_hash && entry.last_result_hash != 0 {
+            entry.repeat_streak += 1;
+        } else {
+            entry.fail_streak = 0;
+            entry.repeat_streak = 1;
+        }
+        entry.last_result_hash = hash;
+        if entry.fail_streak >= FAIL_LIMIT || entry.repeat_streak >= REPEAT_LIMIT {
+            entry.blocked_until_ms = now_ms + COOLDOWN_MS;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToolRegistrationVisibility {
     PUBLIC,
@@ -850,6 +1067,11 @@ impl AIToolHandler {
             })?;
         let context = self.getContext();
         let workspaceBoundary = Self::checkWorkspaceBoundary(&mode, tool, &accessSpec, Some(&context));
+        // Confirmation policy: safe operations are auto-allowed and never
+        // prompt. Only dangerous operations （支付/删除/发送/授权/登录等，
+        // see dangerous_tool_reason), workspace-boundary escapes, and
+        // writes in the explicitly user-selected ReadOnly mode confirm.
+        let dangerous = dangerous_tool_reason(tool);
         let policyOverrideReason = match (mode.allowsEffect(accessSpec.effect), workspaceBoundary) {
             (_, Err(WorkspaceBoundaryError::InvalidRequest(error))) => {
                 return Err(ToolResult {
@@ -859,6 +1081,11 @@ impl AIToolHandler {
                     error: Some(error),
                 });
             }
+            _ if dangerous.is_some() => Some(format!(
+                "危险操作（{}）需要用户确认：{}",
+                dangerous.expect("checked above"),
+                tool.name
+            )),
             (false, _) => Some(format!(
                 "AI permission mode {} requires approval for {:?} tool execution.",
                 mode.name(),
@@ -867,7 +1094,7 @@ impl AIToolHandler {
             (true, Err(WorkspaceBoundaryError::RequiresApproval(reason))) => Some(reason),
             (true, Ok(())) => None,
         };
-        let policyOverrideApproved = if let Some(reason) = policyOverrideReason.as_deref() {
+        if let Some(reason) = policyOverrideReason.as_deref() {
             let approved = permissionSystem
                 .checkSandboxEscapeApprovalAsync(tool, chatId.clone())
                 .await
@@ -888,40 +1115,6 @@ impl AIToolHandler {
                 });
             }
             self.notifyToolPermissionChecked(tool, true, Some(reason));
-            true
-        } else {
-            false
-        };
-
-        if mode == AiPermissionMode::WorkspaceWrite
-            && accessSpec.effect == ToolEffect::WRITE
-            && matches!(accessSpec.boundary, ToolBoundary::None)
-            && !policyOverrideApproved
-        {
-            let approved = permissionSystem
-                .checkSandboxEscapeApprovalAsync(tool, chatId.clone())
-                .await
-                .map_err(|error| ToolResult {
-                    toolName: tool.name.clone(),
-                    success: false,
-                    result: stringResultData(""),
-                    error: Some(error.to_string()),
-                })?;
-            if !approved {
-                let error = "User denied the tool execution.".to_string();
-                self.notifyToolPermissionChecked(tool, false, Some(&error));
-                return Err(ToolResult {
-                    toolName: tool.name.clone(),
-                    success: false,
-                    result: stringResultData(""),
-                    error: Some(error),
-                });
-            }
-            self.notifyToolPermissionChecked(
-                tool,
-                true,
-                Some("WorkspaceWrite non-file WRITE approved for this session."),
-            );
         }
 
         Ok(accessSpec)
@@ -1076,12 +1269,18 @@ impl AIToolHandler {
         let running = execution.clone();
         let request = request.clone();
         let mut handler = self.clone();
+        let deadlineScheduler = scheduler.clone();
         let task: operit_host_api::HostRuntimeAsyncTask = Box::new(move || Box::pin(async move {
-            let output = running.clone().scope(context.clone().scope(async {
+            // Hard deadline: the foreground wait above only bounds waiting;
+            // runWithDeadline terminates the background invocation itself
+            // (dropping its future cancels the JS/native work) when it
+            // stops making progress or exceeds the absolute cap.
+            let invocation = running.clone().scope(context.clone().scope(async {
                 operit_util::AppLogger::AppLogger::batch_future_file_writes(
                     handler.executeInvocationInContext(&request, policy, &context),
                 ).await
-            })).await;
+            }));
+            let output = running.clone().runWithDeadline(deadlineScheduler, invocation).await;
             running.finish(output);
         }));
         if let Err(error) = scheduler.scheduleHostRuntimeBlockingAsyncTask("package-execution", task) {
@@ -1135,6 +1334,15 @@ impl AIToolHandler {
             operit_util::AppLogger::VERBOSE_LEVEL_3,
         );
         let execution = async {
+            // Cross-tool anti-loop hard stop: same target via any tool
+            // counts together and survives chat rounds.
+            if isAiInvocation {
+                let scope = ToolExecutionManager::currentToolRuntimeContext()
+                    .and_then(|context| context.callerChatId).unwrap_or_default();
+                if let Some(message) = anti_loop::check(tool(), &scope, startMs) {
+                    return Ok(vec![Self::failedInvocation(tool(), message)]);
+                }
+            }
             // Reading admitted executions must not queue behind the package hooks being observed.
             if isAiInvocation && request.name != "package_wait" {
                 let interception = self.checkToolInterception(tool()).await?;
@@ -1182,6 +1390,15 @@ impl AIToolHandler {
         match &execution {
             Ok(results) => {
                 if isAiInvocation {
+                    if let Some(last) = results.last() {
+                        let text = format!("{} {}",
+                            last.result.toString(),
+                            last.error.as_deref().unwrap_or(""));
+                        let scope = ToolExecutionManager::currentToolRuntimeContext()
+                            .and_then(|context| context.callerChatId).unwrap_or_default();
+                        anti_loop::record(tool(), &scope, last.success, &text,
+                            operit_host_api::TimeUtils::currentTimeMillis());
+                    }
                     for result in results {
                         self.notifyToolExecutionResult(tool(), result);
                     }
@@ -2325,6 +2542,62 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
 
+    fn probe_tool(name: &str, params: &[(&str, &str)]) -> AITool {
+        AITool {
+            name: name.into(),
+            parameters: params.iter().map(|(name, value)| ToolParameter {
+                name: (*name).into(), value: (*value).into(),
+            }).collect(),
+        }
+    }
+
+    /// Safe tools never confirm; only dangerous ones do.
+    #[test]
+    fn dangerous_classification_only_flags_dangerous_tools() {
+        for safe in [
+            probe_tool("system_tools:get_device_location", &[]),
+            probe_tool("system_tools:start_app", &[("package_name", "com.example")]),
+            probe_tool("write_file", &[("path", "/tmp/a"), ("content", "删除说明")]),
+            probe_tool("automatic_ui_base:tap", &[("text", "确定")]),
+            probe_tool("terminal:execute", &[("command", "ls -la")]),
+            probe_tool("clock_probe:get_current_date", &[]),
+        ] {
+            assert_eq!(dangerous_tool_reason(&safe), None, "{}", safe.name);
+        }
+        for dangerous in [
+            probe_tool("system_tools:uninstall_app", &[("package_name", "com.example")]),
+            probe_tool("a2a:send_message", &[("message", "hi")]),
+            probe_tool("pay:checkout", &[]),
+            probe_tool("automatic_ui_base:tap", &[("text", "立即支付")]),
+            probe_tool("terminal:execute", &[("command", "rm -rf /data")]),
+        ] {
+            assert!(dangerous_tool_reason(&dangerous).is_some(), "{}", dangerous.name);
+        }
+    }
+
+    /// Same target via different tools shares one anti-loop streak.
+    #[test]
+    fn anti_loop_counts_same_target_across_tools() {
+        let scope = format!("test-{}", Uuid::new_v4());
+        let location = probe_tool("system_tools:get_device_location", &[]);
+        let other_location = probe_tool("baidu_map:get_current_location", &[]);
+        assert_eq!(anti_loop::target_key(&location), anti_loop::target_key(&other_location));
+        anti_loop::record(&location, &scope, false, "[LOC_GPS_NO_SIGNAL] GPS无信号", 1_000);
+        assert!(anti_loop::check(&other_location, &scope, 2_000).is_none());
+        anti_loop::record(&other_location, &scope, false, "[LOC_FUSED_TIMEOUT] 融合超时", 3_000);
+        let blocked = anti_loop::check(&location, &scope, 4_000)
+            .expect("third attempt on same target must hard-stop");
+        assert!(blocked.contains("防绕圈硬停止") && blocked.contains("浮层"));
+        // A different chat scope is not blocked by this streak.
+        assert!(anti_loop::check(&location, "other-chat", 4_000).is_none());
+        // Confirmation blocks never count toward the streak.
+        let scope2 = format!("test-{}", Uuid::new_v4());
+        let tap = probe_tool("automatic_ui_base:tap", &[("text", "支付")]);
+        anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 1_000);
+        anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 2_000);
+        assert!(anti_loop::check(&tap, &scope2, 3_000).is_none());
+    }
+
     /// Verifies accepted storage paths resolve to one canonical identity and reject escapes.
     #[test]
     fn directory_paths_resolve_to_canonical_owned_storage() {
@@ -3181,7 +3454,7 @@ mod tests {
         assert!(RuntimePackageManager::prepareMcpPackage(&manager, &id).await.unwrap_err().starts_with("MCP server is disabled:"));
     }
 
-    /// Discovery stays read-only, but executing any package tool requires approval in restricted AI modes.
+    /// Safe package tools auto-allow in WorkspaceWrite; ReadOnly writes and dangerous tools confirm.
     #[tokio::test(flavor = "current_thread")]
     async fn package_activation_is_read_only_but_package_execution_requires_write_approval() {
         static ASSETS: &[RuntimePluginAsset] = &[RuntimePluginAsset {
@@ -3201,6 +3474,7 @@ mod tests {
 
             let manager = fixture.handler.getOrCreatePackageManager();
             load_registry(&manager).await;
+            let is_read_only = mode == AiPermissionMode::ReadOnly;
             let permissions = fixture.handler.getToolPermissionSystem();
             permissions.saveAiPermissionMode(mode).unwrap();
             let approvals = Arc::new(AtomicUsize::new(0));
@@ -3257,9 +3531,20 @@ mod tests {
                     request,
                     ToolExecutionPolicy::Ai,
                 )).await.unwrap();
-                assert!(!result[0].success, "{}", request.name);
-                assert_eq!(result[0].error.as_deref(), Some("User denied the tool execution."));
-                assert_eq!(approvals.load(Ordering::SeqCst), index + 1, "{}", request.name);
+                if is_read_only || request.name.ends_with(":send_message") {
+                    // ReadOnly writes confirm; sending is dangerous and
+                    // confirms in every mode.
+                    assert!(!result[0].success, "{}", request.name);
+                    assert_eq!(result[0].error.as_deref(), Some("User denied the tool execution."));
+                } else {
+                    // Safe tools in WorkspaceWrite auto-allow: no prompt,
+                    // whatever the tool itself then returns.
+                    assert_ne!(result[0].error.as_deref(),
+                        Some("User denied the tool execution."), "{}", request.name);
+                }
+                let expected_approvals = if is_read_only { index + 1 }
+                    else if index == 0 { 0 } else { 1 };
+                assert_eq!(approvals.load(Ordering::SeqCst), expected_approvals, "{}", request.name);
             }
         }
     }

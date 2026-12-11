@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/bridge/OperitRuntimeBridge.dart';
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/host/SelectedFileInput.dart';
+import '../../../../core/logging/TaskLogRecorder.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import 'WorkspaceFileModels.dart';
@@ -198,25 +199,41 @@ class ChatViewModel {
     // A queued send carries its own captured attachments; Core consumed those
     // records from the composer when the draft entered the queue.
     final attachments = attachmentsOverride ?? await _chat.attachments();
-    await _chat.sendUserMessage(
-      promptFunctionType: core_proxy.PromptFunctionType.chat,
-      participantId: null,
-      chatIdOverride: chatIdOverride,
-      messageText: text,
-      proxySenderNameOverride: null,
-      chatProviderIdOverride: null,
-      chatModelIdOverride: null,
-      attachments: attachments,
-      replyToMessage: replyToMessage,
-      turnOptions: const core_proxy.ChatTurnOptions(
-        persistTurn: true,
-        notifyReply: null,
-        hideUserMessage: false,
-        disableWarning: false,
-        continuation: null,
-        chatInputSubmitRequestedHandled: true,
-      ),
-    );
+    final taskChatId = await _taskLogChatId(chatIdOverride);
+    if (taskChatId != null) {
+      TaskLogRecorder.beginTask(
+        chatId: taskChatId,
+        title: text,
+        messages: watchMessages(taskChatId),
+        states: watchChatState(taskChatId),
+      );
+    }
+    try {
+      await _chat.sendUserMessage(
+        promptFunctionType: core_proxy.PromptFunctionType.chat,
+        participantId: null,
+        chatIdOverride: chatIdOverride,
+        messageText: text,
+        proxySenderNameOverride: null,
+        chatProviderIdOverride: null,
+        chatModelIdOverride: null,
+        attachments: attachments,
+        replyToMessage: replyToMessage,
+        turnOptions: const core_proxy.ChatTurnOptions(
+          persistTurn: true,
+          notifyReply: null,
+          hideUserMessage: false,
+          disableWarning: false,
+          continuation: null,
+          chatInputSubmitRequestedHandled: true,
+        ),
+      );
+    } catch (error) {
+      if (taskChatId != null) {
+        TaskLogRecorder.noteSendFailed(taskChatId, error);
+      }
+      rethrow;
+    }
     debugPrint('Chat send accepted chatId=${chatIdOverride ?? 'current'}');
     if (attachmentsOverride == null && attachments.isNotEmpty) {
       await _chat.clearAttachments();
@@ -261,8 +278,25 @@ class ChatViewModel {
     return ChatInputSubmitDecision.fromJson(result as Map<String, Object?>);
   }
 
+  /// Resolves the chat a task-log entry belongs to; null skips
+  /// recording instead of ever blocking the send.
+  Future<String?> _taskLogChatId(String? chatIdOverride) async {
+    if (chatIdOverride != null && chatIdOverride.isNotEmpty) {
+      return chatIdOverride;
+    }
+    try {
+      final chatId = await watchCurrentChatId().first.timeout(
+        const Duration(seconds: 2),
+      );
+      return chatId == null || chatId.isEmpty ? null : chatId;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Cancels generation for the specified chat without changing the active UI selection.
   Future<void> cancelMessage(String chatId) {
+    TaskLogRecorder.noteCancelled(chatId);
     return _chat.cancelMessage(chatId: chatId);
   }
 
@@ -271,6 +305,7 @@ class ChatViewModel {
     required String chatId,
     required String messageText,
   }) {
+    TaskLogRecorder.noteSupplement(chatId, messageText);
     return _chat.steerMessage(chatId: chatId, messageText: messageText);
   }
 
@@ -280,6 +315,13 @@ class ChatViewModel {
     required String messageText,
     List<AttachmentInfo> attachments = const <AttachmentInfo>[],
   }) {
+    // Watch now so the dequeued turn is recorded when Core starts it.
+    TaskLogRecorder.watchChat(
+      chatId: chatId,
+      pendingTitle: messageText,
+      messages: watchMessages(chatId),
+      states: watchChatState(chatId),
+    );
     return _chat.enqueuePendingQueueMessage(
       chatId: chatId,
       messageText: messageText,
@@ -575,11 +617,24 @@ class ChatViewModel {
     int messageTimestamp,
     String editedContent,
   ) {
-    return _chat.rewindAndResendMessage(
+    TaskLogRecorder.beginTask(
       chatId: chatId,
-      messageTimestamp: messageTimestamp,
-      editedContent: editedContent,
+      title: editedContent,
+      messages: watchMessages(chatId),
+      states: watchChatState(chatId),
     );
+    return _chat
+        .rewindAndResendMessage(
+          chatId: chatId,
+          messageTimestamp: messageTimestamp,
+          editedContent: editedContent,
+        )
+        .then((accepted) {
+          if (!accepted) {
+            TaskLogRecorder.noteSendFailed(chatId, '编辑后重发被拒绝');
+          }
+          return accepted;
+        });
   }
 
   /// Previews workspace changes associated with a message timestamp.
@@ -596,10 +651,21 @@ class ChatViewModel {
 
   /// Regenerates one AI message identified by timestamp.
   Future<void> regenerateSingleAiMessage(String chatId, int messageTimestamp) {
-    return _chat.regenerateSingleAiMessage(
+    TaskLogRecorder.beginTask(
       chatId: chatId,
-      messageTimestamp: messageTimestamp,
+      title: '重新生成回复',
+      messages: watchMessages(chatId),
+      states: watchChatState(chatId),
     );
+    return _chat
+        .regenerateSingleAiMessage(
+          chatId: chatId,
+          messageTimestamp: messageTimestamp,
+        )
+        .catchError((Object error, StackTrace stackTrace) {
+          TaskLogRecorder.noteSendFailed(chatId, error);
+          Error.throwWithStackTrace(error, stackTrace);
+        });
   }
 
   Future<void> createBranch(int timestamp) {

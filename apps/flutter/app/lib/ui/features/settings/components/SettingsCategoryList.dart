@@ -57,6 +57,7 @@ class SettingsCategoryList extends StatelessWidget {
           categories: <SettingsCategory>[
             SettingsCategory.accessLinks,
             SettingsCategory.data,
+            SettingsCategory.taskLog,
             SettingsCategory.about,
           ],
         ),
