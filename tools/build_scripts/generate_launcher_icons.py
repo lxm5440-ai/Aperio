@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate legacy mipmap launcher PNGs for the Aperio arch icon.
+"""Generate legacy mipmap launcher PNGs for the Aperio Ap icon.
 
 The adaptive icon (API 26+) is vector drawables; pre-26 devices and the
 in-app asset use mipmap-*/ic_launcher.png. Binary PNGs are generated at
@@ -13,24 +13,54 @@ import zlib
 from pathlib import Path
 
 # Design space matches the 108x108 adaptive-icon viewport.
-BG = (246, 222, 178)       # warm sand
-CREAM = (255, 243, 220)
-PEACH = (249, 169, 120)
-TEAL = (14, 124, 134)
-# (x1, x2, y_top, color) concentric arches, bottom at y=108 (full bleed).
-ARCHES = [
-    (22, 86, 22, CREAM),
-    (30, 78, 32, PEACH),
-    (38, 70, 42, TEAL),
-    (45, 63, 51, BG),
-]
-DOTS = []
-for y, r in zip([52, 59, 66, 73, 80, 87, 94], [1.2, 1.9, 2.4, 2.2, 1.7, 1.3, 0.9]):
-    DOTS.append((26, y, r))
-    DOTS.append((82, y, r))
-for ang, r in [(150, 1.5), (125, 2.0), (100, 1.3), (75, 1.0), (50, 1.4), (28, 0.9)]:
-    a = math.radians(ang)
-    DOTS.append((54 + 28 * math.cos(a), 54 - 28 * math.sin(a), r))
+# Ap monogram: teal arch A + peach p with sound-wave tail on warm cream.
+BG = (253, 231, 198)
+TEAL = (7, 134, 137)
+PEACH = (250, 154, 126)
+
+# A outer polygon (arch top approximated) and inner counter triangle.
+A_OUTER = [(21,77),(27.5,39),(31,30),(38,28),(45,30),(48.5,39),(55,77),(45.5,77),(43.5,64),(32.5,64),(30.5,77)]
+A_HOLE = [(38,40.5),(41.8,56),(34.2,56)]
+# Sound-wave arcs: annular sectors centred under the p bowl.
+ARCS = [(15.5,2.2),(21.5,2.2),(27.5,2.2)]
+ARC_CENTER = (63, 58)
+
+
+def inside_poly(x, y, poly):
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            if x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+                inside = not inside
+    return inside
+
+
+def color_at(x, y):
+    # p stem (rounded bottom) + bowl ring
+    if 58 <= x <= 66 and 38 <= y <= 82:
+        return PEACH
+    if (x - 62) ** 2 + (y - 82) ** 2 <= 16 and y > 82:
+        return PEACH
+    d_bowl = math.hypot(x - 77, y - 53)
+    if 7.5 <= d_bowl <= 15:
+        return PEACH
+    # sound-wave arcs, lower-right quadrant only
+    dx, dy = x - ARC_CENTER[0], y - ARC_CENTER[1]
+    if dx > 2 and dy > 2:
+        d = math.hypot(dx, dy)
+        ang = math.degrees(math.atan2(dy, dx))
+        if 18 <= ang <= 82:
+            for r, half in ARCS:
+                if abs(d - r) <= half:
+                    return PEACH
+    # A with counter hole
+    if inside_poly(x, y, A_OUTER) and not inside_poly(x, y, A_HOLE):
+        return TEAL
+    return BG
+
 
 DENSITIES = {
     "mipmap-mdpi": 48,
@@ -39,24 +69,6 @@ DENSITIES = {
     "mipmap-xxhdpi": 144,
     "mipmap-xxxhdpi": 192,
 }
-
-
-def inside_arch(x, y, x1, x2, y_top):
-    r = (x2 - x1) / 2
-    cx, cy = (x1 + x2) / 2, y_top + r
-    if y >= cy:
-        return x1 <= x <= x2
-    return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
-
-
-def color_at(x, y):
-    for cx, cy, r in DOTS:
-        if (x - cx) ** 2 + (y - cy) ** 2 <= r * r:
-            return TEAL
-    for x1, x2, y_top, color in reversed(ARCHES):
-        if inside_arch(x, y, x1, x2, y_top):
-            return color
-    return BG
 
 
 def render(size, ss=4):
