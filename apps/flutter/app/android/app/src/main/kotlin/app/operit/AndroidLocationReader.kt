@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import androidx.core.os.CancellationSignal
@@ -17,6 +19,9 @@ import org.json.JSONObject
 class AndroidLocationReader(private val activity: MainActivity) {
     private val permissionLock = Any()
     private var permissionLatch: CountDownLatch? = null
+    private val readLock = Any()
+    @Volatile private var cachedFix: Location? = null
+    @Volatile private var cachedAtMs: Long = 0
 
     companion object {
         private const val PERMISSION_REQUEST_CODE = 48261
@@ -56,7 +61,9 @@ class AndroidLocationReader(private val activity: MainActivity) {
     }
 
     /** Acquires one current location with cancellation and an exact caller timeout. */
-    fun read(params: JSONObject): Map<String, Any> {
+    fun read(params: JSONObject): Map<String, Any> = synchronized(readLock) { readInternal(params) }
+
+    private fun readInternal(params: JSONObject): Map<String, Any> {
         val timeout = params.getInt("timeout")
         require(timeout > 0) { "Location timeout must be positive" }
         val highAccuracy = params.getBoolean("highAccuracy")
@@ -64,25 +71,66 @@ class AndroidLocationReader(private val activity: MainActivity) {
         authorize(highAccuracy)
         val manager = activity.getSystemService(LocationManager::class.java)
             ?: error("Android LocationManager is unavailable")
-        val provider = if (highAccuracy) LocationManager.GPS_PROVIDER else LocationManager.NETWORK_PROVIDER
-        check(manager.isProviderEnabled(provider)) { "The requested location provider is disabled: $provider" }
-        val cancellation = CancellationSignal()
-        val completed = CountDownLatch(1)
-        var fix: Location? = null
-        try {
-            LocationManagerCompat.getCurrentLocation(manager, provider, cancellation,
-                ContextCompat.getMainExecutor(activity)) { location ->
-                fix = location
-                completed.countDown()
+        // 30s process cache: repeated calls never re-wake GPS.
+        cachedFix?.let { c ->
+            if (SystemClock.elapsedRealtime() - cachedAtMs < 30_000 &&
+                (!highAccuracy || c.accuracy <= 100f)) {
+                return resultMap(c, includeAddress, "cache")
             }
-            check(completed.await(timeout.toLong(), TimeUnit.SECONDS)) { "Current location request timed out" }
-            val location = fix ?: error("The location provider did not return a current position")
-            val address = if (includeAddress) {
-                check(Geocoder.isPresent()) { "Android reverse geocoding is unavailable" }
-                val addresses = Geocoder(activity, Locale.getDefault()).getFromLocation(
-                    location.latitude, location.longitude, 1)
-                check(!addresses.isNullOrEmpty()) { "No address was returned for the current position" }
-                addresses[0]
+        }
+        // Fresh last-known from any provider (fused first) beats waking GPS.
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            if (highAccuracy) { add(LocationManager.GPS_PROVIDER); add(LocationManager.NETWORK_PROVIDER) }
+            else { add(LocationManager.NETWORK_PROVIDER); add(LocationManager.GPS_PROVIDER) }
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        var stale: Location? = null
+        for (p in providers) {
+            val last = try { manager.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+            if (stale == null || last.time > stale.time) stale = last
+            if (System.currentTimeMillis() - last.time < 120_000 &&
+                (!highAccuracy || last.accuracy <= 100f)) {
+                cachedFix = last; cachedAtMs = SystemClock.elapsedRealtime()
+                return resultMap(last, includeAddress, "last-known")
+            }
+        }
+        var location: Location? = null
+        val deadline = SystemClock.elapsedRealtime() + timeout * 1000L
+        for (p in providers.dropLast(1)) {
+            if (!manager.isProviderEnabled(p)) continue
+            val remain = deadline - SystemClock.elapsedRealtime()
+            if (remain <= 500) break
+            val slice = if (p == providers.first()) maxOf(1000L, remain * 2 / 5) else remain
+            val cancellation = CancellationSignal()
+            val completed = CountDownLatch(1)
+            var fix: Location? = null
+            try {
+                LocationManagerCompat.getCurrentLocation(manager, p, cancellation,
+                    ContextCompat.getMainExecutor(activity)) { loc -> fix = loc; completed.countDown() }
+                if (completed.await(slice, TimeUnit.MILLISECONDS) && fix != null) {
+                    location = fix; break
+                }
+            } catch (_: Exception) { } finally { cancellation.cancel() }
+        }
+        if (location == null) {
+            val s = stale
+            if (s != null && System.currentTimeMillis() - s.time < 600_000) {
+                return resultMap(s, includeAddress, "stale")
+            }
+            error("定位超时且无可用缓存位置；请提醒用户打字或语音纠偏，或到室外重试")
+        }
+        val loc = location
+        cachedFix = loc; cachedAtMs = SystemClock.elapsedRealtime()
+        return resultMap(loc, includeAddress, "live")
+    }
+
+    private fun resultMap(location: Location, includeAddress: Boolean, source: String): Map<String, Any> {
+        val provider = location.provider ?: "unknown"
+            val address = if (includeAddress && Geocoder.isPresent()) {
+                try { Geocoder(activity, Locale.getDefault())
+                    .getFromLocation(location.latitude, location.longitude, 1)?.firstOrNull()
+                } catch (_: Exception) { null }
             } else null
             return mapOf(
                 "latitude" to location.latitude,
@@ -90,15 +138,12 @@ class AndroidLocationReader(private val activity: MainActivity) {
                 "accuracy" to location.accuracy,
                 "provider" to provider,
                 "timestamp" to location.time,
-                "rawData" to JSONObject(mapOf("altitude" to location.altitude,
+                "rawData" to JSONObject(mapOf("source" to source, "altitude" to location.altitude,
                     "speed" to location.speed, "bearing" to location.bearing)).toString(),
-                "address" to if (address == null) "" else requireNotNull(address.getAddressLine(0)) { "Reverse geocoder omitted the address" },
-                "city" to if (address == null) "" else requireNotNull(address.locality) { "Reverse geocoder omitted the city" },
-                "province" to if (address == null) "" else requireNotNull(address.adminArea) { "Reverse geocoder omitted the province" },
-                "country" to if (address == null) "" else requireNotNull(address.countryName) { "Reverse geocoder omitted the country" },
+                "address" to if (address == null) "" else address.getAddressLine(0) ?: "",
+                "city" to if (address == null) "" else address.locality ?: address.subAdminArea ?: "",
+                "province" to if (address == null) "" else address.adminArea ?: "",
+                "country" to if (address == null) "" else address.countryName ?: "",
             )
-        } finally {
-            cancellation.cancel()
-        }
     }
 }

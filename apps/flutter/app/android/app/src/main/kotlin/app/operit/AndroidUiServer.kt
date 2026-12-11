@@ -265,6 +265,9 @@ internal class AndroidUiServer(private val context: Context) {
                     else { verifyReadHash = hash; verifyReadCount = 1 }
                     verifyReadCount
                 }
+                if (reads > 3) {
+                    error("防打转：同一界面已连续读取${reads}次且无变化，已硬停止。请在浮层提醒用户可打字或语音纠偏，并汇报卡点，不要再读屏重试。")
+                }
                 if (reads >= 3) {
                     response.put(
                         "verificationCap",

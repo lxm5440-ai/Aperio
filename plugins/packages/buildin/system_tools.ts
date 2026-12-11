@@ -242,8 +242,16 @@ async function get_app_usage_time(params: UsageParams): Promise<ToolResponse> {
 }
 
 /** Gets the current device location. */
+let locationCache: { at: number; data: unknown } | null = null;
 async function get_device_location(params: { high_accuracy?: boolean; timeout?: number }): Promise<ToolResponse> {
-    const result = await Tools.System.getLocation(params.high_accuracy ?? false, params.timeout ?? 10);
+    if (locationCache && Date.now() - locationCache.at < 60000) {
+        return { success: true, message: "缓存位置（60秒内，勿重复调用）", data: locationCache.data };
+    }
+    const result: any = await Tools.System.getLocation(params.high_accuracy ?? false, params.timeout ?? 10);
+    if (!result || typeof result.latitude !== "number" || typeof result.longitude !== "number" || (result.latitude === 0 && result.longitude === 0)) {
+        return { success: false, message: "定位无有效坐标，已停止重复定位；请提醒用户打字或语音纠偏，或检查定位开关", data: result };
+    }
+    locationCache = { at: Date.now(), data: result };
     return { success: true, message: "成功获取位置信息", data: result };
 }
 

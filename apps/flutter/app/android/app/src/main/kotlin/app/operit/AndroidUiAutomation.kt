@@ -326,27 +326,26 @@ internal class AndroidUiAutomation(
      *   never used unless the user opens it in Settings.
      */
     private fun readSelectedProvider(request: JSONObject): JSONObject {
-        if (uiServer.accessibilityEnabled()) {
-            return readResponse(requireProvider(), request)
+        // Permission auto-best: Root/Shizuku privileged channel first,
+        // accessibility only when user enabled it (read fallback only,
+        // input never auto-retried to avoid duplicate actions).
+        if (uiServer.isAuthorized()) {
+            try {
+                return uiServer.executeAutomation(request)
+            } catch (error: Exception) {
+                val readOnly = request.optString("operation") in
+                    setOf("get_page_info", "list_windows", "capture_screenshot", "wait_for_element")
+                if (readOnly && uiServer.accessibilityEnabled()) {
+                    return readResponse(requireProvider(), request)
+                }
+                throw IllegalStateException(
+                    "Root/Shizuku 界面操作失败：" + (error.message ?: error.javaClass.simpleName) +
+                        "。请提醒用户可打字或语音纠偏。" + AndroidUiServer.shizukuGuidance(), error)
+            }
         }
-        if (!uiServer.isAuthorized()) {
-            OperationOverlayService.showShizukuUnavailable(context)
-            error(
-                "Shizuku未运行或未授权，界面操作无法进行（默认仅 Shizuku，未改用无障碍）。" +
-                    "请如实告知用户，并引导启动/配对 Shizuku；也可提示去设置打开无障碍通道作为备选，但不要擅自切换。" +
-                    AndroidUiServer.shizukuGuidance()
-            )
-        }
-        try {
-            return uiServer.executeAutomation(request)
-        } catch (error: Exception) {
-            throw IllegalStateException(
-                "Shizuku 界面操作失败（默认仅 Shizuku，未改用无障碍）：" +
-                    (error.message ?: error.javaClass.simpleName) + "。" +
-                    AndroidUiServer.shizukuGuidance(),
-                error,
-            )
-        }
+        if (uiServer.accessibilityEnabled()) return readResponse(requireProvider(), request)
+        OperationOverlayService.showShizukuUnavailable(context)
+        error("Root/Shizuku 未授权且无障碍通道未打开，界面操作无法进行。请提醒用户打字或语音纠偏，或引导启动 Shizuku/打开无障碍通道。" + AndroidUiServer.shizukuGuidance())
     }
 
     /** Reads a response from a specific binding without reconnecting mid-operation. */
