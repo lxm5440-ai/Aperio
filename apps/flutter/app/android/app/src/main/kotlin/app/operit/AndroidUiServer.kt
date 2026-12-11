@@ -15,6 +15,7 @@ import android.util.Base64
 import app.operit.core.tools.system.AndroidPrivilegedCommandExecutor
 import app.operit.core.tools.system.AndroidPrivilegedCommandTarget
 import app.operit.windowserver.IUiServer
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -1207,18 +1208,51 @@ internal class AndroidUiServer(private val context: Context) {
         if (server === endpoint) server = null
     }
 
-    /** Stages a dedicated DEX archive in shell-owned tmp and receives its nonce-bound Binder. */
+    /**
+     * Deploys the UI server with automatic recovery: Shizuku staging in
+     * /data/local/tmp first; if that is denied (stale dirs, broken shell
+     * identity, Samsung tmp restrictions) it cleans its own stale dirs and
+     * retries, then falls back to Root in tmp, then Root staging from the
+     * app cache dir. The user is never asked to re-pair Shizuku for a
+     * staging failure when another authorized channel can do the job.
+     */
     private fun requireServer(): IUiServer {
         check(!released) { "Android window owner has been released" }
         liveServer()?.let { return it }
         check(Build.VERSION.SDK_INT >= 30) { "Native Android windows require Android 11 or newer" }
-        val target = when {
-            AndroidPrivilegeAuthorization.isShizukuAuthorized() -> AndroidPrivilegedCommandTarget.Shizuku
-            AndroidPrivilegeAuthorization.hasRootConsent(context) -> AndroidPrivilegedCommandTarget.RootAuto
-            else -> throw SecurityException("界面读取需要已授权的 Shizuku 或 Root。" + shizukuGuidance())
+        val shizuku = AndroidPrivilegeAuthorization.isShizukuAuthorized()
+        val root = AndroidPrivilegeAuthorization.hasRootConsent(context)
+        if (!shizuku && !root) {
+            throw SecurityException("界面读取需要已授权的 Shizuku 或 Root。" + shizukuGuidance())
         }
+        val attempts = mutableListOf<Pair<AndroidPrivilegedCommandTarget, String?>>()
+        if (shizuku) attempts += AndroidPrivilegedCommandTarget.Shizuku to "/data/local/tmp"
+        if (root) {
+            attempts += AndroidPrivilegedCommandTarget.RootAuto to "/data/local/tmp"
+            attempts += AndroidPrivilegedCommandTarget.RootAuto to null // app cache staging
+        }
+        if (shizuku && !root) attempts += AndroidPrivilegedCommandTarget.Shizuku to "/data/local/tmp"
+        var lastError: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                return deployServer(attempt.first, attempt.second)
+            } catch (error: Exception) {
+                if (error is InterruptedException) Thread.currentThread().interrupt()
+                lastError = error
+                android.util.Log.w("OperitUiServer",
+                    "UI server deploy attempt ${index + 1}/${attempts.size} (${attempt.first}, ${attempt.second ?: "app-cache"}) failed; auto-recovering", error)
+            }
+        }
+        throw IllegalStateException(
+            "界面服务启动失败，已自动尝试清理旧目录、换通道（Shizuku/Root）和换暂存路径仍未成功：${lastError?.message}\n" +
+                shizukuGuidance(), lastError)
+    }
+
+    /** One deployment attempt on one channel and staging base (null = app cache, Root only). */
+    private fun deployServer(target: AndroidPrivilegedCommandTarget, baseDirectory: String?): IUiServer {
         val nonce = UUID.randomUUID().toString()
-        val directory = "/data/local/tmp/operit-ui-$nonce"
+        val directory = if (baseDirectory != null) "$baseDirectory/operit-ui-$nonce"
+            else File(context.cacheDir, "operit-ui-$nonce").absolutePath
         val ready = CompletableFuture<IUiServer>()
         var directoryCreated = false
         var launched = false
@@ -1238,17 +1272,32 @@ internal class AndroidUiServer(private val context: Context) {
             context.registerReceiver(receiver, IntentFilter(action), Manifest.permission.DUMP, null)
         }
         try {
-            command(target, "mkdir -m 700 ${quote(directory)}")
-            directoryCreated = true
             val archive = context.assets.open("companions/operit-ui-server.jar").use { it.readBytes() }
-            val encoded = Base64.encodeToString(archive, Base64.NO_WRAP)
-            for (chunk in encoded.chunked(24000)) {
-                command(target, "printf %s ${quote(chunk)} >> ${quote("$directory/server.b64")}")
-            }
-            command(target, "base64 -d ${quote("$directory/server.b64")} > ${quote("$directory/server.jar")} && " +
-                "chmod 444 ${quote("$directory/server.jar")} && rm ${quote("$directory/server.b64")}")
-            if (target != AndroidPrivilegedCommandTarget.Shizuku) {
-                command(target, "chown 2000:2000 ${quote(directory)} ${quote("$directory/server.jar")}")
+            if (baseDirectory != null) {
+                // Clear only our own stale deployment dirs; a leftover root/shell-owned
+                // dir or a full tmp is the usual cause of mkdir being denied.
+                runCatching { command(target, "rm -rf /data/local/tmp/operit-ui-* 2>/dev/null; true") }
+                command(target, "mkdir -m 700 ${quote(directory)}")
+                directoryCreated = true
+                val encoded = Base64.encodeToString(archive, Base64.NO_WRAP)
+                for (chunk in encoded.chunked(24000)) {
+                    command(target, "printf %s ${quote(chunk)} >> ${quote("$directory/server.b64")}")
+                }
+                command(target, "base64 -d ${quote("$directory/server.b64")} > ${quote("$directory/server.jar")} && " +
+                    "chmod 444 ${quote("$directory/server.jar")} && rm ${quote("$directory/server.b64")}")
+                if (target != AndroidPrivilegedCommandTarget.Shizuku) {
+                    command(target, "chown 2000:2000 ${quote(directory)} ${quote("$directory/server.jar")}")
+                }
+            } else {
+                val dir = File(directory)
+                check(dir.mkdirs() || dir.isDirectory) { "无法创建界面服务暂存目录" }
+                directoryCreated = true
+                File(dir, "server.jar").writeBytes(archive)
+                // Shell identity (uid 2000) must traverse to and read the payload;
+                // traverse-only on parents, payload owned by shell.
+                command(target, "chmod 711 ${quote(context.cacheDir.parentFile?.absolutePath ?: "")} " +
+                    "${quote(context.cacheDir.absolutePath)} && chown -R 2000:2000 ${quote(directory)} && " +
+                    "chmod 700 ${quote(directory)} && chmod 444 ${quote("$directory/server.jar")}")
             }
             val libraryDirectory = context.applicationInfo.nativeLibraryDir
             val nativeLibrary = "$libraryDirectory/liboperit_flutter_bridge.so"
@@ -1274,7 +1323,7 @@ internal class AndroidUiServer(private val context: Context) {
             if (directoryCreated) try {
                 command(target, "rm -f ${quote("$directory/server.jar")} ${quote("$directory/server.b64")} ${quote("$directory/server.log")} && rmdir ${quote(directory)}")
             } catch (cleanupError: Exception) { error.addSuppressed(cleanupError) }
-            throw IllegalStateException("界面服务启动失败：$error\n$diagnostic\n" + shizukuGuidance(), error)
+            throw IllegalStateException("界面服务启动失败（$target, ${baseDirectory ?: "app-cache"}）：$error\n$diagnostic", error)
         } finally { context.unregisterReceiver(receiver) }
     }
 

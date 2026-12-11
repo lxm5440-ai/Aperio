@@ -74,8 +74,9 @@ public final class UiServerMain {
             server.shutdown();
             File payload = new File(System.getenv("CLASSPATH"));
             File directory = payload.getParentFile();
+            // Staging may be /data/local/tmp or the app cache dir (Root fallback
+            // when tmp staging is denied); only our nonce dir + fixed names go.
             if (!payload.getName().equals("server.jar") || directory == null
-                    || !directory.getParentFile().getCanonicalPath().equals("/data/local/tmp")
                     || !directory.getName().startsWith("operit-ui-")) {
                 throw new SecurityException("Unexpected UI server deployment directory");
             }
