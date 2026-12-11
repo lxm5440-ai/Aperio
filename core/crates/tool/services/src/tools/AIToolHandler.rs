@@ -90,6 +90,44 @@ fn dangerous_tool_reason(tool: &AITool) -> Option<&'static str> {
     None
 }
 
+/// Failure recovery guidance appended to every failed AI tool result:
+/// first auto-repair once by a concrete different route, and only if
+/// that cannot work give the user a specific suggestion. Never just
+/// report the raw failure, never retry identically, never fake success.
+/// Money / login / captcha are never auto-repaired past the user.
+fn failure_recovery_hint(error_text: &str) -> &'static str {
+    let e = error_text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    if has(&["敏感操作确认", "转账", "支付", "购买", "登录", "验证码", "captcha"]) {
+        return "【失败恢复】这类不能自动绕过：向用户说明并等确认/本人接管，不要自动重试。";
+    }
+    if has(&["防绕圈硬停止", "loc_hard_stop"]) {
+        return "【失败恢复】已硬停止：不要换工具重试同一目标；在浮层汇报卡点、已尝试路径和具体建议，提醒用户可打字或语音纠偏。";
+    }
+    if has(&["shizuku", "permission denied", "权限", "无障碍", "uid 2000", "/data/local/tmp", "ui server"]) {
+        return "【失败恢复】先自动修复一次：按 Root→Shizuku→无障碍（仅用户已打开）换通道、刷新窗口列表/重连界面服务后重试；仍失败再建议用户打开 Shizuku 重新启动或检查授权，并说明卡在哪一步。不要原样重试。";
+    }
+    if has(&["窗口", "window", "ui 树", "ui tree", "no ui", "stale"]) {
+        return "【失败恢复】先自动修复一次：刷新窗口列表、重新 focus 目标窗口、重读界面后再操作；仍失败再建议用户切回目标应用或打字/语音纠偏。不要原样重试。";
+    }
+    if has(&["not found", "找不到", "no match", "candidates", "element", "元素"]) {
+        return "【失败恢复】先自动修复一次：用返回的候选准确文字、wait 等元素出现、滚动进视口或整句搜索换入口；仍失败再建议用户确认目标名称/页面。不要原样重试。";
+    }
+    if has(&["loc_", "定位", "location", "gps"]) {
+        return "【失败恢复】按定位分类说明原因，不要连环重试；建议检查定位开关/权限、到室外或关 VPN 后再试，或让用户手动说城市。";
+    }
+    if has(&["timeout", "timed out", "超时", "network", "connection", "网络"]) {
+        return "【失败恢复】先自动修复一次：换直达方式/深链或稍等后只重试一次并验证；仍失败再建议用户检查网络/VPN 或换个时间。不要原样连环重试。";
+    }
+    if has(&["not installed", "未安装", "package", "应用接入已拦截"]) {
+        return "【失败恢复】先核对包名/应用接入开关；未接入或未安装不要硬闯，建议用户在应用接入里打开该应用或改用已接入的替代应用，并说明替代。";
+    }
+    if has(&["invalid", "tool not found", "参数", "parameter"]) {
+        return "【失败恢复】先自动修复一次：按工具定义核对准确工具名和参数后改对再调用；仍失败再向用户说明缺什么信息。不要原样重试。";
+    }
+    "【失败恢复】先自动修复一次：换一种方法/通道/入口（直达、整句搜索、刷新界面）并验证；仍失败再给用户具体建议：卡点、已尝试路径、下一步怎么办。不要只报失败，不要原样重试，不要假报成功。"
+}
+
 /// Cross-tool anti-loop guard (跨工具统一防绕圈): attempts are counted by
 /// normalized *target*, not by tool name, so switching tools to retry the
 /// same app/path/query/location/element keeps counting. State is
@@ -1359,6 +1397,26 @@ impl AIToolHandler {
             }
             Ok(collected)
         }.await;
+        let mut execution = execution;
+        if isAiInvocation {
+            if let Ok(results) = &mut execution {
+                for result in results.iter_mut() {
+                    if !result.success {
+                        let hint = failure_recovery_hint(
+                            result.error.as_deref().unwrap_or(""),
+                        );
+                        match &mut result.error {
+                            Some(error) if !error.contains("【失败恢复】") => {
+                                error.push('\n');
+                                error.push_str(hint);
+                            }
+                            None => result.error = Some(hint.to_string()),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
         match &execution {
             Ok(results) => {
                 if isAiInvocation {
@@ -2571,6 +2629,19 @@ mod tests {
         anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 1_000);
         anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 2_000);
         assert!(anti_loop::check(&tap, &scope2, 3_000).is_none());
+    }
+
+    /// Every failure class gets an auto-repair-first, suggestion-second hint.
+    #[test]
+    fn failure_recovery_hint_covers_classes() {
+        assert!(failure_recovery_hint("Shizuku Permission denied /data/local/tmp")
+            .contains("自动修复"));
+        assert!(failure_recovery_hint("element not found, candidates: [...]")
+            .contains("候选"));
+        assert!(failure_recovery_hint("request timeout").contains("只重试一次"));
+        assert!(failure_recovery_hint("敏感操作确认：即将支付").contains("不能自动绕过"));
+        assert!(failure_recovery_hint("防绕圈硬停止").contains("不要换工具重试"));
+        assert!(failure_recovery_hint("something broke").contains("具体建议"));
     }
 
     /// Verifies accepted storage paths resolve to one canonical identity and reject escapes.

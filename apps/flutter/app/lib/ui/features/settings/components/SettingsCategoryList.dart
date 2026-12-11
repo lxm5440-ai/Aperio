@@ -16,6 +16,7 @@ class SettingsCategoryList extends StatefulWidget {
     required this.selectedCategory,
     required this.onCategorySelected,
     this.isPhoneHome = true,
+    this.fillHeight = false,
   });
 
   final SettingsCategory? selectedCategory;
@@ -26,12 +27,23 @@ class SettingsCategoryList extends StatefulWidget {
   /// so it keeps the usage row.
   final bool isPhoneHome;
 
+  /// Phone home: search box stays pinned at the very top while the
+  /// category list scrolls under it, so it can never be lost.
+  final bool fillHeight;
+
   @override
   State<SettingsCategoryList> createState() => _SettingsCategoryListState();
 }
 
 class _SettingsCategoryListState extends State<SettingsCategoryList> {
+  final TextEditingController _searchController = TextEditingController();
   String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   /// Extra search words per category, so typing a switch's name
   /// （光点/虚拟形象/唤醒…) lands on the one page that owns it.
@@ -42,13 +54,13 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
         SettingsCategory.tts: '语音 朗读 识别 麦克风',
         SettingsCategory.localModels: '本地模型 离线',
         SettingsCategory.usage: '用量 token 统计',
-        SettingsCategory.tools: '工具 权限 插件',
+        SettingsCategory.tools: '工具 权限 插件 工具调用 打开应用 确认 询问',
         SettingsCategory.workspace: '工作区 终端 文件',
         SettingsCategory.globalBehavior:
-            '专属助手 唤醒词 光点 悬浮 虚拟形象 头像 自动朗读 无障碍 shizuku 应用接入 设备型号 电池',
+            '专属助手 唤醒词 光点 悬浮光点 悬浮 虚拟形象 头像 自动朗读 无障碍 shizuku root 应用接入 设备型号 电池 停止 取消',
         SettingsCategory.appearance: '外观 主题 壁纸 字体 气泡 头像形状',
         SettingsCategory.accessLinks: '设备连接 远程',
-        SettingsCategory.data: '数据 备份 导出 导入',
+        SettingsCategory.data: '数据 备份 导出 导入 任务日志 错误日志',
         SettingsCategory.taskLog: '任务日志 记录 历史',
         SettingsCategory.about: '关于 版本 更新',
       };
@@ -111,39 +123,60 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
             categories: group.categories.where(matches).toList(),
           ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.only(top: 14),
-          child: TextField(
-            onChanged: (value) => setState(() => _query = value),
-            textInputAction: TextInputAction.search,
-            decoration: InputDecoration(
-              hintText: '搜索设置，如：光点、虚拟形象、唤醒',
-              prefixIcon: const Icon(Icons.search_rounded, size: 20),
-              isDense: true,
-              filled: true,
-              fillColor: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerLow,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
-              ),
-            ),
+    final searchBox = Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 2),
+      child: TextField(
+        controller: _searchController,
+        onChanged: (value) => setState(() => _query = value),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: '搜索设置，如：光点、虚拟形象、唤醒、任务日志',
+          prefixIcon: const Icon(Icons.search_rounded, size: 20),
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  tooltip: '清空搜索',
+                  onPressed: () => setState(() {
+                    _searchController.clear();
+                    _query = '';
+                  }),
+                ),
+          isDense: true,
+          filled: true,
+          fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide.none,
           ),
         ),
-        if (groups.isEmpty)
-          const Padding(
-            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
-            child: Text('没找到，换个词试试'),
-          ),
-        for (final group in groups) ...<Widget>[
-          _groupTitle(context, group.title),
-          _groupContainer(context, group, l10n),
-        ],
+      ),
+    );
+    final listChildren = <Widget>[
+      if (groups.isEmpty)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+          child: Text('没找到，换个词试试'),
+        ),
+      for (final group in groups) ...<Widget>[
+        _groupTitle(context, group.title),
+        _groupContainer(context, group, l10n),
       ],
+      const SizedBox(height: 24),
+    ];
+    if (widget.fillHeight) {
+      // Search pinned at the very top; only the list scrolls.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          searchBox,
+          Expanded(child: ListView(children: listChildren)),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[searchBox, ...listChildren],
     );
   }
 

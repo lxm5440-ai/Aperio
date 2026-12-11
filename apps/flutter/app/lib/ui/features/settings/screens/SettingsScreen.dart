@@ -88,14 +88,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (selectedCategory == null) {
           // 设置首页只留分类列表（带搜索）：开关只在各自分类页里出现
           // 一次，不再在首页重复一份功能中心，免得找不到、改重了。
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            children: <Widget>[
-              SettingsCategoryList(
-                selectedCategory: null,
-                onCategorySelected: _openPhoneCategory,
-              ),
-            ],
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: SettingsCategoryList(
+              selectedCategory: null,
+              onCategorySelected: _openPhoneCategory,
+              fillHeight: true,
+            ),
           );
         }
 

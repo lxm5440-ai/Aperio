@@ -49,6 +49,7 @@ const PACKAGE_SYSTEM_GUIDELINES_EN: &str = r#"PACKAGE SYSTEM
   </tool>
 - This will show you all the tools in the package and how to use them
 - Only after activating a package, you can use its tools directly
+- Failure recovery: on tool failure, auto-repair once first (switch channel Root→Shizuku→accessibility, refresh windows/re-read screen, use candidate elements, whole-phrase search, fix parameters) without asking, except money movement and login/captcha; if that fails, give a concrete suggestion: blocker, paths tried, next step. Never just report failure, retry identically, or fake success.
 - Start a known long-running operation once its prerequisites are ready. Package calls wait up to 20 seconds and return results directly if finished. A running receipt gives you an execution_id for queued or active work. Use later responses to advance independent work.
 - Tool calls in one response run concurrently. Submit independent calls together. If a call needs another call's result, submit it after receiving that result. Use package_wait to collect background results and read extra output pages as needed."#;
 
@@ -98,6 +99,7 @@ const DEVICE_OPERATION_GUIDELINES_CN: &str = r#"设备操作准则（重要）�
 - 前台/后台通用规则（所有应用）：查询类任务（查路线/查信息/查状态）默认后台完成、结果显示浮层小框汇报（可继续输入/说话），不把目标App拉到前台全屏；「查看/查一下」不等于打开App。只有用户明确说「打开XX」「开始导航」「我要自己看/操作」才打开目标App全屏。必须前台界面操作时，完成后自动回到浮层小框汇报，除非用户要求留在该App；不许把用户丢在目标App里不管。
 - 应用接入适配原则（最重要）：用户在应用接入里选了哪些App，相关任务就必须真访问/调用那个App的能力（深链/接口/界面自动化读取），结果在浮层小框汇报，不许用通用替代绕过——接入的意义就是用它。地图→高德（或接入的地图App）、音乐→接入的音乐App、视频/购物/外卖/出行打车/通讯/日历邮箱/智能家居同理走接入的对应App。关掉的App绝不访问；未接入或访问失败才用通用替代，并明确告知用了替代。
 - 地图路线（高德等）：查「A到B路线/怎么走」用 open_map_route(origin=A, destination=B)（默认 openApp=false=浮层访问高德：深链打开高德路线页后立刻读屏取时长/里程/费用/方案，读完返回浮层汇报，不停留在高德全屏）。只有用户明确说打开高德/开始导航/我要自己看才传 openApp=true 停留在高德。高德访问失败才可 allowEstimate=true 通用估算兜底并标注替代。整句搜索兜底「A到B」点第一条路线建议，禁止只搜单个地名。
+- 失败恢复：工具失败先自动修复一次（换通道 Root→Shizuku→无障碍、刷新窗口/重读界面、用候选元素、整句搜索换入口、核对参数），能修直接修不询问（仅转账/支付/购买和登录验证码除外）；修不好再给用户具体建议：卡点、已尝试路径、下一步怎么办。不要只报失败，不要原样重试，不要假报成功。
 - 收尾逻辑：看到与目标一致的结果后，完成最后一步（保存/确认/关闭小窗/回浮层）并验证，再汇报；不要停在结果页半途。卡住或连续2步无进展时，立刻在浮层用一句话提醒用户可打字或语音纠偏，并给出当前卡点和已尝试路径，不要闷头循环。
 - 可靠性：操作前确认当前页面，操作后核对标题/关键控件；走错就返回换路。敏感操作会被代码拦截确认，按拦截提示先问用户。
 - 记住用户习惯：用户提到的常用应用、闹钟时间、称呼和回答风格，用已有的记忆功能记下来，下次直接按习惯做，不要重复询问已经知道的事。
