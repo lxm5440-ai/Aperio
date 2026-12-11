@@ -26,6 +26,20 @@ export async function readUiJson(ctx: ComposeDslContext): Promise<string | null>
   return content;
 }
 
+/** Reads one explicitly selected text file (.txt/.md/.json…) for character memory. */
+export async function readUiTextFile(ctx: ComposeDslContext): Promise<{ name: string; content: string } | null> {
+  const result = await ctx.openFilePicker({ picker: "document", allowMultiple: false });
+  if (result.cancelled) return null;
+  if (result.files.length !== 1) throw new Error("请选择一个文本文件");
+  const picked = result.files[0];
+  if (picked.size > 2 * 1024 * 1024) throw new Error("文件太大（超过 2MB），请拆小再添加");
+  const file = await Tools.Files.read(picked.path);
+  const content = file.content.replace(/^\uFEFF/, "");
+  if (content.trim() === "") throw new Error("所选文件为空");
+  if (content.includes("\u0000")) throw new Error("这不是文本文件，请选择 .txt 或 .md 文件");
+  return { name: picked.name ?? "", content };
+}
+
 /** Validates numeric drafts only on submission so incomplete input remains editable. */
 export function uiNumber(value: string, label: string, min: number, max = Infinity, integer = false): number {
   const number = Number(value);

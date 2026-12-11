@@ -1,6 +1,7 @@
 import type { ComposeDslContext, ComposeNode } from "../../../../types/v201/compose-dsl";
 import type { Memory, MemoryGraphPage, MemoryLink, MemorySearchDebug } from "./model";
-import { nativeUi, readUiJson, uiNumber, uiRequest, uiState } from "./ui-controls";
+import { nativeUi, readUiJson, readUiTextFile, uiNumber, uiRequest, uiState } from "./ui-controls";
+import { splitMemoryText } from "./memory-text-import";
 import { renderMemoryGraph } from "./ui-memory-graph";
 import { renderMemorySettings } from "./ui-memory-settings";
 
@@ -10,6 +11,7 @@ interface LinkDraft { id: string | null; sourceTitle: string; targetTitle: strin
 type MemoryPanel = { type: "memory"; draft: MemoryDraft } | { type: "link"; draft: LinkDraft }
   | { type: "profile"; content: string; loaded: boolean }
   | { type: "import"; strategy: "SKIP" | "UPDATE" | "CREATE_NEW"; content: string }
+  | { type: "add-text"; title: string; content: string; fileName: string }
   | { type: "export"; content: string; name: string }
   | { type: "delete-memory"; title: string } | { type: "delete-link"; id: string }  | { type: "settings" };
 interface WorkspaceState { data: MemoryGraphPage | null; panel: MemoryPanel | null; busy: boolean; error: string; notice: string; query: string; appliedQuery: string; folders: string[]; folder: string; page: number; searchResult: MemorySearchDebug | null; selected: string | null; selectedEdge: string | null; linkSource: string | null; linking: boolean; panelSequence: number }
@@ -89,6 +91,21 @@ export function renderMemoryWorkspace(ctx: ComposeDslContext, target: MemoryTarg
       await refresh(0); if (alive.current) update({ panel: null, notice: "记忆已保存" });
     });
   }
+  /** Adds pasted text or a text file as chunked memories, auto-recalled in chat. */
+  async function saveTextMemory(): Promise<void> {
+    await act(async () => { const panel = live.current.panel; if (panel?.type !== "add-text") return;
+      const chunks = splitMemoryText(panel.content, panel.title, panel.fileName);
+      for (const chunk of chunks) {
+        const values = { ownerKey, title: chunk.title, content: chunk.content, contentType: "text/plain", source: panel.fileName === "" ? "manual-text" : "file:" + panel.fileName, credibility: 0.9, importance: 0.8, folderPath: "", tags: "角色记忆,文本文件" };
+        try { await uiRequest({ action: "saveMemory", originalTitle: null, ...values }); }
+        catch (error) {
+          if (!String(error).includes("already exists")) throw error;
+          await uiRequest({ action: "saveMemory", originalTitle: chunk.title, ...values });
+        }
+      }
+      await refresh(0); if (alive.current) update({ panel: null, notice: `已添加 ${chunks.length} 条角色记忆，聊天时自动读取` });
+    });
+  }
   /** Commits a complete relationship and preserves service-assigned identities. */
   async function saveLink(): Promise<void> {
     await act(async () => { const panel = live.current.panel; if (panel?.type !== "link") return; const draft = panel.draft, weight = uiNumber(draft.weight, "关系强度", 0, 1);
@@ -110,6 +127,12 @@ export function renderMemoryWorkspace(ctx: ComposeDslContext, target: MemoryTarg
         return [ui.text(draft.id === null ? "创建记忆关系" : "编辑记忆关系", true), ...(draft.id === null ? [ui.choose("link-source", "源记忆", draft.sourceTitle, options, sourceTitle => linkChange({ sourceTitle })), ui.choose("link-target", "目标记忆", draft.targetTitle, options, targetTitle => linkChange({ targetTitle }))] : [ui.text(draft.sourceTitle + " → " + draft.targetTitle)]), ui.field("link-type", "关系类型", draft.linkType, linkType => linkChange({ linkType })), ui.field("link-weight", "强度（0–1）", draft.weight, weight => linkChange({ weight })), ui.field("link-description", "描述", draft.description, description => linkChange({ description }), 3), ui.primary("link-save", "保存", saveLink)];
       }
       case "profile": return [ui.text("用户资料 · USER.md", true), ...(panel.loaded ? [ui.primary("memory-profile-save", "保存", () => act(async () => { const current = live.current.panel; if (current?.type !== "profile" || !current.loaded) throw new Error("用户资料尚未读取成功"); await uiRequest({ action: "writeUser", ownerKey, content: current.content }); if (alive.current) { if (live.current.data === null) close(); else update({ panel: null, notice: "用户资料已保存" }); } }))] : [ui.text(state.busy ? "正在读取用户资料…" : "用户资料读取失败"), ui.button("memory-profile-retry", "重试", profile)])];
+      case "add-text": return [ui.text("添加文本 / 文件记忆", true),
+        ui.text("粘贴文本，或选择 .txt/.md 文件自动读取。保存后自动分块存入当前角色记忆，聊天时自动召回，不用每次再发。"),
+        ui.field("memory-add-title", "标题（可空，自动取首行/文件名）", panel.title, title => { const current = live.current.panel; if (current?.type === "add-text") update({ panel: { ...current, title } }); }),
+        ui.field("memory-add-content", "文本内容", panel.content, content => { const current = live.current.panel; if (current?.type === "add-text") update({ panel: { ...current, content } }); }, 10),
+        ui.button("memory-add-file", panel.fileName === "" ? "选择文本文件自动读取" : "已读取：" + panel.fileName + "（点此换文件）", () => act(async () => { const picked = await readUiTextFile(ctx); if (picked === null) return; const current = live.current.panel; if (current?.type === "add-text") update({ panel: { ...current, content: picked.content, fileName: picked.name } }); })),
+        ui.primary("memory-add-save", "保存到角色记忆", saveTextMemory)];
       case "import": return [ui.text("导入记忆 JSON", true), ui.choose("memory-import-strategy", "相同 UUID 记忆处理", panel.strategy, [{ id: "SKIP", label: "跳过" }, { id: "UPDATE", label: "更新" }, { id: "CREATE_NEW", label: "创建新记忆" }], strategy => update({ panel: { ...panel, strategy: strategy as "SKIP" | "UPDATE" | "CREATE_NEW" } })), ui.text("选择记忆库导出的 JSON 备份文件，导入完整记忆、关系、文档分块及 USER.md。导入前建议先导出备份；只修改当前记忆库。"), ui.primary("memory-import-submit", "选择 JSON 文件并导入", () => act(async () => { const current = live.current.panel; if (current?.type !== "import") return; const content = await readUiJson(ctx); if (content === null) return; const result = await uiRequest({ action: "importMemory", ownerKey, content, strategy: current.strategy }); await refresh(); if (alive.current) update({ panel: null, notice: `新增 ${result.result.newMemories} · 更新 ${result.result.updatedMemories} · 跳过 ${result.result.skippedMemories} · 关系 ${result.result.newLinks}` }); }))];
       case "export": return [ui.text("导出 JSON", true), ctx.UI.TextField({ key: "memory-export-content", label: "JSON 内容", value: panel.content, readOnly: true, onValueChange: () => {}, fillMaxWidth: true, minLines: 16, maxLines: 24 }), ui.text("包含当前记忆库的完整记录与 USER.md。点击保存文件选择保存位置。"), ui.primary("memory-export-save", "保存文件", () => act(async () => { const current = live.current.panel; if (current?.type !== "export") return; const result = await ctx.saveFile({ suggestedName: current.name, content: current.content, mimeType: "application/json", extensions: ["json"] }); if (!result.cancelled && alive.current) update({ panel: null, notice: "文件已导出" }); }))];
       case "delete-memory": return [ui.text("确定删除记忆「" + panel.title + "」及关联关系？"), ui.primary("memory-delete-confirm", "确认删除", () => act(async () => { await uiRequest({ action: "deleteMemory", ownerKey, title: panel.title }); await refresh(0); if (alive.current) update({ panel: null, notice: "记忆已删除" }); }))];
@@ -133,6 +156,7 @@ export function renderMemoryWorkspace(ctx: ComposeDslContext, target: MemoryTarg
       ui.menu("memory-more", "更多操作", "MoreVert", [
         { key: "memory-settings-open", label: "记忆设置", name: "Tune", action: () => open({ type: "settings" }) },
         { key: "memory-refresh", label: "刷新", name: "Refresh", enabled: data !== null, action: () => act(() => refresh(0)) },
+        { key: "memory-add-text", label: "添加文本/文件记忆", name: "Upload", enabled: data !== null, action: () => open({ type: "add-text", title: "", content: "", fileName: "" }) },
         { key: "memory-import", label: "导入记忆 JSON", name: "Upload", enabled: data !== null, action: () => open({ type: "import", strategy: "SKIP", content: "" }) },
         { key: "memory-export", label: "导出记忆 JSON", name: "Download", enabled: data !== null, action: () => act(async () => { const result = await uiRequest({ action: "exportMemory", ownerKey }); if (alive.current) open({ type: "export", name: "memory-backup.json", content: result.content }); }) },
       ], true),
@@ -179,7 +203,7 @@ export function renderMemoryWorkspace(ctx: ComposeDslContext, target: MemoryTarg
   else if (state.panel !== null) {
     const panel = state.panel, fields = panelBody(panel), titleNode = fields.shift();
     const submit = fields.pop()!;
-    const title = panel.type === "memory" ? panel.draft.originalTitle === null ? "创建记忆" : "编辑记忆" : panel.type === "link" ? panel.draft.id === null ? "创建记忆关系" : "编辑记忆关系" : panel.type === "profile" ? "用户资料 · USER.md" : panel.type === "import" ? "导入记忆 JSON" : panel.type === "export" ? "导出 JSON" : panel.type === "delete-memory" ? "删除记忆" : "删除关系";
+    const title = panel.type === "memory" ? panel.draft.originalTitle === null ? "创建记忆" : "编辑记忆" : panel.type === "link" ? panel.draft.id === null ? "创建记忆关系" : "编辑记忆关系" : panel.type === "profile" ? "用户资料 · USER.md" : panel.type === "add-text" ? "添加文本 / 文件记忆" : panel.type === "import" ? "导入记忆 JSON" : panel.type === "export" ? "导出 JSON" : panel.type === "delete-memory" ? "删除记忆" : "删除关系";
     const confirmation = panel.type === "delete-memory" || panel.type === "delete-link";
     const formBody = panel.type === "profile" && panel.loaded
       ? ctx.UI.Column({ key: "memory-profile-body", fillMaxSize: true, paddingHorizontal: 18, paddingBottom: 8, spacing: 8 }, [
@@ -190,7 +214,7 @@ export function renderMemoryWorkspace(ctx: ComposeDslContext, target: MemoryTarg
         }),
       ])
       : ui.list("memory-native-form", [...messages, ...(confirmation && titleNode ? [titleNode] : []), ...fields]);
-    layers.push(ui.dialog("memory-form-dialog", title, formBody, [ui.button("memory-form-cancel", "取消", back), submit], back, panel.type === "memory" || panel.type === "profile" || panel.type === "export" ? "large" : confirmation || panel.type === "import" ? "compact" : "normal", undefined, undefined, panel.type === "import" ? 360 : undefined));
+    layers.push(ui.dialog("memory-form-dialog", title, formBody, [ui.button("memory-form-cancel", "取消", back), submit], back, panel.type === "memory" || panel.type === "profile" || panel.type === "export" || panel.type === "add-text" ? "large" : confirmation || panel.type === "import" ? "compact" : "normal", undefined, undefined, panel.type === "import" ? 360 : undefined));
   }
   return ctx.UI.Box({ key: "memory-workspace-root", fillMaxSize: true, modifier: ui.measure, onLoad: load }, layers);
 }

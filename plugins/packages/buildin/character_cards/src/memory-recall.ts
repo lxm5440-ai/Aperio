@@ -52,7 +52,7 @@ function memoryBlock(result: MemoryQueryResult): string | null {
     lines.push(
       `#${index + 1}`,
       `标题: ${collapse(memory.title, 80)}`,
-      `内容: ${collapse(memory.content, 220)}`,
+      `内容: ${collapse(memory.content, 600)}`,
       `时间: ${collapse(memory.createdAt, 40)}`,
     );
     if (memory.tags.length > 0) lines.push(`标签: ${memory.tags.map(tag => collapse(tag, 40)).join(", ")}`);
