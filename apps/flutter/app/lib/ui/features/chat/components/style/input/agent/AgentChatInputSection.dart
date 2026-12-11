@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:operit_ui/operit_ui.dart';
 
 import '../../../../../../../core/logging/ClientLogger.dart';
+import '../../../../../../../data/model_selection/AgentModelSelectorRepository.dart';
 import '../../../../../../../core/application/PluginHotReload.dart';
 import '../../../../../../common/contributions/ToolPkgChatUiCatalog.dart';
 import '../../../../../../common/ModelDisplayName.dart';

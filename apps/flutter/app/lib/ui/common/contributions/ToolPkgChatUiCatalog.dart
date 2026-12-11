@@ -1,8 +1,9 @@
 // ignore_for_file: file_names
 
 import '../../../core/proxy/generated/CoreProxyClients.g.dart';
-import '../../../core/logging/ClientLogger.dart';
 import '../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
+import '../../../data/model_selection/AgentModelSelectorRepository.dart';
+import '../../../data/toolpkg/ToolPkgPublicApiClient.dart';
 import '../../features/chat/components/workspace/WorkspaceOverviewModels.dart';
 import 'ChatModelSelection.dart';
 
@@ -14,125 +15,17 @@ class ToolPkgChatUiCatalog {
   final GeneratedCoreProxyClients clients;
   final bool useEnglish;
 
-  /// Reads model rules from the actual execution configuration owner for this chat.
+  ToolPkgPublicApiClient get _api =>
+      ToolPkgPublicApiClient(clients: clients);
+
+  /// Reads model rules from the actual execution configuration owner for
+  /// this chat. Implemented in the data layer; kept here for call sites
+  /// that already hold a catalog.
   Future<ChatModelSelection> loadModelSelection({
     required String? chatId,
-  }) async {
-    final timer = Stopwatch()..start();
-    var stage = 'binding';
-    var bindingMs = 0;
-    var ownersMs = 0;
-    var declarationsMs = 0;
-    var invocationMs = 0;
-    try {
-      final global = chatId == null
-          ? await clients.preferencesFunctionalConfigManager
-                .getModelBindingForFunction(
-                  functionType: core_proxy.FunctionType.chat,
-                )
-          : await clients.chatRuntimeHolderMain.chatModelBinding(
-              chatId: chatId,
-            );
-      bindingMs = timer.elapsedMilliseconds;
-      stage = 'owners';
-      final owners = await _owners('chat.configuration.resolve');
-      ownersMs = timer.elapsedMilliseconds - bindingMs;
-      if (owners.isEmpty) {
-        return ChatModelSelection(
-          globalBinding: global,
-          participants: const [],
-        );
-      }
-      if (owners.length != 1) {
-        throw StateError('Multiple chat configuration owners.');
-      }
-      final owner = owners.single;
-      const api = 'chat.model.selection';
-      stage = 'declarations';
-      final apis = await clients.application
-          .packageManager()
-          .getToolPkgPublicApis(packageName: owner);
-      declarationsMs = timer.elapsedMilliseconds - bindingMs - ownersMs;
-      if (!apis.contains(api)) {
-        throw StateError('Chat configuration owner does not publish $api.');
-      }
-      stage = 'invocation';
-      final data = _object(
-        await _invoke(owner, api, <String, Object?>{
-          'chatId': chatId,
-          'defaultModelBinding': <String, Object?>{
-            'providerId': global.providerId,
-            'modelId': global.modelId,
-          },
-        }),
-        'chat model selection',
-      );
-      invocationMs =
-          timer.elapsedMilliseconds - bindingMs - ownersMs - declarationsMs;
-      stage = 'decode';
-      _fields(data, const {'participants'}, 'chat model selection');
-      final participants = <ChatParticipantModel>[];
-      final ids = <String>{};
-      for (final raw in _list(data['participants'], 'participants')) {
-        final participant = _object(raw, 'participant model');
-        _fields(participant, const {
-          'id',
-          'name',
-          'binding',
-          'followsGlobal',
-        }, 'participant model');
-        final id = _identity(participant['id'], 'participant.id');
-        if (!ids.add(id)) {
-          throw const FormatException('Duplicate model participant.');
-        }
-        final followsGlobal = participant['followsGlobal'];
-        if (followsGlobal is! bool) {
-          throw const FormatException('followsGlobal must be a boolean.');
-        }
-        final binding = _object(participant['binding'], 'model binding');
-        _fields(binding, const {'providerId', 'modelId'}, 'model binding');
-        final providerId = _identity(binding['providerId'], 'providerId');
-        final modelId = _identity(binding['modelId'], 'modelId');
-        if (followsGlobal &&
-            (providerId != global.providerId || modelId != global.modelId)) {
-          throw const FormatException(
-            'Global participant has a different model binding.',
-          );
-        }
-        participants.add(
-          ChatParticipantModel(
-            id: id,
-            name: _identity(participant['name'], 'participant.name'),
-            followsGlobal: followsGlobal,
-            binding: core_proxy.FunctionModelBinding(
-              providerId: providerId,
-              modelId: modelId,
-              followsChat: false,
-            ),
-          ),
-        );
-      }
-      if (participants.isEmpty) {
-        throw const FormatException(
-          'Chat model selection has no participants.',
-        );
-      }
-      return ChatModelSelection(
-        globalBinding: global,
-        participants: List.unmodifiable(participants),
-      );
-    } finally {
-      if (timer.elapsedMilliseconds >= 200 && ClientLogger.isInitialized) {
-        ClientLogger.v(
-          'chat_render.modelSelection chatId=$chatId elapsedMs=${timer.elapsedMilliseconds} '
-          'stage=$stage bindingMs=$bindingMs ownersMs=$ownersMs '
-          'declarationsMs=$declarationsMs invocationMs=$invocationMs',
-          tag: 'ChatRenderTrace',
-          verboseLevel: VerboseLevel.level2,
-        );
-      }
-    }
-  }
+  }) => AgentModelSelectorRepository(
+    clients: clients,
+  ).loadModelSelection(chatId: chatId);
 
   /// Resolves selector, identity, and background display data from actual owners.
   Future<
@@ -144,17 +37,17 @@ class ToolPkgChatUiCatalog {
   >
   loadContext({required String? chatId}) async {
     const api = 'chat.context.actions';
-    final owners = await _owners(api);
+    final owners = await _api.owners(api);
     final routes = await _routes();
     core_proxy.ChatDisplayIdentity? identity;
     ({core_proxy.ToolPkgUiRoute route, Object? input})? resolvedAvatarAction;
     String? backgroundUri;
     for (final owner in owners) {
-      final data = _object(
-        await _invoke(owner, api, <String, Object?>{'chatId': chatId}),
+      final data = _api.object(
+        await _api.invoke(owner, api, <String, Object?>{'chatId': chatId}),
         'chat context',
       );
-      _fields(data, const <String>{
+      _api.fields(data, const <String>{
         'identity',
         'backgroundUri',
       }, 'chat context');
@@ -163,8 +56,8 @@ class ToolPkgChatUiCatalog {
         if (identity != null) {
           throw StateError('Multiple API owners published a chat identity.');
         }
-        final display = _object(rawIdentity, 'identity');
-        _fields(display, <String>{
+        final display = _api.object(rawIdentity, 'identity');
+        _api.fields(display, <String>{
           'title',
           'avatarUri',
           if (display.containsKey('avatarAction')) 'avatarAction',
@@ -182,7 +75,7 @@ class ToolPkgChatUiCatalog {
             ? null
             : _action(avatarAction, owner, routes);
       }
-      final background = _nullableText(data['backgroundUri'], 'backgroundUri');
+      final background = _api.nullableText(data['backgroundUri'], 'backgroundUri');
       if (background != null) {
         if (backgroundUri != null) {
           throw StateError('Multiple API owners published a chat background.');
@@ -202,7 +95,7 @@ class ToolPkgChatUiCatalog {
     required List<core_proxy.ChatHistoryListItem> chats,
   }) async {
     const api = 'chat.list.sections';
-    final owners = await _owners(api);
+    final owners = await _api.owners(api);
     final routes = await _routes();
     final knownChatIds = chats.map((chat) => chat.id).toSet();
     final sections = <WorkspaceContributionUsage>[];
@@ -223,12 +116,12 @@ class ToolPkgChatUiCatalog {
           .toList(growable: false),
     };
     for (final owner in owners) {
-      final data = _object(await _invoke(owner, api, payload), 'chat sections');
-      _fields(data, const <String>{'sections'}, 'chat sections');
+      final data = _api.object(await _api.invoke(owner, api, payload), 'chat sections');
+      _api.fields(data, const <String>{'sections'}, 'chat sections');
       final ids = <String>{};
-      for (final raw in _list(data['sections'], 'sections')) {
-        final section = _object(raw, 'section');
-        _fields(section, const <String>{
+      for (final raw in _api.list(data['sections'], 'sections')) {
+        final section = _api.object(raw, 'section');
+        _api.fields(section, const <String>{
           'id',
           'title',
           'avatarUri',
@@ -236,12 +129,12 @@ class ToolPkgChatUiCatalog {
           'selection',
           'preview',
         }, 'section');
-        final id = _identity(section['id'], 'section.id');
+        final id = _api.identity(section['id'], 'section.id');
         if (!ids.add(id)) throw const FormatException('Duplicate section ID.');
-        final chatIds = _list(
+        final chatIds = _api.list(
           section['chatIds'],
           'section.chatIds',
-        ).map((value) => _identity(value, 'chat ID')).toList(growable: false);
+        ).map((value) => _api.identity(value, 'chat ID')).toList(growable: false);
         if (chatIds.toSet().length != chatIds.length ||
             chatIds.any((chatId) => !knownChatIds.contains(chatId))) {
           throw const FormatException(
@@ -253,8 +146,8 @@ class ToolPkgChatUiCatalog {
           WorkspaceContributionUsage(
             ownerPackageName: owner,
             sectionId: id,
-            title: _text(section['title'], 'section.title'),
-            avatarUri: _nullableText(section['avatarUri'], 'section.avatarUri'),
+            title: _api.text(section['title'], 'section.title'),
+            avatarUri: _api.nullableText(section['avatarUri'], 'section.avatarUri'),
             conversationCount: chatIds.length,
             previewRoute: preview.route,
             previewInput: preview.input,
@@ -278,26 +171,10 @@ class ToolPkgChatUiCatalog {
     if (!names.contains(api)) {
       throw StateError('Section owner does not publish $api.');
     }
-    await _invoke(ownerPackageName, api, <String, Object?>{
+    await _api.invoke(ownerPackageName, api, <String, Object?>{
       'chatId': chatId,
       'selection': selection,
     });
-  }
-
-  /// Requires unique enabled owners that actually registered the exact API name.
-  Future<List<String>> _owners(String api) async {
-    final declarations = await clients.application
-        .packageManager()
-        .getToolPkgPublicApiOwners(apiName: api);
-    final owners = <String>{};
-    for (final declaration in declarations) {
-      if (declaration.apiName != api ||
-          declaration.containerPackageName.isEmpty ||
-          !owners.add(declaration.containerPackageName)) {
-        throw StateError('Invalid or duplicate public API owner for $api.');
-      }
-    }
-    return owners.toList(growable: false);
   }
 
   /// Reads registered Compose routes from the same canonical package manager.
@@ -305,22 +182,14 @@ class ToolPkgChatUiCatalog {
       .packageManager()
       .getToolPkgUiRoutes(runtime: 'compose_dsl', useEnglish: useEnglish);
 
-  /// Calls a published method without executing an AI tool or a navigation action.
-  Future<Object?> _invoke(String owner, String api, Object? payload) =>
-      clients.application.packageManager().invokeToolPkgPublicApi(
-        packageName: owner,
-        methodName: api,
-        payload: payload,
-      );
-
   /// Accepts only the generic route and input fields of a declared presentation.
   ({core_proxy.ToolPkgUiRoute route, Object? input}) _action(
     Object? raw,
     String owner,
     List<core_proxy.ToolPkgUiRoute> routes,
   ) {
-    final data = _object(raw, 'presentation action');
-    _fields(data, const <String>{'routeId', 'input'}, 'presentation action');
+    final data = _api.object(raw, 'presentation action');
+    _api.fields(data, const <String>{'routeId', 'input'}, 'presentation action');
     return _resolveAction(owner, data['routeId'], data['input'], routes);
   }
 
@@ -331,7 +200,7 @@ class ToolPkgChatUiCatalog {
     Object? input,
     List<core_proxy.ToolPkgUiRoute> routes,
   ) {
-    final id = _identity(routeId, 'routeId');
+    final id = _api.identity(routeId, 'routeId');
     final matches = routes.where(
       (route) => route.containerPackageName == owner && route.routeId == id,
     );
@@ -341,41 +210,4 @@ class ToolPkgChatUiCatalog {
     return (route: matches.single, input: input);
   }
 
-  /// Requires a JSON object without guessing field aliases or serializing DTOs.
-  Map<String, Object?> _object(Object? value, String path) {
-    if (value is! Map || value.keys.any((key) => key is! String)) {
-      throw FormatException('$path must be an object.');
-    }
-    return value.map((key, value) => MapEntry(key as String, value));
-  }
-
-  /// Requires the exact documented display fields, including nullable values.
-  void _fields(Map<String, Object?> data, Set<String> keys, String path) {
-    if (data.length != keys.length || !keys.every(data.containsKey)) {
-      throw FormatException('$path has invalid fields.');
-    }
-  }
-
-  /// Requires a JSON array without synthesizing absent registry data.
-  List<Object?> _list(Object? value, String path) {
-    if (value is! List) throw FormatException('$path must be an array.');
-    return List<Object?>.of(value);
-  }
-
-  /// Requires display text while preserving the plugin's exact spelling.
-  String _text(Object? value, String path) {
-    if (value is! String) throw FormatException('$path must be text.');
-    return value;
-  }
-
-  /// Requires an explicit nullable display value rather than an absent field.
-  String? _nullableText(Object? value, String path) =>
-      value == null ? null : _text(value, path);
-
-  /// Rejects blank registered identities without normalizing them.
-  String _identity(Object? value, String path) {
-    final text = _text(value, path);
-    if (text.trim().isEmpty) throw FormatException('$path must not be blank.');
-    return text;
-  }
 }

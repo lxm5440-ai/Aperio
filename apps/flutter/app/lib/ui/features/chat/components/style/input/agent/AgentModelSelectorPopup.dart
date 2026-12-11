@@ -12,7 +12,9 @@ import 'package:operit2/ui/main/screens/OperitScreens.dart';
 import 'package:operit2/ui/main/screens/ScreenRouteRegistry.dart';
 import 'package:operit2/ui/features/settings/models/SettingsModels.dart';
 
+import '../../../../../../../core/model_selection/AgentModelSelectorController.dart';
 import '../../../../../../../core/proxy/generated/CoreProxyClients.g.dart';
+import '../../../../../../../data/model_selection/AgentModelSelectorRepository.dart';
 import '../../../../../../../core/proxy/generated/CoreProxyModels.g.dart'
     as core_proxy;
 import '../../../../../../../l10n/generated/app_localizations.dart';
@@ -61,13 +63,17 @@ class AgentModelSelectorPopup extends StatefulWidget {
 }
 
 class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
-  Future<_AgentModelSelectorData>? _settingsFuture;
-  _AgentModelSelectorData? _cachedData;
-  String? _expandedProviderId;
-  String? _expandedFamilyKey;
+  final AgentModelSelectorController _controller =
+      AgentModelSelectorController();
 
-  /// The chat model's thinking as last set here, shown over the loaded data.
-  core_proxy.ModelThinkingSettings? _thinking;
+  AgentModelSelectorRepository get _repository =>
+      AgentModelSelectorRepository(clients: _clients);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   GeneratedCoreProxyClients get _clients => widget.viewModel.clients;
 
@@ -75,14 +81,15 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
   @override
   void initState() {
     super.initState();
-    _cachedData = _cachedAgentModelSelectorData(_clients, widget.currentChatId);
-    _settingsFuture = _loadSettings(forceRefresh: _cachedData != null);
+    _controller.cachedData = _repository.cached(widget.currentChatId);
+    _controller.settingsFuture = _loadSettings(
+      forceRefresh: _controller.cachedData != null,
+    );
   }
 
   /// Loads model, context, and thinking settings for the popup.
-  Future<_AgentModelSelectorData> _loadSettings({bool forceRefresh = true}) {
-    return _fetchAndCacheAgentModelSelectorData(
-      _clients,
+  Future<AgentModelSelectorData> _loadSettings({bool forceRefresh = true}) {
+    return _repository.fetch(
       widget.currentChatId,
       forceRefresh: forceRefresh,
     );
@@ -96,14 +103,11 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
         oldWidget.currentChatId != widget.currentChatId ||
         oldWidget.viewModel != widget.viewModel;
     if (targetChanged || oldWidget.settingsRevision != widget.settingsRevision) {
-      _thinking = null;
+      _controller.thinking = null;
       if (targetChanged) {
-        _cachedData = _cachedAgentModelSelectorData(
-          _clients,
-          widget.currentChatId,
-        );
+        _controller.cachedData = _repository.cached(widget.currentChatId);
       }
-      _settingsFuture = _loadSettings(forceRefresh: true);
+      _controller.settingsFuture = _loadSettings(forceRefresh: true);
     }
   }
 
@@ -114,7 +118,7 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
   ) async {
     final viewModel = widget.viewModel;
     final chatId = widget.currentChatId;
-    if (_isDisallowedChatModel(model.id)) {
+    if (AgentModelSelectorRepository.isDisallowedChatModel(model.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('禁止使用autoglm作为对话主模型。对话模型和ui控制模型是分离的，请选择任意一个别的聪明的大模型。'),
@@ -131,9 +135,7 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
       return;
     }
     if (!selection.canSelectGlobal) {
-      setState(() {
-        _settingsFuture = _loadSettings();
-      });
+      _controller.startLoad(_loadSettings());
       return;
     }
     await _setChatModel(viewModel, chatId, provider, model);
@@ -149,7 +151,7 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
 
   /// Sets the chat model's thinking level and shows the level it now uses.
   Future<void> _setThinkingLevel(
-    _AgentModelSelectorData data,
+    AgentModelSelectorData data,
     core_proxy.ThinkingLevel level,
   ) async {
     final settings = await _setChatThinkingLevel(
@@ -162,19 +164,16 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
     if (!mounted) {
       return;
     }
-    if (settings != null) {
-      _cachedData = _updateCachedThinkingSettings(
-        _clients,
-        widget.currentChatId,
-        settings,
-      );
-    }
-    setState(() {
-      _thinking = settings;
-      if (settings == null) {
-        _settingsFuture = _loadSettings();
-      }
-    });
+    _controller.applyThinking(
+      settings,
+      updatedCache: settings == null
+          ? null
+          : _repository.updateCachedThinkingSettings(
+              widget.currentChatId,
+              settings,
+            ),
+      reload: settings == null ? _loadSettings() : null,
+    );
     if (settings != null) {
       widget.onThinkingChanged?.call(settings);
     }
@@ -204,9 +203,9 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
     Widget buildBody() {
       return ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 300, maxHeight: 420),
-        child: FutureBuilder<_AgentModelSelectorData>(
-            future: _settingsFuture,
-            initialData: _cachedData,
+        child: FutureBuilder<AgentModelSelectorData>(
+            future: _controller.settingsFuture,
+            initialData: _controller.cachedData,
             builder: (context, snapshot) {
               final Widget body;
               if (snapshot.hasError && snapshot.data == null) {
@@ -221,14 +220,14 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
                 );
               } else {
                 final data = snapshot.data!;
-                _cachedData = data;
+                _controller.recordLoaded(data);
                 body = SingleChildScrollView(
                   key: const ValueKey<String>('loaded'),
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      if (_thinking ?? data.thinkingSettings
+                      if (_controller.thinking ?? data.thinkingSettings
                           case final settings?)
                         _StaggeredReveal(
                           animation: transition,
@@ -252,22 +251,13 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
                           summaries: data.summaries,
                           currentBinding: data.currentBinding,
                           expanded: true,
-                          expandedProviderId: _expandedProviderId,
-                          expandedFamilyKey: _expandedFamilyKey,
+                          expandedProviderId: _controller.expandedProviderId,
+                          expandedFamilyKey: _controller.expandedFamilyKey,
                           onExpandedChanged: (_) {},
-                          onExpandedProviderChanged: (providerId) {
-                            setState(() {
-                              _expandedProviderId = providerId;
-                              if (providerId == null) {
-                                _expandedFamilyKey = null;
-                              }
-                            });
-                          },
-                          onFamilyExpandedChanged: (familyKey) {
-                            setState(() {
-                              _expandedFamilyKey = familyKey;
-                            });
-                          },
+                          onExpandedProviderChanged:
+                              _controller.setExpandedProvider,
+                          onFamilyExpandedChanged:
+                              _controller.setExpandedFamily,
                           onSelectModel: _selectModel,
                           onManageClick: _openModelSettings,
                           onInfoClick: () {},
@@ -291,9 +281,12 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
       );
     }
 
-    return ThemeComposerPopupSurface(
-      transitionAnimation: transition,
-      child: buildBody(),
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => ThemeComposerPopupSurface(
+        transitionAnimation: transition,
+        child: buildBody(),
+      ),
     );
   }
 }
@@ -316,15 +309,17 @@ class AgentModelMenuSection extends StatefulWidget {
 }
 
 class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
-  Future<_AgentModelSelectorData>? _settingsFuture;
-  _AgentModelSelectorData? _cachedData;
-  String? _expandedProviderId;
-  String? _expandedFamilyKey;
-  bool _modelSectionExpanded = false;
-  bool _modelDropdownExpanded = false;
+  final AgentModelSelectorController _controller =
+      AgentModelSelectorController();
 
-  /// The chat model's thinking as last set here, shown over the loaded data.
-  core_proxy.ModelThinkingSettings? _thinking;
+  AgentModelSelectorRepository get _repository =>
+      AgentModelSelectorRepository(clients: _clients);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   GeneratedCoreProxyClients get _clients => widget.viewModel.clients;
 
@@ -332,14 +327,15 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
   @override
   void initState() {
     super.initState();
-    _cachedData = _cachedAgentModelSelectorData(_clients, widget.currentChatId);
-    _settingsFuture = _loadSettings(forceRefresh: _cachedData != null);
+    _controller.cachedData = _repository.cached(widget.currentChatId);
+    _controller.settingsFuture = _loadSettings(
+      forceRefresh: _controller.cachedData != null,
+    );
   }
 
   /// Loads model selector state for the embedded input menu section.
-  Future<_AgentModelSelectorData> _loadSettings({bool forceRefresh = true}) {
-    return _fetchAndCacheAgentModelSelectorData(
-      _clients,
+  Future<AgentModelSelectorData> _loadSettings({bool forceRefresh = true}) {
+    return _repository.fetch(
       widget.currentChatId,
       forceRefresh: forceRefresh,
     );
@@ -351,12 +347,9 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.currentChatId != widget.currentChatId ||
         oldWidget.viewModel != widget.viewModel) {
-      _thinking = null;
-      _cachedData = _cachedAgentModelSelectorData(
-        _clients,
-        widget.currentChatId,
-      );
-      _settingsFuture = _loadSettings(forceRefresh: true);
+      _controller.thinking = null;
+      _controller.cachedData = _repository.cached(widget.currentChatId);
+      _controller.settingsFuture = _loadSettings(forceRefresh: true);
     }
   }
 
@@ -367,7 +360,7 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
   ) async {
     final viewModel = widget.viewModel;
     final chatId = widget.currentChatId;
-    if (_isDisallowedChatModel(model.id)) {
+    if (AgentModelSelectorRepository.isDisallowedChatModel(model.id)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('禁止使用autoglm作为对话主模型。对话模型和ui控制模型是分离的，请选择任意一个别的聪明的大模型。'),
@@ -384,9 +377,7 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
       return;
     }
     if (!selection.canSelectGlobal) {
-      setState(() {
-        _settingsFuture = _loadSettings();
-      });
+      _controller.startLoad(_loadSettings());
       return;
     }
     await _setChatModel(viewModel, chatId, provider, model);
@@ -397,7 +388,7 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
 
   /// Sets the chat model's thinking level from the embedded menu.
   Future<void> _setThinkingLevel(
-    _AgentModelSelectorData data,
+    AgentModelSelectorData data,
     core_proxy.ThinkingLevel level,
   ) async {
     final settings = await _setChatThinkingLevel(
@@ -410,19 +401,16 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
     if (!mounted) {
       return;
     }
-    if (settings != null) {
-      _cachedData = _updateCachedThinkingSettings(
-        _clients,
-        widget.currentChatId,
-        settings,
-      );
-    }
-    setState(() {
-      _thinking = settings;
-      if (settings == null) {
-        _settingsFuture = _loadSettings();
-      }
-    });
+    _controller.applyThinking(
+      settings,
+      updatedCache: settings == null
+          ? null
+          : _repository.updateCachedThinkingSettings(
+              widget.currentChatId,
+              settings,
+            ),
+      reload: settings == null ? _loadSettings() : null,
+    );
   }
 
   /// Navigates to the model settings screen from the embedded menu.
@@ -442,9 +430,11 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return FutureBuilder<_AgentModelSelectorData>(
-      future: _settingsFuture,
-      initialData: _cachedData,
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, _) => FutureBuilder<AgentModelSelectorData>(
+      future: _controller.settingsFuture,
+      initialData: _controller.cachedData,
       builder: (context, snapshot) {
         if (snapshot.hasError && snapshot.data == null) {
           return const Padding(
@@ -458,17 +448,13 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
             icon: Icons.data_object_outlined,
             title: '模型',
             value: '加载中...',
-            expanded: _modelSectionExpanded,
-            onTap: () {
-              setState(() {
-                _modelSectionExpanded = !_modelSectionExpanded;
-              });
-            },
+            expanded: _controller.sectionExpanded,
+            onTap: _controller.toggleSection,
             onInfoClick: () {},
             showInfoButton: false,
           );
         }
-        _cachedData = data;
+        _controller.recordLoaded(data);
         if (!data.selection.canSelectGlobal) {
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -477,7 +463,7 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
                 selection: data.selection,
                 providers: data.providers,
               ),
-              if (_thinking ?? data.thinkingSettings case final settings?)
+              if (_controller.thinking ?? data.thinkingSettings case final settings?)
                 AgentThinkingLevelRow(
                   settings: settings,
                   onChanged: (level) => _setThinkingLevel(data, level),
@@ -500,21 +486,13 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
                   modelId: data.currentBinding.modelId,
                 ),
               ),
-              expanded: _modelSectionExpanded,
-              onTap: () {
-                setState(() {
-                  _modelSectionExpanded = !_modelSectionExpanded;
-                  if (_modelSectionExpanded == false) {
-                    _modelDropdownExpanded = false;
-                    _expandedProviderId = null;
-                  }
-                });
-              },
+              expanded: _controller.sectionExpanded,
+              onTap: _controller.toggleSection,
               onInfoClick: () {},
               showInfoButton: false,
             ),
             _SmoothExpandCollapse(
-              expanded: _modelSectionExpanded,
+              expanded: _controller.sectionExpanded,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 4, 8, 6),
                 child: ClipRRect(
@@ -532,34 +510,21 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
                           providers: data.providers,
                           summaries: data.summaries,
                           currentBinding: data.currentBinding,
-                          expanded: _modelDropdownExpanded,
-                          expandedProviderId: _expandedProviderId,
-                          expandedFamilyKey: _expandedFamilyKey,
-                          onExpandedChanged: (expanded) {
-                            setState(() {
-                              _modelDropdownExpanded = expanded;
-                            });
-                          },
-                          onExpandedProviderChanged: (providerId) {
-                            setState(() {
-                              _expandedProviderId = providerId;
-                              if (providerId == null) {
-                                _expandedFamilyKey = null;
-                              }
-                            });
-                          },
-                          onFamilyExpandedChanged: (familyKey) {
-                            setState(() {
-                              _expandedFamilyKey = familyKey;
-                            });
-                          },
+                          expanded: _controller.dropdownExpanded,
+                          expandedProviderId: _controller.expandedProviderId,
+                          expandedFamilyKey: _controller.expandedFamilyKey,
+                          onExpandedChanged: _controller.setDropdownExpanded,
+                          onExpandedProviderChanged:
+                              _controller.setExpandedProvider,
+                          onFamilyExpandedChanged:
+                              _controller.setExpandedFamily,
                           onSelectModel: _selectModel,
                           onManageClick: _openModelSettings,
                           onInfoClick: () {},
                           showInfoButton: false,
                         ),
                         const SizedBox(height: 2),
-                        if (_thinking ?? data.thinkingSettings
+                        if (_controller.thinking ?? data.thinkingSettings
                             case final settings?)
                           AgentThinkingLevelRow(
                             settings: settings,
@@ -574,7 +539,8 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
             ),
           ],
         );
-      },
+        },
+      ),
     );
   }
 }
@@ -1050,29 +1016,6 @@ class _BoundModelSelection extends StatelessWidget {
   }
 }
 
-class _AgentModelSelectorData {
-  const _AgentModelSelectorData({
-    required this.providers,
-    required this.summaries,
-    required this.thinkingSettings,
-    required this.selection,
-  });
-
-  final ChatModelSelection selection;
-  final List<core_proxy.ProviderProfile> providers;
-
-  /// Settings each configured model runs with, catalog values included.
-  final List<core_proxy.ProviderModelSummary> summaries;
-
-  /// Requires an actual single model before exposing controls for that model.
-  core_proxy.FunctionModelBinding get currentBinding =>
-      selection.singleBinding ??
-      (throw StateError('Conversation uses multiple models.'));
-
-  /// The chat model's thinking levels and the level it uses.
-  final core_proxy.ModelThinkingSettings? thinkingSettings;
-}
-
 /// The chat model's thinking control: its levels on a slider, a note when there is
 /// nothing to move between, or nothing when requests cannot change how it thinks.
 class AgentThinkingLevelRow extends StatelessWidget {
@@ -1163,7 +1106,7 @@ class _ThinkingNoteRow extends StatelessWidget {
 Future<core_proxy.ModelThinkingSettings?> _setChatThinkingLevel(
   BuildContext context,
   GeneratedCoreProxyClients clients,
-  _AgentModelSelectorData data,
+  AgentModelSelectorData data,
   core_proxy.ThinkingLevel level,
   String? chatId,
 ) async {
@@ -2164,117 +2107,6 @@ Future<void> _setChatModel(
   );
 }
 
-class _AgentModelSelectorCache {
-  final Map<String?, _AgentModelSelectorData> entries =
-      <String?, _AgentModelSelectorData>{};
-  final Map<String?, Future<_AgentModelSelectorData>> inFlight =
-      <String?, Future<_AgentModelSelectorData>>{};
-}
-
-final Expando<_AgentModelSelectorCache> _modelSelectorCacheByBridge =
-    Expando<_AgentModelSelectorCache>('agentModelSelectorCache');
-
-_AgentModelSelectorCache _cacheFor(GeneratedCoreProxyClients clients) =>
-    _modelSelectorCacheByBridge[clients.bridge] ??= _AgentModelSelectorCache();
-
-_AgentModelSelectorData? _cachedAgentModelSelectorData(
-  GeneratedCoreProxyClients clients,
-  String? chatId,
-) => _cacheFor(clients).entries[chatId];
-
-_AgentModelSelectorData? _updateCachedThinkingSettings(
-  GeneratedCoreProxyClients clients,
-  String? chatId,
-  core_proxy.ModelThinkingSettings settings,
-) {
-  final cache = _cacheFor(clients);
-  final existing = cache.entries[chatId];
-  if (existing == null) return null;
-  final updated = _AgentModelSelectorData(
-    providers: existing.providers,
-    summaries: existing.summaries,
-    thinkingSettings: settings,
-    selection: existing.selection,
-  );
-  cache.entries[chatId] = updated;
-  return updated;
-}
-
-/// Preloads model selector data for [chatId] so opening the popup renders immediately.
-void prewarmAgentModelSelectorData(
-  GeneratedCoreProxyClients clients,
-  String? chatId, {
-  bool forceRefresh = false,
-}) {
-  unawaited(
-    _fetchAndCacheAgentModelSelectorData(
-      clients,
-      chatId,
-      forceRefresh: forceRefresh,
-    ).then((_) {}, onError: (_) {}),
-  );
-}
-
-/// Shares one load and keeps cleanup on the same Future observed by its caller.
-Future<_AgentModelSelectorData> _fetchAndCacheAgentModelSelectorData(
-  GeneratedCoreProxyClients clients,
-  String? chatId, {
-  bool forceRefresh = false,
-}) {
-  final cache = _cacheFor(clients);
-  if (!forceRefresh) {
-    final existing = cache.inFlight[chatId];
-    if (existing != null) {
-      return existing;
-    }
-  }
-  late final Future<_AgentModelSelectorData> future;
-  future = _loadAgentModelSelectorData(clients, chatId)
-      .then((data) {
-        cache.entries[chatId] = data;
-        return data;
-      })
-      .whenComplete(() {
-        if (identical(cache.inFlight[chatId], future)) {
-          cache.inFlight.remove(chatId);
-        }
-      });
-  return cache.inFlight[chatId] = future;
-}
-
-/// Loads selectable models even when the current binding no longer exists.
-Future<_AgentModelSelectorData> _loadAgentModelSelectorData(
-  GeneratedCoreProxyClients clients,
-  String? chatId,
-) async {
-  final results = await Future.wait<Object?>(<Future<Object?>>[
-    ToolPkgChatUiCatalog(clients: clients).loadModelSelection(chatId: chatId),
-    clients.preferencesModelConfigManager.getProviderProfiles(),
-    clients.preferencesModelConfigManager.getAllModelSummaries(),
-  ]);
-  final selection = results[0]! as ChatModelSelection;
-  final providers = results[1]! as List<core_proxy.ProviderProfile>;
-  final summaries = results[2]! as List<core_proxy.ProviderModelSummary>;
-  final binding = selection.singleBinding;
-  final currentModelExists = providers.any(
-    (provider) =>
-        provider.id == binding?.providerId &&
-        provider.models.any((model) => model.id == binding?.modelId),
-  );
-  final thinkingSettings = binding != null && currentModelExists
-      ? await clients.preferencesModelConfigManager.getThinkingSettingsForModel(
-          providerId: binding.providerId,
-          modelId: binding.modelId,
-        )
-      : null;
-  return _AgentModelSelectorData(
-    providers: providers,
-    summaries: summaries,
-    thinkingSettings: thinkingSettings,
-    selection: selection,
-  );
-}
-
 /// Delays showing the cold-load spinner so fast loads never flash mid-morph.
 class _DelayedLoadingSpinner extends StatefulWidget {
   const _DelayedLoadingSpinner({super.key});
@@ -2319,11 +2151,6 @@ class _DelayedLoadingSpinnerState extends State<_DelayedLoadingSpinner> {
       ),
     );
   }
-}
-
-/// Returns whether the model is reserved for UI control instead of chat.
-bool _isDisallowedChatModel(String modelId) {
-  return modelId.toLowerCase().contains('autoglm');
 }
 
 class _StaggeredReveal extends StatelessWidget {
