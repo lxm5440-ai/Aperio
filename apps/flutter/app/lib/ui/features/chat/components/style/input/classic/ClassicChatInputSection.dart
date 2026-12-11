@@ -1235,9 +1235,11 @@ class _ClassicActionButton extends StatelessWidget {
       imageAsset: imageAsset,
       imageSize: imageSize,
       onPressed: onPressed,
-      buttonSize: 36,
-      contentSize: 32,
-      iconSize: 17,
+      buttonSize: 52,
+      contentSize: 40,
+      iconSize: 22,
+      // ✘ (stop while replying): fire on pointer-down, no tap-up wait.
+      activateOnPointerDown: icon == Icons.close,
     );
   }
 }

@@ -1101,9 +1101,10 @@ class ThemeComposerActionButton extends StatelessWidget {
     required this.onPressed,
     this.imageAsset,
     this.imageSize,
-    this.buttonSize = 40,
-    this.contentSize = 36,
-    this.iconSize = 18,
+    this.buttonSize = 52,
+    this.contentSize = 42,
+    this.iconSize = 22,
+    this.activateOnPointerDown = false,
   });
 
   final bool processing;
@@ -1118,6 +1119,11 @@ class ThemeComposerActionButton extends StatelessWidget {
   final double buttonSize;
   final double contentSize;
   final double iconSize;
+
+  /// Fire on pointer-down instead of tap-up. Used for the stop (✘) action
+  /// while replying, so cancelling feels instant and does not depend on
+  /// lifting the finger inside a small circle.
+  final bool activateOnPointerDown;
 
   @override
   Widget build(BuildContext context) {
@@ -1136,7 +1142,10 @@ class ThemeComposerActionButton extends StatelessWidget {
             Material(
               color: Colors.transparent,
               child: InkResponse(
-                onTap: onPressed,
+                onTap: activateOnPointerDown ? null : onPressed,
+                onTapDown: activateOnPointerDown && onPressed != null
+                    ? (_) => onPressed!()
+                    : null,
                 radius: outerSize / 2,
                 child: SizedBox(
                   width: outerSize,
@@ -1156,16 +1165,30 @@ class ThemeComposerActionButton extends StatelessWidget {
               ),
             )
           else
+            // Hit area is the full outerSize square, not just the visible
+            // circle: the ✘ was 36dp and easy to miss while replying.
             Material(
-              color: background,
-              shape: const CircleBorder(),
+              color: Colors.transparent,
               child: InkWell(
                 customBorder: const CircleBorder(),
-                onTap: onPressed,
+                onTap: activateOnPointerDown ? null : onPressed,
+                onTapDown: activateOnPointerDown && onPressed != null
+                    ? (_) => onPressed!()
+                    : null,
                 child: SizedBox(
-                  width: contentSize,
-                  height: contentSize,
-                  child: Icon(icon, size: iconSize, color: foreground),
+                  width: outerSize,
+                  height: outerSize,
+                  child: Center(
+                    child: Container(
+                      width: contentSize,
+                      height: contentSize,
+                      decoration: BoxDecoration(
+                        color: background,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(icon, size: iconSize, color: foreground),
+                    ),
+                  ),
                 ),
               ),
             ),

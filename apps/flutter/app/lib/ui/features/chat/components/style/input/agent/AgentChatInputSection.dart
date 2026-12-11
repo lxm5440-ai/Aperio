@@ -1540,6 +1540,8 @@ class _ActionButton extends StatelessWidget {
       imageAsset: imageAsset,
       imageSize: imageSize,
       onPressed: onPressed,
+      // ✘ (stop while replying): fire on pointer-down, no tap-up wait.
+      activateOnPointerDown: icon == Icons.close,
     );
   }
 }
