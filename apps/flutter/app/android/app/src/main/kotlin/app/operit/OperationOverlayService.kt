@@ -154,7 +154,7 @@ class OperationOverlayService : Service() {
         super.onDestroy()
     }
 
-    /** After 3s idle at the edge, dim to 85% and tuck 1/3 off-screen. */
+    /** After 3s idle at the edge, dim slightly and tuck 1/5 off-screen. */
     private fun scheduleDotDim(view: View, params: WindowManager.LayoutParams) {
         dimRunnable?.let { mainHandler.removeCallbacks(it) }
         if (mode != MODE_DOT) return
@@ -162,11 +162,11 @@ class OperationOverlayService : Service() {
             if (mode == MODE_DOT && rootView === view) {
                 val density = resources.displayMetrics.density
                 val width = resources.displayMetrics.widthPixels
-                view.alpha = 0.85f
+                view.alpha = 0.95f
                 params.x = if (params.x + view.width / 2 < width / 2) {
-                    -(view.width / 3)
+                    -(view.width / 5)
                 } else {
-                    width - view.width * 2 / 3
+                    width - view.width * 4 / 5
                 }
                 try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
             }
@@ -320,26 +320,37 @@ class OperationOverlayService : Service() {
             }
             alpha = 0.92f
             if (mode == MODE_DOT) {
-                // Pure light dot: no text, translucent radial glow.
+                // Vivid teardrop dot: blue-violet core, white ring, one
+                // pinched corner so it reads as a marker, not a smudge,
+                // on any wallpaper. No text; 44dp touch area.
                 background = null
                 alpha = 1f
                 val dot = View(this@OperationOverlayService).apply {
                     layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
                     background = GradientDrawable().apply {
-                        shape = GradientDrawable.OVAL
+                        shape = GradientDrawable.RECTANGLE
+                        // Pinched top-left corner = teardrop silhouette.
+                        cornerRadii = floatArrayOf(
+                            dp(6).toFloat(), dp(6).toFloat(),
+                            dp(22).toFloat(), dp(22).toFloat(),
+                            dp(22).toFloat(), dp(22).toFloat(),
+                            dp(22).toFloat(), dp(22).toFloat(),
+                        )
                         gradientType = GradientDrawable.RADIAL_GRADIENT
                         colors = intArrayOf(
                             0xFFFFFFFF.toInt(),
-                            0xCCFFD9A8.toInt(),
-                            0x66E8875A,
-                            0x00E8875A,
+                            0xFF38BDF8.toInt(),
+                            0xFF6366F1.toInt(),
+                            0xFF7C3AED.toInt(),
                         )
-                        gradientRadius = dp(22).toFloat()
+                        gradientRadius = dp(24).toFloat()
+                        setStroke(dp(2), 0xFFFFFFFF.toInt())
                     }
+                    elevation = dp(6).toFloat()
                 }
                 addView(dot)
                 breathAnimator?.cancel()
-                breathAnimator = ValueAnimator.ofFloat(0.55f, 1f).apply {
+                breathAnimator = ValueAnimator.ofFloat(0.88f, 1f).apply {
                     duration = 1600
                     repeatMode = ValueAnimator.REVERSE
                     repeatCount = ValueAnimator.INFINITE

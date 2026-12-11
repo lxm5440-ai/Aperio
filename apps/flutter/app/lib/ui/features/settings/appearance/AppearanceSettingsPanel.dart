@@ -39,7 +39,6 @@ import '../../../theme/ThemeColorPresets.dart';
 import '../../../theme/OperitThemeAssets.dart';
 import '../../../theme/ThemeVideoAssetLoader.dart';
 import '../components/SettingsAssetTile.dart';
-import '../assistant_identity/AssistantIdentityStore.dart';
 import '../components/SettingsControlStyles.dart';
 import 'BubbleImageAdjustEditor.dart';
 import 'ChatAppearancePreview.dart';
@@ -68,9 +67,6 @@ class AppearanceSettingsPanel extends StatelessWidget {
   /// Opens appearance settings at the visual theme library.
   @override
   Widget build(BuildContext context) {
-    // Avatar switch reads AssistantIdentity; make sure it is loaded
-    // even when appearance is the first settings page opened.
-    unawaited(AssistantIdentityStore.load());
     return ThemeConfigurationControl(
       clients: clients,
       onAppearanceChanged: OperitTheme.of(context).reloadTheme,
@@ -629,30 +625,12 @@ class _AppearanceThemeEditor extends StatelessWidget {
           title: l10n.settingsAppearanceAvatarSection,
           icon: Icons.account_circle_outlined,
           children: <Widget>[
-            // One field for message avatars: AssistantIdentity
-            // .showAvatars, the same switch as 功能中心「虚拟形象 /
-            // 双头像」. The theme snapshot's bubbleShowAvatar is legacy
-            // (theme packages still carry it) and no longer read.
-            ValueListenableBuilder<AssistantIdentity>(
-              valueListenable: AssistantIdentityStore.current,
-              builder: (context, identity, _) => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  SettingsSwitchRow(
-                    icon: Icons.visibility_outlined,
-                    title: l10n.settingsAppearanceShowAvatars,
-                    value: identity.showAvatars,
-                    onChanged: (value) {
-                      unawaited(
-                        AssistantIdentityStore.save(
-                          identity.copyWith(showAvatars: value),
-                        ),
-                      );
-                    },
-                  ),
-                  if (identity.showAvatars) ...<Widget>[
-                    const SizedBox(height: 8),
-                    _AppearanceFieldBlock(
+            // 虚拟形象开关只在「全局行为 → 专属助手」出现一次，这里只
+            // 调头像形状，不再重复同一个开关。
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _AppearanceFieldBlock(
                       label: l10n.settingsAppearanceAvatarShape,
                       badge: _avatarShapeLabel(l10n, snapshot.avatarShape),
                       child: _AvatarShapeSelector(
@@ -664,11 +642,8 @@ class _AppearanceThemeEditor extends StatelessWidget {
                             ),
                           );
                         },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           ],
         ),

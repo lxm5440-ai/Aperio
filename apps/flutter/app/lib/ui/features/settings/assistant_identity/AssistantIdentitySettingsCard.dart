@@ -32,6 +32,7 @@ class _AssistantIdentitySettingsCardState
   final _assistantNameController = TextEditingController();
   final _userAddressController = TextEditingController();
   final _wakeWordsController = TextEditingController();
+  final _deviceModelController = TextEditingController();
   bool _wakeEnabled = false;
   int _wakeSensitivity = 1;
   int _aiAvatarStyle = 0;
@@ -55,6 +56,7 @@ class _AssistantIdentitySettingsCardState
     _assistantNameController.dispose();
     _userAddressController.dispose();
     _wakeWordsController.dispose();
+    _deviceModelController.dispose();
     super.dispose();
   }
 
@@ -65,6 +67,7 @@ class _AssistantIdentitySettingsCardState
       _assistantNameController.text = identity.assistantName;
       _userAddressController.text = identity.userAddressName;
       _wakeWordsController.text = identity.wakeWords.join('，');
+      _deviceModelController.text = identity.deviceModelOverride;
       _wakeEnabled = identity.wakeEnabled;
       _wakeSensitivity = identity.wakeSensitivity;
       _aiAvatarStyle = identity.aiAvatarStyle;
@@ -93,6 +96,7 @@ class _AssistantIdentitySettingsCardState
         aiAvatarStyle: _aiAvatarStyle,
         userAvatarStyle: _userAvatarStyle,
         aiAvatarImagePath: _aiAvatarImagePath,
+        deviceModelOverride: _deviceModelController.text.trim(),
         // Switches edited elsewhere and the legacy userAvatarImagePath
         // are intentionally absent: copyWith keeps the current values.
       ),
@@ -419,6 +423,12 @@ class _AssistantIdentitySettingsCardState
           hint: '比如：小欧小欧（留空默认小欧小欧，多个用逗号隔开）',
           icon: Icons.record_voice_over_outlined,
         ),
+        _field(
+          controller: _deviceModelController,
+          label: '设备型号（选填）',
+          hint: '自动识别不对时填，如：小米 14 / Galaxy S20 Ultra，方便快速适配',
+          icon: Icons.phone_android_outlined,
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -441,7 +451,7 @@ class _AssistantIdentitySettingsCardState
           subtitle:
               '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
               '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后把上面开关关开一次生效。'
-              '三星还需在电池设置里把本应用设为不受限制，并加入永不休眠应用；'
+              '还需在电池设置里把本应用设为不受限制，并加入永不休眠应用（部分机型）；'
               '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
           select: (identity) => identity.backgroundWakeEnabled,
           update: (identity, value) =>
@@ -487,7 +497,7 @@ class _AssistantIdentitySettingsCardState
           title: '悬浮小光点',
           subtitle:
               '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
-              '需要悬浮窗权限；三星电池设为不受限制。默认开。',
+              '需要悬浮窗权限，电池设为不受限制。默认开。',
           select: (identity) => identity.floatingDotEnabled,
           update: (identity, value) =>
               identity.copyWith(floatingDotEnabled: value),
@@ -523,7 +533,7 @@ class _AssistantIdentitySettingsCardState
                         )
                     : null,
                 icon: const Icon(Icons.phone_android_outlined),
-                label: const Text('三星白名单引导'),
+                label: const Text('白名单引导'),
               ),
               TextButton.icon(
                 onPressed: _loaded
@@ -565,10 +575,10 @@ class _AssistantIdentitySettingsCardState
           ),
         ),
         _featureCenterRow(
-          title: '微信式双头像',
+          title: '虚拟形象',
           subtitle:
-              'AI 头像在左、你的头像在右，像微信聊天一样；点 AI 头像开始/结束语音。'
-              '关掉则隐藏消息头像和悬浮虚拟形象（与外观 → 显示消息头像是同一个开关）。',
+              '开：聊天里显示双头像和悬浮虚拟形象，点 AI 头像开始/结束语音。'
+              '关：全部隐藏，只看文字。每个人需求不一样，按自己喜好开关。',
           select: (identity) => identity.showAvatars,
           update: (identity, value) =>
               identity.copyWith(showAvatars: value),
@@ -600,7 +610,7 @@ class _AssistantIdentitySettingsCardState
           title: '操作悬浮小窗',
           subtitle:
               '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
-              '需要先给悬浮窗权限；三星还要把电池设为不受限制，否则小窗可能被杀。没权限时降级为只在应用内显示状态，不会卡死。',
+              '需要悬浮窗权限，电池设为不受限制，否则小窗可能被杀；没权限时只在应用内显示状态。',
           select: (identity) => identity.floatingWindowEnabled,
           update: (identity, value) =>
               identity.copyWith(floatingWindowEnabled: value),

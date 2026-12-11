@@ -71,7 +71,7 @@ class _SamsungBatteryGuidePageState extends State<SamsungBatteryGuidePage>
     final theme = Theme.of(context);
     final whitelisted = _whitelisted;
     return Scaffold(
-      appBar: AppBar(title: const Text('三星电池白名单')),
+      appBar: AppBar(title: const Text('电池白名单引导')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: <Widget>[
@@ -92,7 +92,7 @@ class _SamsungBatteryGuidePageState extends State<SamsungBatteryGuidePage>
                     ? '已不受电池优化限制'
                     : '还受电池优化限制，后台唤醒可能被杀',
               ),
-              subtitle: const Text('检测的是系统豁免状态；「永不休眠」需在三星设置里再确认一次。'),
+              subtitle: const Text('检测的是系统豁免状态；「永不休眠」需在系统设置里再确认一次。'),
             ),
           ),
           const SizedBox(height: 16),

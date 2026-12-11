@@ -176,19 +176,40 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
               ),
             ),
             const SizedBox(height: 12),
+            // Three equal-width buttons: none can be squeezed off the
+            // card edge (「打开 Shizuku」 used to be cut off).
             Row(
               children: <Widget>[
-                FilledButton(
-                  onPressed: _probing ? null : _probe,
-                  child: Text(_probing ? '检测中…' : '检测节点树读取'),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: _probing ? null : _probe,
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    child: Text(
+                      _probing ? '检测中…' : '检测节点',
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(
-                  onPressed: _showOperationLog,
-                  child: const Text('操作日志'),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: _showOperationLog,
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    child: const Text(
+                      '操作日志',
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 8),
-                OutlinedButton(
+                Expanded(
+                  child: OutlinedButton(
                   onPressed: () async {
                     try {
                       await _assistantChannel.invokeMethod<bool>(
@@ -204,7 +225,15 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
                       }
                     }
                   },
-                  child: const Text('打开 Shizuku'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                    child: const Text(
+                      '打开 Shizuku',
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
                 ),
               ],
             ),

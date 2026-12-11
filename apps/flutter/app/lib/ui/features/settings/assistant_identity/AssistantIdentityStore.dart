@@ -52,6 +52,7 @@ class AssistantIdentity {
     this.floatingDotEnabled = true,
     this.floatingDotMigrated = true,
     this.accessibilityEnabled = false,
+    this.deviceModelOverride = '',
   });
 
   /// Name the assistant calls itself, e.g. what the user typed in Settings.
@@ -75,9 +76,9 @@ class AssistantIdentity {
 
   /// WeChat-style dual avatars in chat (AI left, user right). Default on;
   /// turning it off hides both message avatars and the floating face.
-  /// This is the single avatar-visibility field: 功能中心「虚拟形象 /
-  /// 双头像」 and 外观「显示消息头像」 both read/write it. The theme
-  /// snapshot's bubbleShowAvatar is legacy and no longer read.
+  /// This is the single avatar-visibility field, toggled only by
+  /// 「虚拟形象」 in 专属助手 settings. The theme snapshot's
+  /// bubbleShowAvatar is legacy and no longer read.
   final bool showAvatars;
 
   /// AI avatar preset index into [assistantAvatarPresetNames].
@@ -119,6 +120,12 @@ class AssistantIdentity {
   /// switching or fallback between channels.
   final bool accessibilityEnabled;
 
+  /// User-typed device model (e.g. a brand + model name), used for
+  /// per-model adaptation when auto-detection is wrong or the ROM
+  /// reports a generic model. Empty = auto-detect only. The native
+  /// side reads this same JSON field (AndroidDeviceProfile).
+  final String deviceModelOverride;
+
   AssistantIdentity copyWith({
     String? assistantName,
     String? userAddressName,
@@ -136,6 +143,7 @@ class AssistantIdentity {
     bool? floatingDotEnabled,
     bool? floatingDotMigrated,
     bool? accessibilityEnabled,
+    String? deviceModelOverride,
   }) {
     return AssistantIdentity(
       assistantName: assistantName ?? this.assistantName,
@@ -156,6 +164,7 @@ class AssistantIdentity {
       floatingDotEnabled: floatingDotEnabled ?? this.floatingDotEnabled,
       floatingDotMigrated: floatingDotMigrated ?? this.floatingDotMigrated,
       accessibilityEnabled: accessibilityEnabled ?? this.accessibilityEnabled,
+      deviceModelOverride: deviceModelOverride ?? this.deviceModelOverride,
     );
   }
 
@@ -176,6 +185,7 @@ class AssistantIdentity {
     'floatingDotEnabled': floatingDotEnabled,
     'floatingDotMigrated': floatingDotMigrated,
     'accessibilityEnabled': accessibilityEnabled,
+    'deviceModelOverride': deviceModelOverride,
   };
 
   static AssistantIdentity fromJson(Map<String, dynamic> json) {
@@ -217,6 +227,8 @@ class AssistantIdentity {
       // explicitly opted into the accessibility companion.
       accessibilityEnabled: json['accessibilityEnabled'] as bool? ??
           !(json['shizukuOnlyMode'] as bool? ?? true),
+      deviceModelOverride:
+          (json['deviceModelOverride'] as String? ?? '').trim(),
     );
   }
 

@@ -15,7 +15,6 @@ import '../components/SettingsCategoryList.dart';
 import '../components/SettingsDetailView.dart';
 import '../components/SettingsLayoutMetrics.dart';
 import '../models/SettingsModels.dart';
-import '../../workbench/FeatureCenter.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, this.initialCategory, this.initialAnchor});
@@ -87,8 +86,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         final selectedCategory = _phoneSelectedCategory;
         if (selectedCategory == null) {
-          // 初版式设置列表：现有设置分组在前，功能开关分组在后，
-          // 一个板块一种类型，全部是普通列表行，没有方框卡。
+          // 设置首页只留分类列表（带搜索）：开关只在各自分类页里出现
+          // 一次，不再在首页重复一份功能中心，免得找不到、改重了。
           return ListView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
             children: <Widget>[
@@ -96,7 +95,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 selectedCategory: null,
                 onCategorySelected: _openPhoneCategory,
               ),
-              const FeatureCenter(),
             ],
           );
         }

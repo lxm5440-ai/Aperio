@@ -51,13 +51,13 @@ internal object AndroidStatusLights {
                 } else {
                     "missing"
                 },
-                "detail" to AndroidDeviceProfile.guidance("battery"),
+                "detail" to AndroidDeviceProfile.guidance("battery", context),
             ),
             KEY_AUTOSTART to mapOf(
                 // No public API reads One UI background limits; the
                 // user confirms on the battery page we jump to.
                 "status" to "unknown",
-                "detail" to AndroidDeviceProfile.guidance("autostart"),
+                "detail" to AndroidDeviceProfile.guidance("autostart", context),
             ),
             KEY_OVERLAY to mapOf(
                 "status" to if (Settings.canDrawOverlays(context)) {
@@ -65,7 +65,7 @@ internal object AndroidStatusLights {
                 } else {
                     "missing"
                 },
-                "detail" to AndroidDeviceProfile.guidance("overlay"),
+                "detail" to AndroidDeviceProfile.guidance("overlay", context),
             ),
             KEY_SHIZUKU to mapOf(
                 "status" to when (shizuku) {
@@ -88,7 +88,7 @@ internal object AndroidStatusLights {
                 } else {
                     "unknown"
                 },
-                "detail" to AndroidDeviceProfile.guidance("accessibility"),
+                "detail" to AndroidDeviceProfile.guidance("accessibility", context),
             ),
         )
     }

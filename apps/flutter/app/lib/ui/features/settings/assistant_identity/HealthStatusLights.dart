@@ -151,10 +151,11 @@ class _HealthStatusLightsState extends State<HealthStatusLights>
     String? deviceLine;
     final device = snapshot?['device'];
     if (device is Map) {
+      // No brand/skin marks on the page: model + Android + form only.
+      // model already reflects the user-typed override when set.
       deviceLine =
-          '已识别设备：${device['brand'] ?? ''} ${device['model'] ?? ''}'
+          '设备：${device['model'] ?? ''}'
           ' · Android ${device['androidVersion'] ?? ''}'
-          ' · ${device['skinLabel'] ?? '通用 Android'}'
           ' · ${device['formFactor'] ?? ''}'
           '（${device['screenWidthDp'] ?? '?'}×${device['screenHeightDp'] ?? '?'}dp）';
     }

@@ -24,7 +24,7 @@ import kotlin.math.min
 internal object AndroidDeviceProfile {
 
     enum class Skin(val label: String) {
-        SAMSUNG("三星 One UI"),
+        SAMSUNG("定制 Android"),
         XIAOMI("小米澎湃/MIUI"),
         HUAWEI("华为鸿蒙/EMUI"),
         HONOR("荣耀 MagicOS"),
@@ -44,7 +44,50 @@ internal object AndroidDeviceProfile {
         ""
     }
 
-    fun skin(): Skin {
+    /** User-typed model from Settings （设备型号）, empty = auto-detect. */
+    fun modelOverride(context: Context): String {
+        val candidates = listOf(
+            java.io.File(context.filesDir, "assistant_identity.json"),
+            java.io.File(context.filesDir, "app_flutter/assistant_identity.json"),
+        )
+        for (file in candidates) {
+            try {
+                if (!file.exists()) continue
+                val value = org.json.JSONObject(file.readText())
+                    .optString("deviceModelOverride", "").trim()
+                if (value.isNotEmpty()) return value
+            } catch (_: Exception) {
+            }
+        }
+        return ""
+    }
+
+    /** Skin implied by a user-typed model name, null = no clue. */
+    private fun skinFromModelName(name: String): Skin? {
+        val n = name.lowercase()
+        return when {
+            listOf("samsung", "galaxy", "三星", "sm-").any { n.contains(it) } ->
+                Skin.SAMSUNG
+            listOf("xiaomi", "redmi", "poco", "小米", "红米").any { n.contains(it) } ->
+                Skin.XIAOMI
+            listOf("huawei", "华为", "mate", "nova").any { n.contains(it) } ->
+                Skin.HUAWEI
+            listOf("honor", "荣耀").any { n.contains(it) } -> Skin.HONOR
+            listOf("oneplus", "一加").any { n.contains(it) } -> Skin.ONEPLUS
+            listOf("realme", "真我").any { n.contains(it) } -> Skin.REALME
+            listOf("oppo", "find x", "reno").any { n.contains(it) } -> Skin.OPPO
+            listOf("vivo", "iqoo").any { n.contains(it) } -> Skin.VIVO
+            n.contains("pixel") -> Skin.GOOGLE
+            else -> null
+        }
+    }
+
+    fun skin(context: Context? = null): Skin {
+        // A user-typed model wins over Build fields, so a ported ROM
+        // or a generic reported model still adapts to the real phone.
+        if (context != null) {
+            skinFromModelName(modelOverride(context))?.let { return it }
+        }
         val maker = Build.MANUFACTURER.lowercase()
         val brand = Build.BRAND.lowercase()
         return when {
@@ -75,11 +118,13 @@ internal object AndroidDeviceProfile {
         val widthDp = (metrics.widthPixels / metrics.density).toInt()
         val heightDp = (metrics.heightPixels / metrics.density).toInt()
         val smallestDp = min(widthDp, heightDp)
-        val skin = skin()
+        val skin = skin(context)
+        val override = modelOverride(context)
         return mapOf(
             "manufacturer" to Build.MANUFACTURER,
             "brand" to Build.BRAND,
-            "model" to Build.MODEL,
+            "model" to override.ifEmpty { Build.MODEL },
+            "autoModel" to Build.MODEL,
             "device" to Build.DEVICE,
             "androidVersion" to Build.VERSION.RELEASE,
             "sdkVersion" to Build.VERSION.SDK_INT,
@@ -97,11 +142,11 @@ internal object AndroidDeviceProfile {
     }
 
     /** Per-skin guidance shown under each status light. */
-    fun guidance(key: String): String = when (skin()) {
+    fun guidance(key: String, context: Context? = null): String = when (skin(context)) {
         Skin.SAMSUNG -> when (key) {
-            "battery" -> "三星：电池页选「不受限制」，并加入「永不休眠」"
-            "autostart" -> "三星无自启动开关：电池页确认「不受限制/永不休眠」即等效放行"
-            "overlay" -> "三星：允许「显示在其他应用上层」后唤醒小窗才能停留"
+            "battery" -> "电池页选「不受限制」，并加入「永不休眠」"
+            "autostart" -> "无自启动开关：电池页确认「不受限制/永不休眠」即等效放行"
+            "overlay" -> "允许「显示在其他应用上层」后唤醒小窗才能停留"
             "accessibility" -> "默认不用无障碍（仅 Shizuku）；需要时在无障碍页开启本应用服务"
             else -> "按系统设置引导操作"
         }
@@ -156,7 +201,7 @@ internal object AndroidDeviceProfile {
      */
     fun settingIntents(context: Context, key: String): List<Intent?> {
         val pkg = context.packageName
-        val vendor: List<Intent?> = when (skin()) {
+        val vendor: List<Intent?> = when (skin(context)) {
             Skin.XIAOMI -> when (key) {
                 "autostart" -> listOf(
                     component(

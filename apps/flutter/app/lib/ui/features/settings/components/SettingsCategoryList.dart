@@ -10,7 +10,7 @@ import '../models/SettingsModels.dart';
 /// small section title, one rounded container, icon + title rows with
 /// dividers and a chevron. No overview square cards, no tab chips;
 /// all existing categories are visible by scrolling, nothing new added.
-class SettingsCategoryList extends StatelessWidget {
+class SettingsCategoryList extends StatefulWidget {
   const SettingsCategoryList({
     super.key,
     required this.selectedCategory,
@@ -25,6 +25,33 @@ class SettingsCategoryList extends StatelessWidget {
   /// one entry per function); the wide sidebar has no chat top bar,
   /// so it keeps the usage row.
   final bool isPhoneHome;
+
+  @override
+  State<SettingsCategoryList> createState() => _SettingsCategoryListState();
+}
+
+class _SettingsCategoryListState extends State<SettingsCategoryList> {
+  String _query = '';
+
+  /// Extra search words per category, so typing a switch's name
+  /// （光点/虚拟形象/唤醒…) lands on the one page that owns it.
+  static const Map<SettingsCategory, String> _keywords =
+      <SettingsCategory, String>{
+        SettingsCategory.profile: '个人资料 头像 昵称',
+        SettingsCategory.model: '模型 api 密钥 供应商',
+        SettingsCategory.tts: '语音 朗读 识别 麦克风',
+        SettingsCategory.localModels: '本地模型 离线',
+        SettingsCategory.usage: '用量 token 统计',
+        SettingsCategory.tools: '工具 权限 插件',
+        SettingsCategory.workspace: '工作区 终端 文件',
+        SettingsCategory.globalBehavior:
+            '专属助手 唤醒词 光点 悬浮 虚拟形象 头像 自动朗读 无障碍 shizuku 应用接入 设备型号 电池',
+        SettingsCategory.appearance: '外观 主题 壁纸 字体 气泡 头像形状',
+        SettingsCategory.accessLinks: '设备连接 远程',
+        SettingsCategory.data: '数据 备份 导出 导入',
+        SettingsCategory.taskLog: '任务日志 记录 历史',
+        SettingsCategory.about: '关于 版本 更新',
+      };
 
   static const List<_SettingsCategoryGroup> _groups =
       <_SettingsCategoryGroup>[
@@ -66,10 +93,53 @@ class SettingsCategoryList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final query = _query.trim().toLowerCase();
+    bool matches(SettingsCategory category) {
+      if (query.isEmpty) return true;
+      final spec = SettingsCategorySpec.of(category, l10n);
+      final haystack =
+          '${spec.title} ${spec.subtitle} ${_keywords[category] ?? ''}'
+              .toLowerCase();
+      return haystack.contains(query);
+    }
+
+    final groups = <_SettingsCategoryGroup>[
+      for (final group in _groups)
+        if (group.categories.any(matches))
+          _SettingsCategoryGroup(
+            title: group.title,
+            categories: group.categories.where(matches).toList(),
+          ),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        for (final group in _groups) ...<Widget>[
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: TextField(
+            onChanged: (value) => setState(() => _query = value),
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              hintText: '搜索设置，如：光点、虚拟形象、唤醒',
+              prefixIcon: const Icon(Icons.search_rounded, size: 20),
+              isDense: true,
+              filled: true,
+              fillColor: Theme.of(
+                context,
+              ).colorScheme.surfaceContainerLow,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        if (groups.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
+            child: Text('没找到，换个词试试'),
+          ),
+        for (final group in groups) ...<Widget>[
           _groupTitle(context, group.title),
           _groupContainer(context, group, l10n),
         ],
@@ -99,7 +169,7 @@ class SettingsCategoryList extends StatelessWidget {
     final visible = group.categories
         .where(
           (category) =>
-              !isPhoneHome || category != SettingsCategory.usage,
+              !widget.isPhoneHome || category != SettingsCategory.usage,
         )
         .toList(growable: false);
     return Material(
@@ -121,8 +191,8 @@ class SettingsCategoryList extends StatelessWidget {
             SettingsCategoryTile(
               spec: SettingsCategorySpec.of(visible[i], l10n),
               colorIndex: visible[i].index,
-              selected: selectedCategory == visible[i],
-              onTap: () => onCategorySelected(visible[i]),
+              selected: widget.selectedCategory == visible[i],
+              onTap: () => widget.onCategorySelected(visible[i]),
             ),
           ],
         ],
