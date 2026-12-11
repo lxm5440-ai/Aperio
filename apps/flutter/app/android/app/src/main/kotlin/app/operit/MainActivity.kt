@@ -77,14 +77,13 @@ class MainActivity : FlutterActivity() {
         // Leaving Aperio: mini-window ONLY while a task is running;
         // manual switch-out with no task shows just the dot.
         // 300ms delay avoids flicker on quick window switches.
-        if (!wakeOverlaySessionActive &&
-            OperationOverlayService.dotEnabledInSettings(this)
-        ) {
+        if (!wakeOverlaySessionActive) {
             val runnable = Runnable {
                 if (!foreground) {
                     if (OperationOverlayService.taskActive) {
+                        // Task mini shows even if the idle dot is off.
                         OperationOverlayService.windowizeOnLeave(this)
-                    } else {
+                    } else if (OperationOverlayService.dotEnabledInSettings(this)) {
                         OperationOverlayService.showDot(this)
                     }
                 }

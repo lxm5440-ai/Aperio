@@ -204,6 +204,8 @@ final query = _tokens(title);
 if (query.isEmpty) return null;
 TaskLogEntry? best;
 var bestScore = 0.0;
+TaskLogEntry? bestSuccess;
+var bestSuccessScore = 0.0;
 for (final entry in _entries) {
 if (entry.isRunning) continue;
 final other = _tokens(entry.title);
@@ -211,6 +213,13 @@ if (other.isEmpty) continue;
 final shared = query.intersection(other).length;
 final score = shared / query.union(other).length;
 if (score > bestScore) { bestScore = score; best = entry; }
+if (entry.verdict == TaskVerdict.success && score > bestSuccessScore) {
+bestSuccessScore = score; bestSuccess = entry;
+}
+}
+// A proven success beats a slightly-more-similar cancelled run.
+if (bestSuccess != null && bestSuccessScore >= 0.18) {
+best = bestSuccess; bestScore = bestSuccessScore;
 }
 if (best == null || bestScore < 0.18) return null;
 final entry = best;
@@ -222,7 +231,7 @@ final buffer = StringBuffer()
 ..writeln('【历史任务学习·第二次走成功路径】')
 ..writeln('上次相似任务：${clean(entry.title, 120)}（${entry.verdict.label}'
 '${entry.duration == null ? '' : '，用时${formatDuration(entry.duration!)}'}）')
-..writeln('上次路径：${entry.pathSummary}');
+..writeln('上次路径：${_concretePath(entry)}');
 if (entry.verdict == TaskVerdict.success) {
 buffer.writeln('这次直接复用上次成功路径提速：优先深链/直达工具，'
 '少绕搜索、少截图验证；QQ音乐放歌用 play_qq_music 深链直达歌曲，'
@@ -234,6 +243,23 @@ if (failed.isNotEmpty) buffer.writeln('上次失败步（避开）：$failed');
 buffer.writeln('窗口失效/无UI树时靠自动恢复（刷新窗口/重连）继续，'
 '不要停下让用户重配，也不要换工具绕圈。');
 return buffer.toString().trim();
+}
+
+/// Concrete inner-tool path: package_proxy steps carry the real
+/// tool in detail (tool_name=...); naming only the proxy teaches
+/// nothing. Consecutive duplicates collapse, capped for prompt size.
+static String _concretePath(TaskLogEntry entry) {
+final names = <String>[];
+for (final step in entry.steps) {
+if (step.kind != 'toolCall') continue;
+final match = RegExp(r'tool_name=([^;；\s]+)').firstMatch(step.detail);
+final name = match?.group(1) ??
+step.title.replaceFirst('调用工具 ', '');
+if (names.isEmpty || names.last != name) names.add(name);
+}
+if (names.isEmpty) return entry.pathSummary;
+final shown = names.take(12).join(' → ');
+return names.length > 12 ? '$shown → …共 ${names.length} 步' : shown;
 }
 
 static Set<String> _tokens(String text) {

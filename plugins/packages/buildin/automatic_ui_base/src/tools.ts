@@ -1429,9 +1429,11 @@ const UIAutomationTools = (() => {
                 const parsed = JSON.parse(response.content);
                 const list = parsed?.data?.song?.list;
                 if (Array.isArray(list) && list.length > 0) {
+                    // No list[0] fallback: playing the wrong song
+                    // is worse than falling back to in-app search.
                     const pick = list.find((item: any) =>
                         String(item?.songname || '').includes(song)
-                        && (!artist || JSON.stringify(item?.singer || '').includes(artist))) || list[0];
+                        && (!artist || JSON.stringify(item?.singer || '').includes(artist)));
                     songmid = String(pick?.songmid || '');
                     title = String(pick?.songname || song);
                     const singers = Array.isArray(pick?.singer)
@@ -1447,13 +1449,22 @@ const UIAutomationTools = (() => {
             }));
             const deepLink = 'qqmusic://qq.com/media/playSonglist?p=' + payload;
             try {
+                // Strict: openViewIntent falls back to merely
+                // starting the app when System.intent is missing,
+                // which would fake a successful direct play.
+                const system = Tools.System as unknown as {
+                    intent?: unknown;
+                };
+                if (typeof system.intent !== 'function') {
+                    throw new Error('host does not provide System.intent');
+                }
                 const result = await openViewIntent(deepLink, 'com.tencent.qqmusic');
                 return {
                     success: true,
                     message: '已用QQ音乐深链直达播放：' + title + (singer ? ' - ' + singer : '')
                         + '。只用 get_page_info 验证一次当前曲目/播放状态就汇报，不要反复截图；'
                         + '若未播放，点一次播放键再验证。窗口失效靠自动恢复继续，不要停下重配。',
-                    data: { attemptedPaths: recordAttempt('qqmusic_deeplink', true), route: 'qqmusic_deeplink', songmid, title, singer, deepLink, intent: result },
+                    data: { attemptedPaths: recordAttempt('qqmusic_deeplink', true), route: 'qqmusic_deeplink', verified: false, songmid, title, singer, deepLink, intent: result },
                 };
             } catch (error: unknown) {
                 const reason = error instanceof Error ? error.message : String(error);

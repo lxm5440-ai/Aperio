@@ -113,7 +113,7 @@ class OperationOverlayService : Service() {
                 val statusText = intent?.getStringExtra(EXTRA_STATUS)
                 if (!statusText.isNullOrBlank()) {
                     lastStatus = statusText
-                    if (newMode != MODE_DOT) appendHistory(this, statusText)
+                    if (newMode == MODE_MINI) appendHistory(this, statusText)
                 }
                 ensureOverlay()
                 statusView?.text = statusText ?: DEFAULT_STATUS
@@ -629,7 +629,9 @@ class OperationOverlayService : Service() {
                 addView(pillButton("接管") {
                     // Take over in chat: virtual-screen task keeps
                     // running, user watches/steers from Aperio.
+                    // Pill hides so it does not cover the chat.
                     bringChatToFront()
+                    hide(this@OperationOverlayService, bringFront = false)
                 })
                 addView(pillButton("回对话") {
                     bringChatToFront()
@@ -1044,7 +1046,8 @@ class OperationOverlayService : Service() {
             val text = result.trim().take(600)
             lastStatus = if (text.isEmpty()) "✅ 已完成" else "✅ 已完成\n$text"
             appendHistory(context, lastStatus)
-            taskActive = false
+            // taskActive is owned by Dart (setTaskActive); clearing
+            // here could kill a second still-running chat task.
             return startMode(context, MODE_MINI, lastStatus)
         }
 
@@ -1126,7 +1129,9 @@ class OperationOverlayService : Service() {
          * user disabled it; never throws into the automation path.
          */
         fun show(context: Context, status: String): Boolean {
-            taskActive = true
+            // Do not set taskActive here: Dart owns it via
+            // setTaskActive, otherwise a finished operation leaves
+            // it stuck true and manual switch-out pops the mini.
             if (!Settings.canDrawOverlays(context)) return false
             if (!enabledInSettings(context)) return false
             return try {
