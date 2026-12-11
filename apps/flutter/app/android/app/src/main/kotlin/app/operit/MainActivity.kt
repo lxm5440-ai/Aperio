@@ -66,20 +66,23 @@ class MainActivity : FlutterActivity() {
         foreground = true
         requestHighestRefreshRate()
         pendingDotShow?.let { dotHandler.removeCallbacks(it) }
-        // Resident light dot: hidden while the app is foreground.
+        // Inside Aperio: other windows (mini/operation/voice) stay
+        // hanging over the app; only the idle dot hides.
         OperationOverlayService.hideDotIfIdle(this)
     }
 
     override fun onStop() {
         super.onStop()
         foreground = false
-        // ...and it comes back by itself when the user leaves the app,
-        // instead of vanishing after one trip back into the chat.
+        // In another app: Aperio windowizes into the mini-window
+        // (quiet, no keyboard; 缩回 shrinks it to the dot).
         // 300ms delay avoids flicker on quick window switches.
         if (!wakeOverlaySessionActive &&
             OperationOverlayService.dotEnabledInSettings(this)
         ) {
-            val runnable = Runnable { OperationOverlayService.showDot(this) }
+            val runnable = Runnable {
+                if (!foreground) OperationOverlayService.windowizeOnLeave(this)
+            }
             pendingDotShow = runnable
             dotHandler.postDelayed(runnable, 300)
         }

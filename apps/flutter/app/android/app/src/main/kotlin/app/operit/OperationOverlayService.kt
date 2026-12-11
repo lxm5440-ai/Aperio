@@ -64,6 +64,7 @@ class OperationOverlayService : Service() {
     private var voicePhase: String = PHASE_LISTENING
     private var voiceActionButton: Button? = null
     private var voiceDismissRunnable: Runnable? = null
+    private var miniFocusInput: Boolean = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -76,9 +77,10 @@ class OperationOverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_HIDE_DOT -> {
-                // App came to foreground: hide the idle dot/mini, but
-                // never interrupt an operation pill or a voice session.
-                if (mode == MODE_DOT || mode == MODE_MINI) {
+                // Window logic: inside Aperio, other windows (mini /
+                // operation pill / voice) stay hanging over the app;
+                // only the idle dot hides, it is Aperio itself.
+                if (mode == MODE_DOT) {
                     removeOverlay()
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -92,6 +94,15 @@ class OperationOverlayService : Service() {
                 if (newMode == MODE_DOT && mode == MODE_OPERATION && rootView != null) {
                     return START_NOT_STICKY
                 }
+                // Leaving Aperio auto-windowizes to mini, but never
+                // replaces a live operation pill or voice session.
+                if (newMode == MODE_MINI &&
+                    (mode == MODE_OPERATION || mode == MODE_VOICE) &&
+                    rootView != null
+                ) {
+                    return START_NOT_STICKY
+                }
+                miniFocusInput = intent?.getBooleanExtra(EXTRA_FOCUS_INPUT, true) ?: true
                 if (newMode != mode) { removeOverlay(); mode = newMode }
                 startForegroundWithNotification(
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
@@ -564,8 +575,10 @@ class OperationOverlayService : Service() {
                     addView(panelButton("缩回") { showDot(this@OperationOverlayService) })
                 })
                 addView(glowOrb(::dp))
-                // Focus the input so the keyboard opens ready to type.
-                input.post {
+                // Focus only on explicit open; auto-windowize on
+                // leaving Aperio must not pop the keyboard over
+                // the other app.
+                if (miniFocusInput) input.post {
                     input.requestFocus()
                     val imm = getSystemService(InputMethodManager::class.java)
                     imm?.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
@@ -835,6 +848,7 @@ class OperationOverlayService : Service() {
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_PHASE = "phase"
         private const val EXTRA_LEVEL = "level"
+        private const val EXTRA_FOCUS_INPUT = "focusInput"
         private const val MODE_OPERATION = "operation"
         private const val MODE_DOT = "dot"
         private const val MODE_MINI = "mini"
@@ -905,7 +919,7 @@ class OperationOverlayService : Service() {
             return true
         }
 
-        /** App foreground: hide idle dot/mini, keep operation pill. */
+        /** App foreground: other windows stay hanging; hide idle dot only. */
         fun hideDotIfIdle(context: Context) {
             try {
                 context.startService(
@@ -918,6 +932,26 @@ class OperationOverlayService : Service() {
 
         fun showMini(context: Context): Boolean =
             startMode(context, MODE_MINI, lastStatus)
+
+        /**
+         * Left Aperio for another app: Aperio windowizes into the
+         * mini-window (quiet, no keyboard) instead of shrinking to
+         * the dot. Live operation/voice windows are kept as-is by
+         * the service. Falls back to the dot without overlay perm.
+         */
+        fun windowizeOnLeave(context: Context): Boolean {
+            if (!Settings.canDrawOverlays(context)) return false
+            return try {
+                val intent = Intent(context, OperationOverlayService::class.java)
+                    .setAction(ACTION_SHOW).putExtra(EXTRA_MODE, MODE_MINI)
+                    .putExtra(EXTRA_STATUS, lastStatus)
+                    .putExtra(EXTRA_FOCUS_INPUT, false)
+                startOverlayService(context, intent)
+                true
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Windowize failed", error); false
+            }
+        }
 
         /**
          * Background task finished: pop the mini-window with the
