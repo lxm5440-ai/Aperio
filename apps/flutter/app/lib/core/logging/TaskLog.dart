@@ -48,9 +48,9 @@ this.ok,
 factory TaskLogStep.fromJson(Map<String, dynamic> json) {
 return TaskLogStep(
 atMs: (json['atMs'] as num?)?.toInt()?? 0,
-kind: json['kind'] as String??? 'status',
-title: json['title'] as String??? '',
-detail: json['detail'] as String??? '',
+kind: json['kind'] as String? ?? 'status',
+title: json['title'] as String? ?? '',
+detail: json['detail'] as String? ?? '',
 ok: json['ok'] as bool?,
 );
 }
@@ -90,13 +90,13 @@ List<TaskLogStep>? steps,
 factory TaskLogEntry.fromJson(Map<String, dynamic> json) {
 final rawSteps = json['steps'];
 return TaskLogEntry(
-id: json['id'] as String??? '',
-chatId: json['chatId'] as String??? '',
-title: json['title'] as String??? '',
+id: json['id'] as String? ?? '',
+chatId: json['chatId'] as String? ?? '',
+title: json['title'] as String? ?? '',
 startedAtMs: (json['startedAtMs'] as num?)?.toInt()?? 0,
 endedAtMs: (json['endedAtMs'] as num?)?.toInt(),
 verdict: TaskVerdict.fromCode(json['verdict']),
-verdictDetail: json['verdictDetail'] as String??? '',
+verdictDetail: json['verdictDetail'] as String? ?? '',
 steps: <TaskLogStep>[
 if (rawSteps is List)
 for (final raw in rawSteps)
@@ -328,7 +328,7 @@ continue;
 try {
 final decoded = jsonDecode(line);
 if (decoded is Map<String, dynamic> &&
-(decoded['id'] as String??? '').isNotEmpty) {
+(decoded['id'] as String? ?? '').isNotEmpty) {
 final entry = TaskLogEntry.fromJson(decoded);
 if (entry.isRunning) {
 // Left running by a previous process: it never finished.

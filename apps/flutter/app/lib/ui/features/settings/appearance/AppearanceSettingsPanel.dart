@@ -642,7 +642,8 @@ class _AppearanceThemeEditor extends StatelessWidget {
                             ),
                           );
                         },
-                ),
+                      ),
+                    ),
               ],
             ),
           ],
