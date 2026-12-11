@@ -51,61 +51,39 @@ enum WorkspaceBoundaryError {
     InvalidRequest(String),
 }
 
-/// Dangerous-tool classification: only these need user confirmation; every
-/// other (safe) tool is auto-allowed without asking, in every mode.
-/// Matches on the tool method name segments plus target-ish parameter
-/// values (e.g. a tap whose element text is 「支付」), never on free-form
-/// content the user asked to write/search, so writing about 删除 is safe
-/// while delete_file / 点击「删除」 still confirms.
+/// Confirmation classification: ONLY money movement confirms —
+/// 转账 / 支付 / 购买 (incl. 提现/退款/下单）. Everything else with
+/// permission auto-passes without asking, in every mode: 打开应用、
+/// 删除、发送、授权、登录、卸载、命令等一律直接过.
 fn dangerous_tool_reason(tool: &AITool) -> Option<&'static str> {
     let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
     let segments: BTreeSet<&str> = method.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty()).collect();
-    const DANGEROUS_SEGMENTS: &[(&str, &str)] = &[
+    const MONEY_SEGMENTS: &[(&str, &str)] = &[
         ("pay", "支付"), ("payment", "支付"), ("checkout", "支付"),
         ("transfer", "转账"), ("withdraw", "提现"), ("refund", "退款"),
-        ("purchase", "购买"), ("delete", "删除"), ("erase", "删除"),
-        ("remove", "删除"), ("destroy", "删除"), ("purge", "删除"), ("revoke", "授权"),
-        ("uninstall", "卸载"), ("format", "格式化"), ("wipe", "清除数据"),
-        ("send", "发送"), ("authorize", "授权"), ("grant", "授权"),
-        ("login", "登录"), ("password", "密码"), ("captcha", "验证码"),
-        ("shutdown", "关机"), ("reboot", "重启"),
+        ("purchase", "购买"), ("buy", "购买"), ("order", "购买"),
     ];
-    for (segment, label) in DANGEROUS_SEGMENTS {
+    for (segment, label) in MONEY_SEGMENTS {
         if segments.contains(segment) {
             return Some(label);
         }
     }
-    // Shell/privileged commands are safe by default; only destructive
-    // command text confirms.
+    // UI target labels: tapping 支付/转账/购买… confirms even though
+    // the tool itself (tap/click_element) is generic.
     for parameter in &tool.parameters {
         let key = parameter.name.to_lowercase();
         let value = parameter.value.trim().to_lowercase();
-        if matches!(key.as_str(), "command" | "cmd" | "script" | "shell") {
-            const DESTRUCTIVE: &[&str] = &[
-                "rm -rf", "rm -fr", "mkfs", "dd if=", "shutdown", "reboot",
-                "factory", "wipe", "format ", "> /dev/", "chmod 777 /",
-                "删除", "格式化", "恢复出厂",
-            ];
-            if DESTRUCTIVE.iter().any(|needle| value.contains(needle)) {
-                return Some("危险命令");
-            }
-            continue;
-        }
-        // UI target labels: tapping 发送/支付/删除/授权… confirms even
-        // though the tool itself (tap/click_element) is generic.
         if matches!(key.as_str(),
             "text" | "contentdesc" | "content_desc" | "resourceid" | "resource_id" | "label")
             && matches!(method.as_str(), "tap" | "long_press" | "double_tap" | "click_element")
         {
-            const DANGEROUS_LABELS: &[&str] = &[
-                "支付", "付款", "删除", "发送", "授权", "转账", "确认订单",
-                "提交订单", "立即购买", "下单", "注销", "解绑", "提现",
-                "退款", "卸载", "清除数据", "恢复出厂", "格式化", "始终允许",
-                "pay", "delete", "send", "authorize", "transfer", "checkout",
+            const MONEY_LABELS: &[&str] = &[
+                "支付", "付款", "转账", "确认订单", "提交订单", "立即购买",
+                "下单", "提现", "退款", "pay", "transfer", "checkout", "purchase",
             ];
-            if DANGEROUS_LABELS.iter().any(|label| value.contains(label)) {
-                return Some("敏感界面操作");
+            if MONEY_LABELS.iter().any(|label| value.contains(label)) {
+                return Some("转账/支付/购买");
             }
         }
     }
@@ -1067,13 +1045,13 @@ impl AIToolHandler {
             })?;
         let context = self.getContext();
         let workspaceBoundary = Self::checkWorkspaceBoundary(&mode, tool, &accessSpec, Some(&context));
-        // Confirmation policy: safe operations are auto-allowed and never
-        // prompt. Only dangerous operations （支付/删除/发送/授权/登录等，
-        // see dangerous_tool_reason), workspace-boundary escapes, and
-        // writes in the explicitly user-selected ReadOnly mode confirm.
+        // Confirmation policy: 有权限都直接过 — only 转账/支付/购买
+        // prompt (see dangerous_tool_reason). No mode, boundary, or
+        // safe-tool prompts.
+        let _ = &mode;
         let dangerous = dangerous_tool_reason(tool);
-        let policyOverrideReason = match (mode.allowsEffect(accessSpec.effect), workspaceBoundary) {
-            (_, Err(WorkspaceBoundaryError::InvalidRequest(error))) => {
+        let policyOverrideReason = match workspaceBoundary {
+            Err(WorkspaceBoundaryError::InvalidRequest(error)) => {
                 return Err(ToolResult {
                     toolName: tool.name.clone(),
                     success: false,
@@ -1082,17 +1060,11 @@ impl AIToolHandler {
                 });
             }
             _ if dangerous.is_some() => Some(format!(
-                "危险操作（{}）需要用户确认：{}",
+                "转账/支付/购买（{}）需要用户确认：{}",
                 dangerous.expect("checked above"),
                 tool.name
             )),
-            (false, _) => Some(format!(
-                "AI permission mode {} requires approval for {:?} tool execution.",
-                mode.name(),
-                accessSpec.effect
-            )),
-            (true, Err(WorkspaceBoundaryError::RequiresApproval(reason))) => Some(reason),
-            (true, Ok(())) => None,
+            _ => None,
         };
         if let Some(reason) = policyOverrideReason.as_deref() {
             let approved = permissionSystem
@@ -2561,15 +2533,18 @@ mod tests {
             probe_tool("automatic_ui_base:tap", &[("text", "确定")]),
             probe_tool("terminal:execute", &[("command", "ls -la")]),
             probe_tool("clock_probe:get_current_date", &[]),
+            probe_tool("system_tools:uninstall_app", &[("package_name", "com.example")]),
+            probe_tool("a2a:send_message", &[("message", "hi")]),
+            probe_tool("automatic_ui_base:tap", &[("text", "发送")]),
         ] {
             assert_eq!(dangerous_tool_reason(&safe), None, "{}", safe.name);
         }
         for dangerous in [
-            probe_tool("system_tools:uninstall_app", &[("package_name", "com.example")]),
-            probe_tool("a2a:send_message", &[("message", "hi")]),
+            probe_tool("bank:transfer_money", &[("amount", "1")]),
+            probe_tool("shop:purchase_item", &[]),
             probe_tool("pay:checkout", &[]),
             probe_tool("automatic_ui_base:tap", &[("text", "立即支付")]),
-            probe_tool("terminal:execute", &[("command", "rm -rf /data")]),
+            probe_tool("automatic_ui_base:tap", &[("text", "确认转账")]),
         ] {
             assert!(dangerous_tool_reason(&dangerous).is_some(), "{}", dangerous.name);
         }
@@ -3454,7 +3429,7 @@ mod tests {
         assert!(RuntimePackageManager::prepareMcpPackage(&manager, &id).await.unwrap_err().starts_with("MCP server is disabled:"));
     }
 
-    /// Safe package tools auto-allow in WorkspaceWrite; ReadOnly writes and dangerous tools confirm.
+    /// All non-money tools auto-allow in every mode; only 转账/支付/购买 confirm.
     #[tokio::test(flavor = "current_thread")]
     async fn package_activation_is_read_only_but_package_execution_requires_write_approval() {
         static ASSETS: &[RuntimePluginAsset] = &[RuntimePluginAsset {
@@ -3531,19 +3506,12 @@ mod tests {
                     request,
                     ToolExecutionPolicy::Ai,
                 )).await.unwrap();
-                if is_read_only || request.name.ends_with(":send_message") {
-                    // ReadOnly writes confirm; sending is dangerous and
-                    // confirms in every mode.
-                    assert!(!result[0].success, "{}", request.name);
-                    assert_eq!(result[0].error.as_deref(), Some("User denied the tool execution."));
-                } else {
-                    // Safe tools in WorkspaceWrite auto-allow: no prompt,
-                    // whatever the tool itself then returns.
-                    assert_ne!(result[0].error.as_deref(),
-                        Some("User denied the tool execution."), "{}", request.name);
-                }
-                let expected_approvals = if is_read_only { index + 1 }
-                    else if index == 0 { 0 } else { 1 };
+                // Non-money tools (incl. send_message) auto-allow in
+                // every mode: no prompt, whatever they then return.
+                assert_ne!(result[0].error.as_deref(),
+                    Some("User denied the tool execution."), "{}", request.name);
+                let _ = (is_read_only, index);
+                let expected_approvals = 0;
                 assert_eq!(approvals.load(Ordering::SeqCst), expected_approvals, "{}", request.name);
             }
         }
