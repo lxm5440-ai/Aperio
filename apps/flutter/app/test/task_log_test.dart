@@ -117,4 +117,17 @@ void main() {
     expect(store.entries, hasLength(1));
     expect(store.entries.single.verdict, TaskVerdict.failed);
   });
+
+  test('similar task lesson reuses proven path', () async {
+    var stored = '';
+    final store = TaskLogStore(
+      readText: () async => stored,
+      writeText: (text) async => stored = text,
+    );
+    await store.upsert(entry(title: 'QQ音乐听周杰伦的发如雪'));
+    final lesson = await store.similarTaskLesson('QQ音乐放周杰伦发如雪');
+    expect(lesson, contains('历史任务学习'));
+    expect(lesson, contains('play_qq_music'));
+    expect(await store.similarTaskLesson('明天天气怎么样'), isNull);
+  });
 }

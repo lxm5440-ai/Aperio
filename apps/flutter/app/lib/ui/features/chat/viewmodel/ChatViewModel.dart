@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/bridge/OperitRuntimeBridge.dart';
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/host/SelectedFileInput.dart';
+import '../../../../core/logging/TaskLog.dart';
 import '../../../../core/logging/TaskLogRecorder.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
@@ -208,12 +209,30 @@ class ChatViewModel {
         states: watchChatState(taskChatId),
       );
     }
+    // Second similar task: inject the proven path from task-log
+    // history so it goes direct (deep link first) instead of
+    // re-searching. Supplementary attachment, not user wording.
+    var messageText = text;
+    try {
+      final lesson = await TaskLogStore.instance
+          .similarTaskLesson(text)
+          .timeout(const Duration(seconds: 2));
+      if (lesson != null && lesson.isNotEmpty) {
+        final escaped = lesson
+            .replaceAll('&', '&amp;')
+            .replaceAll('<', '&lt;')
+            .replaceAll('>', '&gt;');
+        messageText =
+            '$text\n\n<attachment id="task_learning" filename="历史任务学习" '
+            'type="text/plain" size="${lesson.length}">$escaped</attachment>';
+      }
+    } catch (_) {}
     try {
       await _chat.sendUserMessage(
         promptFunctionType: core_proxy.PromptFunctionType.chat,
         participantId: null,
         chatIdOverride: chatIdOverride,
-        messageText: text,
+        messageText: messageText,
         proxySenderNameOverride: null,
         chatProviderIdOverride: null,
         chatModelIdOverride: null,

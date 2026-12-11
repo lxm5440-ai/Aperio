@@ -28,6 +28,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
 import org.json.JSONObject
@@ -65,6 +66,8 @@ class OperationOverlayService : Service() {
     private var voiceActionButton: Button? = null
     private var voiceDismissRunnable: Runnable? = null
     private var miniFocusInput: Boolean = true
+    private var historyView: TextView? = null
+    private var historyScroll: ScrollView? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -108,7 +111,10 @@ class OperationOverlayService : Service() {
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
                 )
                 val statusText = intent?.getStringExtra(EXTRA_STATUS)
-                if (!statusText.isNullOrBlank()) lastStatus = statusText
+                if (!statusText.isNullOrBlank()) {
+                    lastStatus = statusText
+                    if (newMode != MODE_DOT) appendHistory(this, statusText)
+                }
                 ensureOverlay()
                 statusView?.text = statusText ?: DEFAULT_STATUS
                 if (mode == MODE_VOICE) {
@@ -481,6 +487,25 @@ class OperationOverlayService : Service() {
                     textSize = 14f
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                 })
+                // History: recent chat/task records, scrollable in the
+                // mini-window so leaving Aperio does not lose context.
+                val historyText = TextView(this@OperationOverlayService).apply {
+                    text = historyText(this@OperationOverlayService)
+                    setTextColor(0xFF5A4230.toInt())
+                    textSize = 13f
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                historyView = historyText
+                val historyBox = ScrollView(this@OperationOverlayService).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(150),
+                    ).apply { topMargin = dp(8) }
+                    background = innerCard(::dp)
+                    addView(historyText)
+                }
+                historyScroll = historyBox
+                addView(historyBox)
+                historyBox.post { historyBox.fullScroll(View.FOCUS_DOWN) }
                 status.apply {
                     text = lastStatus
                     setTextColor(0xFF3A2A1C.toInt())
@@ -534,6 +559,9 @@ class OperationOverlayService : Service() {
                             )
                         } catch (_: Exception) {}
                     }
+                    appendHistory(this@OperationOverlayService, "我：$text")
+                    historyView?.text = historyText(this@OperationOverlayService)
+                    historyScroll?.post { historyScroll?.fullScroll(View.FOCUS_DOWN) }
                     input.text?.clear()
                     status.text = "已发送，正在处理…"
                     lastStatus = status.text.toString()
@@ -560,6 +588,14 @@ class OperationOverlayService : Service() {
                         setOnClickListener { action() }
                     }
                     addView(panelButton("发送") { sendInput() })
+                    addView(panelButton("历史") {
+                        val box = historyScroll
+                        if (box != null) {
+                            box.visibility = if (box.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                            historyView?.text = historyText(this@OperationOverlayService)
+                            box.post { box.fullScroll(View.FOCUS_DOWN) }
+                        }
+                    })
                     addView(panelButton("说话") {
                         startVoiceFromOverlay()
                     })
@@ -589,6 +625,11 @@ class OperationOverlayService : Service() {
                     MainActivity.currentActivity()?.requestOverlayStop()
                     bringChatToFront()
                     hide(this@OperationOverlayService, bringFront = false)
+                })
+                addView(pillButton("接管") {
+                    // Take over in chat: virtual-screen task keeps
+                    // running, user watches/steers from Aperio.
+                    bringChatToFront()
                 })
                 addView(pillButton("回对话") {
                     bringChatToFront()
@@ -813,6 +854,8 @@ class OperationOverlayService : Service() {
         voiceDismissRunnable?.let { mainHandler.removeCallbacks(it) }
         voiceDismissRunnable = null
         voiceBars = emptyList()
+        historyView = null
+        historyScroll = null
         voiceActionButton = null
         val view = rootView ?: return
         rootView = null
@@ -864,6 +907,43 @@ class OperationOverlayService : Service() {
 
         /** Latest task status, shown as progress in the dot mini-window. */
         @Volatile var lastStatus: String = "小欧在听候…"
+
+        /**
+         * True only while a task is actually running. Leaving Aperio
+         * windowizes to the mini-window only then; a manual switch
+         * out with no task shows just the dot, never pops the mini.
+         */
+        @Volatile var taskActive: Boolean = false
+
+        fun setTaskActive(active: Boolean) { taskActive = active }
+
+        private const val HISTORY_KEY = "overlay_history"
+        private const val HISTORY_MAX = 50
+
+        /** Appends one chat/task record to mini-window history. */
+        fun appendHistory(context: Context, text: String) {
+            val clean = text.trim().take(600)
+            if (clean.isEmpty()) return
+            try {
+                val prefs = context.getSharedPreferences("operit_overlay", MODE_PRIVATE)
+                val raw = prefs.getString(HISTORY_KEY, "[]") ?: "[]"
+                val array = org.json.JSONArray(raw)
+                if (array.length() > 0 && array.optString(array.length() - 1) == clean) return
+                array.put(clean)
+                while (array.length() > HISTORY_MAX) array.remove(0)
+                prefs.edit().putString(HISTORY_KEY, array.toString()).apply()
+            } catch (_: Exception) {}
+        }
+
+        fun historyText(context: Context): String {
+            return try {
+                val raw = context.getSharedPreferences("operit_overlay", MODE_PRIVATE)
+                    .getString(HISTORY_KEY, "[]") ?: "[]"
+                val array = org.json.JSONArray(raw)
+                if (array.length() == 0) "暂无历史记录"
+                else (0 until array.length()).joinToString("\n\n") { array.optString(it) }
+            } catch (_: Exception) { "暂无历史记录" }
+        }
 
 
         /** Foreground start can be refused from background; degrade to
@@ -940,6 +1020,8 @@ class OperationOverlayService : Service() {
          * the service. Falls back to the dot without overlay perm.
          */
         fun windowizeOnLeave(context: Context): Boolean {
+            // Manual switch-out with no running task: dot only.
+            if (!taskActive) return showDot(context)
             if (!Settings.canDrawOverlays(context)) return false
             return try {
                 val intent = Intent(context, OperationOverlayService::class.java)
@@ -961,6 +1043,8 @@ class OperationOverlayService : Service() {
         fun showResult(context: Context, result: String): Boolean {
             val text = result.trim().take(600)
             lastStatus = if (text.isEmpty()) "✅ 已完成" else "✅ 已完成\n$text"
+            appendHistory(context, lastStatus)
+            taskActive = false
             return startMode(context, MODE_MINI, lastStatus)
         }
 
@@ -1042,6 +1126,7 @@ class OperationOverlayService : Service() {
          * user disabled it; never throws into the automation path.
          */
         fun show(context: Context, status: String): Boolean {
+            taskActive = true
             if (!Settings.canDrawOverlays(context)) return false
             if (!enabledInSettings(context)) return false
             return try {

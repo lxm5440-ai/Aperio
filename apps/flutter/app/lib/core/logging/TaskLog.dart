@@ -193,6 +193,61 @@ text = '${text.substring(0, maxChars)}…';
 return text;
 }
 
+/// Learning from history: finds the most similar finished task and
+/// returns a compact lesson (successful path to reuse, failed steps
+/// to avoid) so the second similar task runs the proven route
+/// instead of re-searching/re-screenshotting from scratch.
+/// Null when nothing is similar enough.
+Future<String?> similarTaskLesson(String title) async {
+await load();
+final query = _tokens(title);
+if (query.isEmpty) return null;
+TaskLogEntry? best;
+var bestScore = 0.0;
+for (final entry in _entries) {
+if (entry.isRunning) continue;
+final other = _tokens(entry.title);
+if (other.isEmpty) continue;
+final shared = query.intersection(other).length;
+final score = shared / query.union(other).length;
+if (score > bestScore) { bestScore = score; best = entry; }
+}
+if (best == null || bestScore < 0.18) return null;
+final entry = best;
+final failed = <String>[
+for (final s in entry.steps)
+if (s.ok == false) clean('${s.title} ${s.detail}', 120),
+].take(3).join('；');
+final buffer = StringBuffer()
+..writeln('【历史任务学习·第二次走成功路径】')
+..writeln('上次相似任务：${clean(entry.title, 120)}（${entry.verdict.label}'
+'${entry.duration == null ? '' : '，用时${formatDuration(entry.duration!)}'}）')
+..writeln('上次路径：${entry.pathSummary}');
+if (entry.verdict == TaskVerdict.success) {
+buffer.writeln('这次直接复用上次成功路径提速：优先深链/直达工具，'
+'少绕搜索、少截图验证；QQ音乐放歌用 play_qq_music 深链直达歌曲，'
+'不要打开App逐级搜索截图。只在直达失败时才整句搜索兜底。');
+} else {
+buffer.writeln('上次没成功，这次避开失败路径，换直达方式，不要原样重试。');
+}
+if (failed.isNotEmpty) buffer.writeln('上次失败步（避开）：$failed');
+buffer.writeln('窗口失效/无UI树时靠自动恢复（刷新窗口/重连）继续，'
+'不要停下让用户重配，也不要换工具绕圈。');
+return buffer.toString().trim();
+}
+
+static Set<String> _tokens(String text) {
+final cleanText = text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
+final tokens = <String>{};
+for (var i = 0; i + 1 < cleanText.length; i++) {
+tokens.add(cleanText.substring(i, i + 2));
+}
+for (final word in RegExp(r'[a-z0-9]+').allMatches(text.toLowerCase())) {
+tokens.add(word.group(0)!);
+}
+return tokens;
+}
+
 Future<List<TaskLogEntry>> load() {
 return _enqueue(() async {
 await _loadLocked();

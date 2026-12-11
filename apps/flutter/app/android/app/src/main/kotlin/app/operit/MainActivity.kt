@@ -74,14 +74,20 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         super.onStop()
         foreground = false
-        // In another app: Aperio windowizes into the mini-window
-        // (quiet, no keyboard; 缩回 shrinks it to the dot).
+        // Leaving Aperio: mini-window ONLY while a task is running;
+        // manual switch-out with no task shows just the dot.
         // 300ms delay avoids flicker on quick window switches.
         if (!wakeOverlaySessionActive &&
             OperationOverlayService.dotEnabledInSettings(this)
         ) {
             val runnable = Runnable {
-                if (!foreground) OperationOverlayService.windowizeOnLeave(this)
+                if (!foreground) {
+                    if (OperationOverlayService.taskActive) {
+                        OperationOverlayService.windowizeOnLeave(this)
+                    } else {
+                        OperationOverlayService.showDot(this)
+                    }
+                }
             }
             pendingDotShow = runnable
             dotHandler.postDelayed(runnable, 300)
@@ -222,6 +228,18 @@ class MainActivity : FlutterActivity() {
                             )
                             startActivity(intent); result.success(true)
                         } catch (e: Exception) { result.error("OVERLAY_SETTINGS_FAILED", e.message, null) }
+                    }
+                    "setTaskActive" -> {
+                        OperationOverlayService.setTaskActive(
+                            call.argument<Boolean>("active") ?: false,
+                        )
+                        result.success(true)
+                    }
+                    "appendOverlayHistory" -> {
+                        OperationOverlayService.appendHistory(
+                            this, call.argument<String>("text") ?: "",
+                        )
+                        result.success(true)
                     }
                     "showFloatingDot" -> {
                         result.success(OperationOverlayService.showDot(this))

@@ -2,6 +2,8 @@
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+
 import '../proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import 'TaskLog.dart';
 
@@ -16,6 +18,33 @@ import 'TaskLog.dart';
 /// Recording is best-effort: any failure here must never break chat.
 class TaskLogRecorder {
   TaskLogRecorder._();
+
+  static const MethodChannel _assistantChannel =
+      MethodChannel('app.operit/assistant');
+
+  /// Tells native whether a task is running: leaving Aperio pops
+  /// the mini-window only then; manual switch-out shows the dot.
+  static void _notifyNative() {
+    final active = _observers.values.any((o) => o.isRunning);
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('setTaskActive', <String, Object>{
+            'active': active,
+          })
+          .catchError((Object _) => false),
+    );
+  }
+
+  static void _appendHistory(String text) {
+    if (text.trim().isEmpty) return;
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('appendOverlayHistory', <String, Object>{
+            'text': text.trim(),
+          })
+          .catchError((Object _) => false),
+    );
+  }
 
   static final Map<String, _ChatTaskObserver> _observers =
       <String, _ChatTaskObserver>{};
@@ -32,6 +61,8 @@ class TaskLogRecorder {
   }) {
     try {
       _observer(chatId, messages, states).beginTask(title);
+      _appendHistory('我：$title');
+      _notifyNative();
     } catch (_) {}
   }
 
@@ -215,7 +246,11 @@ class _ChatTaskObserver {
     current.endedAtMs = DateTime.now().millisecondsSinceEpoch;
     current.verdictDetail = detail;
     unawaited(TaskLogStore.instance.upsert(current));
+    if (detail.trim().isNotEmpty) {
+      TaskLogRecorder._appendHistory('小欧：${detail.trim()}');
+    }
     touch();
+    TaskLogRecorder._notifyNative();
   }
 
   void _start(String title) {
@@ -243,6 +278,7 @@ class _ChatTaskObserver {
       finish(TaskVerdict.interrupted, '长时间未收到完成状态，按中断记录');
     });
     unawaited(TaskLogStore.instance.upsert(entry));
+    TaskLogRecorder._notifyNative();
   }
 
   void _onState(core_proxy.ChatState state) {
