@@ -3,7 +3,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../application/OperitBuildIdentity.dart';
 import '../logging/ClientLogger.dart';
 import 'AppUpdateModels.dart';
 import 'AppUpdateBasePicker.dart';
@@ -22,9 +21,15 @@ class AppUpdateController extends ChangeNotifier {
        _pickBase = pickBase,
        _deleteSelection = deleteSelection;
 
+  // Aperio fork: upstream Operit2 update checks are disabled. This fork
+  // ships from lxm5440-ai/Aperio with different tags/assets, so the
+  // upstream pipeline would prompt for a foreign "Operit" build. Aperio
+  // updates go through AperioUpdateCheck instead. Files are kept intact
+  // (plugin/feature completeness); only the automatic trigger is cut:
+  // check() returns immediately while enabled is false.
   static final instance = AppUpdateController(
     backend: CoreAppUpdateBackend(),
-    enabled: !operitDebugVariant,
+    enabled: false,
   );
   final bool enabled;
   final AppUpdateBackend _backend;

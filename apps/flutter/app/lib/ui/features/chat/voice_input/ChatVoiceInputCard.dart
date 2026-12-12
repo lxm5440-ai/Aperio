@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:operit_ui/operit_ui.dart';
 
+import '../../../../core/voice/SystemSpeechService.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../main/navigation/AppNavigationModels.dart';
 import '../../../main/screens/OperitScreens.dart';
@@ -712,7 +713,7 @@ class _ChatVoiceInputCardState extends State<ChatVoiceInputCard>
         l10n.chatSpeechNoTextRecognized,
         scheme.onSurfaceVariant,
       ),
-      _ => (l10n.chatVoiceListening, scheme.onSurfaceVariant),
+      _ => (session.notice ?? l10n.chatVoiceListening, scheme.onSurfaceVariant),
     };
     return Text(
       message,
@@ -765,6 +766,9 @@ class _ChatVoiceInputCardState extends State<ChatVoiceInputCard>
     if (problem != null && problem.isMissingConfiguration) {
       return l10n.chatSpeechInputConfigurationRequired;
     }
+    // 系统语音识别的失败原因已是中文，直接展示，不套通用文案。
+    final error = problem?.error;
+    if (error is SystemSpeechException) return error.message;
     if (_problemIsConfiguration) return l10n.chatSpeechInputAuthFailed;
     if (_problemIsNetwork) return l10n.chatSpeechInputNetworkFailed;
     return l10n.chatSpeechInputGenericFailed;

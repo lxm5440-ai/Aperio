@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import '../../../../core/host/LocalSpeechRecorder.dart';
 import '../../../../core/host/RuntimeWindowRecording.dart';
 import '../../../../core/logging/ClientLogger.dart';
+import '../../../../core/voice/SystemSpeechService.dart';
 import 'ChatVoiceWave.dart';
 
 /// Lifecycle of one voice input session in the chat composer.
@@ -149,9 +150,11 @@ class ChatVoiceInputSession extends ChangeNotifier {
     required ChatVoiceInputCore core,
     required Future<String?> Function() selectedConfigId,
     required void Function(String text) commit,
+    SystemSpeechService? systemSpeech,
   }) : _core = core,
        _selectedConfigId = selectedConfigId,
-       _commit = commit;
+       _commit = commit,
+       _systemSpeech = systemSpeech ?? SystemSpeechService.instance;
 
   static const String _logTag = 'LocalSTT';
 
@@ -188,6 +191,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
   final ChatVoiceInputCore _core;
   final Future<String?> Function() _selectedConfigId;
   final void Function(String text) _commit;
+  final SystemSpeechService _systemSpeech;
   final Stopwatch _elapsed = Stopwatch();
   final BytesBuilder _pendingPcm = BytesBuilder();
 
@@ -207,6 +211,11 @@ class ChatVoiceInputSession extends ChangeNotifier {
   DateTime? _tokensChangedAt;
   int _generation = 0;
   bool _finishing = false;
+  String? _notice;
+  StreamSubscription<SystemSpeechEvent>? _systemEvents;
+  Timer? _systemStopTimer;
+  bool _systemActive = false;
+  double _systemLevel = 0.0;
 
   /// Current phase of the session.
   ChatVoiceInputPhase get phase => _phase;
@@ -221,7 +230,11 @@ class ChatVoiceInputSession extends ChangeNotifier {
   Duration get elapsed => _elapsed.elapsed;
 
   /// Smoothed microphone level from zero to one during the capture.
-  double get level => _capture?.level ?? 0.0;
+  double get level => _systemActive ? _systemLevel : (_capture?.level ?? 0.0);
+
+  /// Chinese notice shown while listening, e.g. system recognition failed
+  /// and the session fell back to the configured STT provider.
+  String? get notice => _notice;
 
   /// Starts listening. A notice or error from an earlier session is cleared.
   Future<void> start() async {
@@ -241,11 +254,37 @@ class ChatVoiceInputSession extends ChangeNotifier {
     _pushError = null;
     _pendingPcm.clear();
     _finishing = false;
+    _notice = null;
+    _systemLevel = 0.0;
     _setPhase(ChatVoiceInputPhase.listening);
+    // 用户选了系统语音识别就先走系统服务；启动不了就如实提示并回退原方式，
+    // 绝不静默失败。原 STT 配置保留，正是回退目标。
+    if (await _systemSpeech.isPreferred()) {
+      if (generation != _generation) return;
+      if (await _startSystemSpeech(generation)) return;
+      if (generation != _generation) return;
+    }
+    await _startCore(generation);
+  }
+
+  /// Core streaming STT path (local model / API provider).
+  Future<void> _startCore(int generation) async {
     final configId = await _selectedConfigId();
     if (generation != _generation) return;
     if (configId == null) {
-      _fail(const ChatVoiceInputProblem.missingConfiguration());
+      final notice = _notice;
+      if (notice != null) {
+        _fail(
+          ChatVoiceInputProblem.failed(
+            SystemSpeechException(
+              'NO_FALLBACK',
+              '$notice；且没有配置本地模型/API 识别可回退，请到设置 → 语音与识别里选一个',
+            ),
+          ),
+        );
+      } else {
+        _fail(const ChatVoiceInputProblem.missingConfiguration());
+      }
       return;
     }
     try {
@@ -295,6 +334,143 @@ class ChatVoiceInputSession extends ChangeNotifier {
     }
   }
 
+  /// Tries Android system speech recognition. Returns true when listening
+  /// started; false means the caller should fall back to [_startCore]
+  /// (the Chinese reason is already in [_notice]).
+  Future<bool> _startSystemSpeech(int generation) async {
+    try {
+      final detection = await _systemSpeech.detect(includeLanguages: false);
+      if (generation != _generation) return true;
+      if (!detection.available) {
+        throw SystemSpeechException(
+          'NO_SERVICE',
+          detection.reason ?? '这台设备上没有可用的系统语音识别服务',
+        );
+      }
+      if (!detection.hasRecordPermission) {
+        final granted = await _systemSpeech.requestPermission();
+        if (generation != _generation) return true;
+        if (!granted) {
+          throw const SystemSpeechException(
+            'PERMISSION_DENIED',
+            '没有麦克风权限，系统语音识别无法开始',
+          );
+        }
+      }
+      _systemEvents = _systemSpeech.events.listen(
+        (event) => _handleSystemEvent(event, generation),
+        onError: (Object error, StackTrace stackTrace) {
+          if (generation != _generation) return;
+          _failSystemSpeech(
+            SystemSpeechException('UNKNOWN', '系统语音识别事件出错：$error'),
+            generation,
+          );
+        },
+      );
+      // Mark active before starting: ready/partial events can arrive
+      // before the start call itself returns.
+      _systemActive = true;
+      await _systemSpeech.start();
+      if (generation != _generation) {
+        unawaited(_releaseSystemSpeech());
+        return true;
+      }
+      _elapsed
+        ..reset()
+        ..start();
+      _clock = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => notifyListeners(),
+      );
+      _armNoSpeechTimeout(generation);
+      return true;
+    } on SystemSpeechException catch (error) {
+      if (generation != _generation) return true;
+      await _releaseSystemSpeech();
+      _notice = '系统语音识别不可用：${error.message}，已回退原识别方式';
+      notifyListeners();
+      return false;
+    } catch (error, stackTrace) {
+      if (generation != _generation) return true;
+      ClientLogger.e(
+        'system speech start failed',
+        tag: _logTag,
+        error: error,
+        stackTrace: stackTrace,
+      );
+      await _releaseSystemSpeech();
+      _notice = '系统语音识别启动失败，已回退原识别方式';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  void _handleSystemEvent(SystemSpeechEvent event, int generation) {
+    if (generation != _generation || !_systemActive) return;
+    switch (event) {
+      case SystemSpeechPartial(:final text):
+        if (text.trim().isNotEmpty) _handlePartialText(text);
+      case SystemSpeechRms(:final level):
+        _systemLevel = level;
+      case SystemSpeechFinal(:final text):
+        unawaited(_finishSystemSpeech(text, generation));
+      case SystemSpeechFailure(:final error):
+        _failSystemSpeech(error, generation);
+      case SystemSpeechReady():
+        break;
+    }
+  }
+
+  Future<void> _finishSystemSpeech(String text, int generation) async {
+    if (generation != _generation || _finishing) return;
+    _finishing = true;
+    _noSpeechTimer?.cancel();
+    _elapsed.stop();
+    _clock?.cancel();
+    await _releaseSystemSpeech();
+    _setPhase(ChatVoiceInputPhase.thinking);
+    try {
+      await _deliver(text, generation);
+    } finally {
+      _finishing = false;
+    }
+  }
+
+  /// System recognition failed mid-session: tell the user in Chinese and
+  /// listen again through the original STT provider instead of giving up.
+  void _failSystemSpeech(SystemSpeechException error, int generation) {
+    if (generation != _generation) return;
+    ClientLogger.e(
+      'system speech failed: ${error.code} ${error.message}',
+      tag: _logTag,
+    );
+    _noSpeechTimer?.cancel();
+    _elapsed.stop();
+    _clock?.cancel();
+    unawaited(_releaseSystemSpeech());
+    if (!error.shouldFallback) {
+      _fail(ChatVoiceInputProblem.failed(error));
+      return;
+    }
+    _tokens = const <ChatVoiceToken>[];
+    _recognizedText = null;
+    _notice = '系统语音识别失败：${error.message}，已回退原识别方式，请再说一次';
+    _setPhase(ChatVoiceInputPhase.listening);
+    notifyListeners();
+    unawaited(_startCore(generation));
+  }
+
+  Future<void> _releaseSystemSpeech() async {
+    _systemStopTimer?.cancel();
+    _systemStopTimer = null;
+    final wasActive = _systemActive;
+    _systemActive = false;
+    _systemLevel = 0.0;
+    await _systemEvents?.cancel();
+    _systemEvents = null;
+    if (wasActive) await _systemSpeech.cancel();
+  }
+
   /// Folds the card away when [noSpeechTimeout] passes with no recognized
   /// speech. Loud audio without a partial transcript (ASR lagging behind
   /// real speech) extends the budget instead of cutting the user off.
@@ -319,6 +495,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
       unawaited(_capture?.finish(discard: true));
       _capture = null;
       unawaited(_releaseCore());
+      unawaited(_releaseSystemSpeech());
       _setPhase(ChatVoiceInputPhase.idle);
     });
   }
@@ -326,11 +503,24 @@ class ChatVoiceInputSession extends ChangeNotifier {
   /// Stops listening and finalizes the transcript.
   Future<void> stop() async {
     if (_phase != ChatVoiceInputPhase.listening) return;
+    if (_systemActive) {
+      final generation = _generation;
+      await _systemSpeech.stop();
+      // Some services never send a final result after stopListening;
+      // deliver whatever partial transcript arrived instead of hanging.
+      _systemStopTimer?.cancel();
+      _systemStopTimer = Timer(const Duration(milliseconds: 2500), () {
+        if (generation != _generation || !_systemActive) return;
+        unawaited(_finishSystemSpeech(_recognizedText ?? '', generation));
+      });
+      return;
+    }
     final capture = _capture;
     if (capture == null) {
       // The session is still opening; start() abandons it on its next check.
       _generation += 1;
       await _releaseCore();
+      await _releaseSystemSpeech();
       _setPhase(ChatVoiceInputPhase.idle);
       return;
     }
@@ -365,6 +555,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
     _noSpeechTimer?.cancel();
     unawaited(_capture?.finish(discard: true));
     unawaited(_releaseCore());
+    unawaited(_releaseSystemSpeech());
     super.dispose();
   }
 
@@ -537,6 +728,7 @@ class ChatVoiceInputSession extends ChangeNotifier {
     _elapsed.stop();
     _clock?.cancel();
     unawaited(_releaseCore());
+    unawaited(_releaseSystemSpeech());
     _problem = problem;
     _setPhase(ChatVoiceInputPhase.error);
   }

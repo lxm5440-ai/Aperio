@@ -35,6 +35,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var runtimeRouter: RuntimeMethodChannelRouter
     private lateinit var nativeCrashChannel: NativeCrashChannel
     private lateinit var incomingFileChannel: IncomingFileChannel
+    private var systemSpeech: SystemSpeechRecognizer? = null
     internal val documentPickerRequest = DocumentPickerRequest()
     private var pendingNotificationActivation: Map<String, String>? = null
     private var notificationActivationReceiverReady = false
@@ -118,6 +119,43 @@ class MainActivity : FlutterActivity() {
         nativeCrashChannel = NativeCrashChannel(this)
         nativeCrashChannel.configure(flutterEngine.dartExecutor.binaryMessenger)
         incomingFileChannel = IncomingFileChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Aperio self-update (delta/full APK): installed-APK path for
+        // bspatch base, signing-certificate check, system installer.
+        // Channel/methods mirror AperioDeltaUpdate.dart.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "app.operit/aperio_update",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInstalledApkPath" -> result.success(applicationInfo.sourceDir)
+                "verifyApkSignature" -> {
+                    val path = call.argument<String>("path")
+                    // Parsing a 200 MB APK's certificates is quick, but
+                    // keep it off the UI thread anyway.
+                    Thread {
+                        val ok = path != null && aperioSignatureMatches(path)
+                        runOnUiThread { result.success(ok) }
+                    }.start()
+                }
+                "installApk" -> {
+                    val path = call.argument<String>("path")
+                    if (path == null) {
+                        result.error("BAD_PATH", "path is required", null)
+                    } else {
+                        try {
+                            result.success(aperioInstallApk(path))
+                        } catch (e: Exception) {
+                            result.error("INSTALL_FAILED", e.message, null)
+                        }
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+        // 系统语音识别通道（app.operit/system_speech），独立注册。
+        systemSpeech = SystemSpeechRecognizer(this).also {
+            it.configure(flutterEngine.dartExecutor.binaryMessenger)
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "app.operit/app_access",
@@ -336,6 +374,70 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+
+    /**
+     * True when the APK at [path] carries exactly the same signing
+     * certificate set as the running app, so overlay install keeps data.
+     */
+    @Suppress("DEPRECATION")
+    private fun aperioSignatureMatches(path: String): Boolean {
+        return try {
+            val pm = packageManager
+            val mine: Set<String>
+            val theirs: Set<String>
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                mine = pm.getPackageInfo(packageName, flags)
+                    .signingInfo?.apkContentsSigners
+                    ?.map { it.toCharsString() }?.toSet() ?: return false
+                theirs = pm.getPackageArchiveInfo(path, flags)
+                    ?.signingInfo?.apkContentsSigners
+                    ?.map { it.toCharsString() }?.toSet() ?: return false
+            } else {
+                val flags = android.content.pm.PackageManager.GET_SIGNATURES
+                mine = pm.getPackageInfo(packageName, flags)
+                    .signatures?.map { it.toCharsString() }?.toSet() ?: return false
+                theirs = pm.getPackageArchiveInfo(path, flags)
+                    ?.signatures?.map { it.toCharsString() }?.toSet() ?: return false
+            }
+            mine.isNotEmpty() && mine == theirs
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Opens the system installer for a downloaded/synthesized update APK
+     * through the existing OperitOpenFileProvider grant. Returns false
+     * (after opening the unknown-sources settings page) when the user
+     * still has to allow Aperio to install apps; Dart keeps the APK and
+     * retries. REQUEST_INSTALL_PACKAGES is declared in the manifest.
+     */
+    private fun aperioInstallApk(path: String): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !packageManager.canRequestPackageInstalls()
+        ) {
+            startActivity(
+                Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:$packageName"),
+                ),
+            )
+            return false
+        }
+        val apk = java.io.File(path)
+        require(apk.isFile) { "update APK missing: $path" }
+        val uri = OperitOpenFileProvider.uriForFile(this, apk)
+        startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = android.content.ClipData.newRawUri("Aperio update", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            },
+        )
+        return true
+    }
+
     /** Whether the accessibility companion service is currently enabled in system settings. */
     private fun accessibilityCompanionEnabled(): Boolean = try {
         val manager = getSystemService(android.view.accessibility.AccessibilityManager::class.java)
@@ -451,6 +553,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        systemSpeech?.dispose()
+        systemSpeech = null
         if (::incomingFileChannel.isInitialized) incomingFileChannel.clear()
         try {
             if (::ownerSystem.isInitialized) {
@@ -469,6 +573,9 @@ class MainActivity : FlutterActivity() {
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
+        if (systemSpeech?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
         if (::runtimeRouter.isInitialized &&
             runtimeRouter.onRequestPermissionsResult(requestCode, permissions, grantResults)
         ) {

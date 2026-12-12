@@ -25,6 +25,16 @@ class AppUpdateScope extends InheritedWidget {
 }
 
 /// Keeps the version entry attached to the brand in both sidebar layouts.
+///
+/// Aperio fork: the upstream Operit2 update pipeline is disabled in
+/// production (AppUpdateController.instance has enabled=false, because
+/// its release source/assets belong to AAswordman/Operit2 and would
+/// prompt users to install a foreign "Operit" build over Aperio). With a
+/// disabled controller this widget never checks, badges, or pops the
+/// upstream dialog; it only triggers the Aperio self-update reminder
+/// (AperioUpdateCheck, against lxm5440-ai/Aperio releases). The upstream
+/// code stays intact for plugin/feature completeness and its tests,
+/// which inject an enabled controller explicitly.
 class AppUpdateBadge extends StatefulWidget {
   const AppUpdateBadge({
     super.key,
@@ -53,7 +63,7 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
     super.initState();
     _lifecycle = AppLifecycleListener(
       onResume: () {
-        unawaited(_controller.check());
+        if (_controller.enabled) unawaited(_controller.check());
         _scheduleUpdatePrompt();
       },
     );
@@ -66,7 +76,7 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
     _bindController();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(_controller.check());
+        if (_controller.enabled) unawaited(_controller.check());
         unawaited(AperioUpdateCheck.maybePromptOnStartup(context));
       }
     });
@@ -90,7 +100,11 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
 
   /// Waits for a mounted navigator and coalesces progress and layout notifications.
   void _scheduleUpdatePrompt() {
-    if (_promptScheduled || !_controller.hasUnpromptedUpdate) return;
+    if (_promptScheduled ||
+        !_controller.enabled ||
+        !_controller.hasUnpromptedUpdate) {
+      return;
+    }
     _promptScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _promptScheduled = false;
@@ -110,7 +124,9 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    if (!_controller.enabled) return widget.child;
+    return ListenableBuilder(
     listenable: _controller,
     child: widget.child,
     builder: (context, child) {
@@ -176,6 +192,7 @@ class _AppUpdateBadgeState extends State<AppUpdateBadge> {
           ),
         ],
       );
-    },
-  );
+      },
+    );
+  }
 }

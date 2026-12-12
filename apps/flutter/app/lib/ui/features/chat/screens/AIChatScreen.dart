@@ -55,6 +55,7 @@ import '../components/workspace/WorkspaceSession.dart';
 import '../components/workspace/WorkspaceTopBarButton.dart';
 import '../components/MessageContextMenu.dart' show cleanMessageContent;
 import '../tts/TtsPlaybackController.dart';
+import '../../../../core/voice/SystemSpeechService.dart';
 import '../voice_input/ChatVoiceInputSession.dart';
 import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../../settings/assistant_identity/HighRiskConfirmationGate.dart';
@@ -3255,7 +3256,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
       case ChatVoiceInputPhase.listening:
         _pushVoiceOverlay(
           'listening',
-          transcript.isEmpty ? '在听，请说话…' : transcript,
+          transcript.isEmpty
+              ? (_voiceInput.notice ?? '在听，请说话…')
+              : transcript,
           _voiceInput.level,
         );
       case ChatVoiceInputPhase.thinking:
@@ -3275,6 +3278,8 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
           'error',
           problem != null && problem.isMissingConfiguration
               ? '未配置语音识别，请到设置里配置后再呼叫'
+              : problem?.error is SystemSpeechException
+              ? (problem!.error! as SystemSpeechException).message
               : '语音识别失败，请重试',
         );
       case ChatVoiceInputPhase.idle:

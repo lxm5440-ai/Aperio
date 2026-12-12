@@ -1,5 +1,6 @@
 // ignore_for_file: file_names
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
 import '../../../../core/link/CoreLinkProtocol.dart';
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
+import '../../../../core/voice/SystemSpeechService.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../common/components/M3LoadingIndicator.dart';
 import '../../../theme/OperitFormStyles.dart';
@@ -23,6 +25,7 @@ part 'TtsProviderDialogs.dart';
 part 'TtsSettingsModels.dart';
 part 'SttProviderWidgets.dart';
 part 'SttProviderDialogs.dart';
+part 'SystemSpeechSettingsTile.dart';
 
 
 /// Section widget that manages TTS providers and voices.
@@ -547,12 +550,19 @@ class _SttProviderSectionState extends State<SttProviderSection> {
     );
   }
 
-  /// Selects the global STT provider configuration.
+  /// Selects the global STT provider configuration. Picking a provider
+  /// here turns system speech recognition off, so "current" stays unique;
+  /// while system recognition is on, this selection is its fallback.
   Future<void> _setCurrentSttConfigId(String id) async {
     await _runSttOperation(() async {
       await widget.clients.preferencesSttConfigManager.setCurrentSttConfigId(
         id: id,
       );
+      try {
+        await SystemSpeechService.instance.setPreferred(false);
+      } catch (_) {
+        // Non-Android / channel unavailable: nothing to turn off.
+      }
       _reload();
     });
   }
@@ -671,6 +681,8 @@ class _SttProviderSectionState extends State<SttProviderSection> {
             onPressed: () => _editSttProviderConfig(data, null),
           ),
           children: <Widget>[
+            const _SystemSpeechTile(),
+            const SizedBox(height: 6),
             _SttProviderManager(
               configs: data.sttConfigs,
               currentConfigId: data.currentSttConfigId,
