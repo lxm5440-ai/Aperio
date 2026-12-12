@@ -2817,12 +2817,39 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (webConfig.enabled &&
         webConfig.chatSelected &&
         busyMode == _BusyDraftSendMode.queue &&
-        text.isNotEmpty) {
-      if (hasAttachments || _replyToMessage != null) {
-        _showLocalToast('网页通道暂不支持附件/引用，已改用 API 模型发送。');
-      } else if (webConfig.activeUrl.isEmpty) {
+        (text.isNotEmpty || hasAttachments)) {
+      if (webConfig.activeUrl.isEmpty) {
         _showLocalToast('网页通道还没填网址，已改用 API 模型发送。');
       } else {
+        // 附件/引用不回退：引用原文和附件内容一并写进发给网页的任务，
+        // 历史里也按正常发送的样子记录附件与引用。
+        final submittedAttachments = _attachments;
+        final submittedReply = _replyToMessage;
+        final taskBuffer = StringBuffer(text);
+        if (submittedReply != null) {
+          taskBuffer.write(
+            '\n\n【引用的上一条消息】\n${submittedReply.displayText}',
+          );
+        }
+        for (final attachment in submittedAttachments) {
+          taskBuffer.write(
+            '\n\n【附件：${attachment.fileName}（${attachment.mimeType}，'
+            '${attachment.fileSize} 字节）】',
+          );
+          final content = attachment.content.trim();
+          if (content.isNotEmpty) {
+            taskBuffer.write(
+              '\n${content.length > 8000 ? '${content.substring(0, 8000)}\n…（附件内容太长已截断）' : content}',
+            );
+          } else if (attachment.mimeType.startsWith('image/')) {
+            taskBuffer.write(
+              '\n（这是图片附件，网页通道没法把图片本身传过去，'
+              '只能告诉你文件名；看不到图就直说，不要编造图里内容。）',
+            );
+          } else {
+            taskBuffer.write('\n（附件没有可直接读取的文字内容。）');
+          }
+        }
         _clearMentionSuggestionState();
         _messageController.clear();
         _inputFocusNode.unfocus();
@@ -2831,7 +2858,8 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
               MaterialPageRoute<WebAccountChatOutcome>(
                 builder: (_) => WebAccountChatRunnerPage(
                   config: webConfig,
-                  task: text,
+                  task: taskBuffer.toString(),
+                  clients: _viewModel.clients,
                 ),
               ),
             );
@@ -2841,8 +2869,26 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         if (outcome?.shouldFallbackToApi == true) {
           _showLocalToast(outcome!.fallbackNoticeZh!);
           _startSendMessageText(text, chatId);
+        } else if (outcome?.reply != null &&
+            outcome!.reply!.trim().isNotEmpty) {
+          // 成功：问答写进对话历史，和 API 回复一样留在记录里。
+          try {
+            await _viewModel.appendWebAccountExchange(
+              chatId: chatId,
+              userText: text,
+              assistantText: outcome.reply!,
+              providerName: webConfig.provider.displayName,
+              attachments: submittedAttachments,
+              replyToMessageTimestamp: submittedReply?.timestamp,
+            );
+            _replyToMessage = null;
+            await _viewModel.clearAttachments();
+            await _refreshAttachments();
+            _scheduleScrollToBottom();
+          } catch (error) {
+            _showLocalToast('网页回复没能写进对话历史：$error');
+          }
         }
-        // 成功时回复已在运行页展示（暂不写入对话历史，实验标注已说明）。
         return;
       }
     }

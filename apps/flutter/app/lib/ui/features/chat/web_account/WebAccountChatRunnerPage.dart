@@ -1,11 +1,14 @@
 // ignore_for_file: file_names
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_all/webview_all.dart';
 
+import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
+import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../../../../core/web_account/WebAccountChannel.dart';
 import '../../../../core/web_account/WebAccountProvider.dart';
 import '../../../../core/web_account/WebAccountStore.dart';
@@ -28,17 +31,22 @@ class WebAccountChatOutcome {
 /// 对话页选中网页账号后发消息打开的运行页（实验）。
 ///
 /// 网页可见：用户能看到模拟打字/发送全过程，登录过期可直接在页里重登。
-/// 诚实标注：回复暂不写入对话历史（历史由 Core 管理，Flutter 无追加
-/// 入口），答复在本页展示并可复制；失败（非登录问题）自动回退 API。
+/// 成功后答复由对话页写进对话历史；失败（非登录问题）自动回退 API。
+/// 工具只开放只读常用项（时间/设备/定位/通知/应用列表/使用时长/音乐状态），
+/// 不开放打开应用等会绕过应用接入白名单的操作。
 class WebAccountChatRunnerPage extends StatefulWidget {
   const WebAccountChatRunnerPage({
     super.key,
     required this.config,
     required this.task,
+    required this.clients,
   });
 
   final WebAccountConfig config;
   final String task;
+
+  /// Core 工具执行入口（只读常用工具）。
+  final GeneratedCoreProxyClients clients;
 
   @override
   State<WebAccountChatRunnerPage> createState() =>
@@ -121,16 +129,8 @@ class _WebAccountChatRunnerPageState extends State<WebAccountChatRunnerPage> {
     _driver = driver;
     final channel = WebAccountChannel(
       transport: driver.sendPrompt,
-      // Flutter 侧暂无 Core 工具执行入口，工具调用尽力：
-      // 先给一个本地可执行的 current_time，其余任务靠纯文本答复；
-      // 解析失败重试后由 fallback 回退 API（见下）。
-      executeTool: (name, arguments) async {
-        if (name == 'current_time') {
-          return '当前时间：${DateTime.now()}';
-        }
-        return '工具 $name 在网页通道里暂不可用，请直接用 reply 答复，'
-            '或说明需要换回 API 模型。';
-      },
+      // 只读常用工具走 Core 执行；解析失败重试后由 fallback 回退 API。
+      executeTool: _executeTool,
       fallback: (task, notice) async =>
           throw WebAccountException(notice, status: WebAccountStatus.pageChanged),
     );
@@ -138,13 +138,7 @@ class _WebAccountChatRunnerPageState extends State<WebAccountChatRunnerPage> {
       final result = await channel
           .runTask(
             task: widget.task,
-            tools: const <WebToolSpec>[
-              WebToolSpec(
-                name: 'current_time',
-                description: '获取当前日期时间',
-                parametersHint: '{}',
-              ),
-            ],
+            tools: _webTools,
           )
           .timeout(
             const Duration(minutes: 6),
@@ -162,7 +156,7 @@ class _WebAccountChatRunnerPageState extends State<WebAccountChatRunnerPage> {
           _reply = result.reply;
           _noticeZh = result.noticeZh;
           _statusText = '已收到${_provider.displayName}回复（实验通道）。'
-              '回复暂不写入对话历史，可复制保存；点「完成」返回对话。';
+              '点「完成」返回对话，回复会写进对话历史。';
         });
       }
     } on WebAccountException catch (error) {
@@ -204,6 +198,89 @@ class _WebAccountChatRunnerPageState extends State<WebAccountChatRunnerPage> {
       if (mounted) {
         setState(() => _running = false);
       }
+    }
+  }
+
+
+  /// 网页通道开放的只读常用工具（current_time 本地执行，其余走 Core）。
+  static const List<WebToolSpec> _webTools = <WebToolSpec>[
+    WebToolSpec(
+      name: 'current_time',
+      description: '获取当前日期时间',
+      parametersHint: '{}',
+    ),
+    WebToolSpec(
+      name: 'device_info',
+      description: '获取设备信息（型号、系统、电量等）',
+      parametersHint: '{}',
+    ),
+    WebToolSpec(
+      name: 'get_device_location',
+      description: '获取当前定位（含地址）',
+      parametersHint: '{"timeout":10,"include_address":true}',
+    ),
+    WebToolSpec(
+      name: 'get_notifications',
+      description: '查看当前通知',
+      parametersHint: '{"limit":10}',
+    ),
+    WebToolSpec(
+      name: 'list_installed_apps',
+      description: '列出已安装应用',
+      parametersHint: '{"include_system_apps":false}',
+    ),
+    WebToolSpec(
+      name: 'get_app_usage_time',
+      description: '查看应用使用时长',
+      parametersHint: '{"since_hours":24,"limit":10}',
+    ),
+    WebToolSpec(
+      name: 'music_status',
+      description: '查看当前音乐播放状态',
+      parametersHint: '{}',
+    ),
+  ];
+
+  Future<String> _executeTool(
+    String name,
+    Map<String, Object?> arguments,
+  ) async {
+    if (name == 'current_time') {
+      return '当前时间：${DateTime.now()}';
+    }
+    try {
+      final result = await widget.clients.application
+          .aiToolHandler()
+          .executeTool(
+            tool: core_proxy.CoreOperitToolsToolExecutionManagerAiTool(
+              name: name,
+              parameters: arguments.entries
+                  .map(
+                    (entry) =>
+                        core_proxy
+                            .CoreOperitToolsToolExecutionManagerToolParameter(
+                              name: entry.key,
+                              value: entry.value?.toString() ?? '',
+                            ),
+                  )
+                  .toList(growable: false),
+            ),
+          )
+          .timeout(const Duration(seconds: 60));
+      if (!result.success) {
+        return '工具 $name 执行失败：${result.error ?? '未知错误'}。'
+            '请直接用 reply 说明，或换个办法。';
+      }
+      final value = result.result.value;
+      final text = value is core_proxy.StringResultData
+          ? value.value
+          : const JsonEncoder.withIndent('  ').convert(result.result.toJson());
+      // 回喂网页有长度上限，结果太长截断并明说。
+      return text.length > 4000
+          ? '${text.substring(0, 4000)}\n…（结果太长已截断）'
+          : text;
+    } catch (error) {
+      return '工具 $name 执行出错：$error。请直接用 reply 说明。';
     }
   }
 

@@ -706,6 +706,26 @@ class ChatViewModel {
     return _chat.insertSummary(message: message);
   }
 
+  /// 把一轮网页账号通道的问答写进对话历史（不调模型），
+  /// 附件与引用按正常发送的样子记录。
+  Future<bool> appendWebAccountExchange({
+    required String chatId,
+    required String userText,
+    required String assistantText,
+    required String providerName,
+    List<AttachmentInfo> attachments = const <AttachmentInfo>[],
+    int? replyToMessageTimestamp,
+  }) {
+    return _chat.appendWebAccountExchange(
+      chatId: chatId,
+      userText: userText,
+      assistantText: assistantText,
+      providerName: providerName,
+      attachments: attachments,
+      replyToMessageTimestamp: replyToMessageTimestamp,
+    );
+  }
+
   /// Manually compacts the requested chat into a summary checkpoint.
   Future<bool> compactChat(String chatId) {
     return _chat.compactChat(chatId: chatId);

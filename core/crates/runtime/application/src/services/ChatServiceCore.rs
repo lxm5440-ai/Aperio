@@ -1523,6 +1523,58 @@ impl ChatServiceCore {
         Ok(())
     }
 
+    /// Appends one finished web-account exchange (user + assistant) to chat
+    /// history without calling any model. Attachments and the quoted reply
+    /// are recorded exactly like a normal send, so the transcript, later
+    /// API turns and backups all see the same rows.
+    #[allow(non_snake_case)]
+    #[operit_route_macros::operit_core_route(binding = chatId)]
+    pub async fn appendWebAccountExchange(
+        &mut self,
+        chatId: String,
+        userText: String,
+        assistantText: String,
+        providerName: String,
+        attachments: Vec<AttachmentInfo>,
+        replyToMessageTimestamp: Option<i64>,
+    ) -> Result<bool, String> {
+        self.chatHistoryDelegate.requireChatExists(&chatId)?;
+        let reply = replyToMessageTimestamp
+            .map(|timestamp| {
+                self.chatHistoryDelegate
+                    .chatHistoryManager
+                    .loadChatMessageVariant(&chatId, timestamp, 0)
+                    .map_err(|error| error.to_string())
+            })
+            .transpose()?;
+        let content = AIMessageManager::buildRecordedUserMessageContent(
+            &userText,
+            &attachments,
+            reply.as_ref(),
+            localAttachmentNodeId(self.runtimeStorageHost()).as_deref(),
+        )?;
+        let mut userMessage = ChatMessage::new("user".to_string());
+        userMessage.roleName = "user".to_string();
+        userMessage.parts = vec![MessagePart::markdown(
+            "part-0".to_string(),
+            0,
+            content,
+        )];
+        self.chatHistoryDelegate
+            .commitUserMessage(&chatId, userMessage)?;
+        let mut assistantMessage = ChatMessage::new("ai".to_string());
+        assistantMessage.roleName = "assistant".to_string();
+        assistantMessage.provider = providerName;
+        assistantMessage.parts = vec![MessagePart::markdown(
+            "part-0".to_string(),
+            0,
+            assistantText,
+        )];
+        self.chatHistoryDelegate
+            .addMessageToChat(assistantMessage, Some(chatId));
+        Ok(true)
+    }
+
     /// Deletes one message from an explicit chat by message timestamp.
     #[allow(non_snake_case)]
     #[operit_route_macros::operit_core_route(binding = chatId)]
