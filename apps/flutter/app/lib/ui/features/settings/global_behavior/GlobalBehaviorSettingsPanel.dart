@@ -7,19 +7,19 @@ import 'package:flutter/material.dart';
 import '../../../../data/preferences/UserPreferencesManager.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../main/layout/NavigationLayoutMetrics.dart';
-import '../../../theme/OperitGlassSurface.dart';
 import '../app_access/AppAccessSettingsCard.dart';
 import '../assistant_identity/AssistantIdentitySettingsCard.dart';
-import '../components/SettingsControlStyles.dart';
+import '../components/SettingsCategoryList.dart';
 import '../models/SettingsModels.dart';
 import 'AppLanguageControl.dart';
 
 class GlobalBehaviorSettingsPanel extends StatefulWidget {
   const GlobalBehaviorSettingsPanel({super.key, this.anchor});
 
-  /// Deep-link anchor: scrolls to the 专属助手 section on open —
-  /// [SettingsAnchor.assistant] to its top, [SettingsAnchor.shizukuProbe]
-  /// to its bottom, where the Shizuku 读界面测试 card lives.
+  /// Deep-link anchor: opens the matching subpage straight away —
+  /// [SettingsAnchor.assistant] the 专属助手 page, [SettingsAnchor
+  /// .shizukuProbe] the 备份与检测 page where the Shizuku 读界面测试
+  /// card lives. Back returns to this entry list.
   final SettingsAnchor? anchor;
 
   @override
@@ -29,75 +29,176 @@ class GlobalBehaviorSettingsPanel extends StatefulWidget {
 
 class _GlobalBehaviorSettingsPanelState
     extends State<GlobalBehaviorSettingsPanel> {
-  final GlobalKey _assistantSectionKey = GlobalKey();
+  SettingsAnchor? _handledAnchor;
 
   @override
   void initState() {
     super.initState();
-    _scheduleAnchorScroll();
+    _scheduleAnchorOpen();
   }
 
   @override
   void didUpdateWidget(covariant GlobalBehaviorSettingsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.anchor != widget.anchor) {
-      _scheduleAnchorScroll();
+      _scheduleAnchorOpen();
     }
   }
 
-  void _scheduleAnchorScroll() {
-    if (widget.anchor == null) {
+  void _scheduleAnchorOpen() {
+    final anchor = widget.anchor;
+    if (anchor == null || anchor == _handledAnchor) {
       return;
     }
+    _handledAnchor = anchor;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
-      final targetContext = _assistantSectionKey.currentContext;
-      if (targetContext == null) {
-        return;
+      switch (anchor) {
+        case SettingsAnchor.assistant:
+          _openSubPage(context, _entries[0]);
+        case SettingsAnchor.shizukuProbe:
+          _openSubPage(context, _entries[5]);
       }
-      unawaited(
-        Scrollable.ensureVisible(
-          targetContext,
-          duration: const Duration(milliseconds: 350),
-          curve: Curves.easeOut,
-          // The probe card sits at the end of the 专属助手 section, so
-          // aligning the section's bottom with the viewport bottom puts
-          // it on screen; the assistant anchor aligns to the top.
-          alignment: widget.anchor == SettingsAnchor.shizukuProbe ? 1.0 : 0.0,
-        ),
-      );
     });
   }
 
-  /// Builds application language and global chat behavior settings.
+  /// Entry list only (v2.3.46): the old single long page split into
+  /// small subpages, one entry per function group.
+  static final List<_AssistantEntry> _entries = <_AssistantEntry>[
+    const _AssistantEntry(
+      title: '专属助手',
+      subtitle: '名字 · 称呼 · 唤醒词 · 状态灯',
+      icon: Icons.smart_toy_outlined,
+      child: AssistantIdentitySettingsCard(
+        section: AssistantIdentitySection.identity,
+      ),
+    ),
+    const _AssistantEntry(
+      title: '语音与悬浮',
+      subtitle: '朗读 · 光点 · 小窗 · 头像',
+      icon: Icons.record_voice_over_outlined,
+      child: AssistantIdentitySettingsCard(
+        section: AssistantIdentitySection.voiceFloating,
+      ),
+    ),
+    const _AssistantEntry(
+      title: '应用接入',
+      subtitle: '选哪些应用能被操作',
+      icon: Icons.apps_outlined,
+      child: AppAccessSettingsCard(section: AppAccessSection.apps),
+    ),
+    const _AssistantEntry(
+      title: '直达方式',
+      subtitle: '深链直达开关',
+      icon: Icons.bolt_outlined,
+      child: AppAccessSettingsCard(section: AppAccessSection.direct),
+    ),
+    const _AssistantEntry(
+      title: '语言与聊天习惯',
+      subtitle: '语言 · 输入习惯',
+      icon: Icons.language_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AppLanguageControl(),
+          _ChatScrollNavigatorSideControl(),
+          _EnterSendsMessageControl(),
+          _LongPastedTextBehaviorControl(),
+        ],
+      ),
+    ),
+    const _AssistantEntry(
+      title: '备份与检测',
+      subtitle: '配置备份 · 界面检测 · 无障碍',
+      icon: Icons.backup_outlined,
+      child: AssistantIdentitySettingsCard(
+        section: AssistantIdentitySection.backup,
+      ),
+    ),
+  ];
+
+  void _openSubPage(BuildContext context, _AssistantEntry entry) {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => _AssistantSubPage(entry: entry),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
-        _GlobalBehaviorSectionCard(
-          key: _assistantSectionKey,
-          title: '专属助手',
-          children: const <Widget>[AssistantIdentitySettingsCard()],
-        ),
-        const _GlobalBehaviorSectionCard(
-          title: '应用接入',
-          children: <Widget>[AppAccessSettingsCard()],
-        ),
-        // Language, chat layout and input habits share one card instead
-        // of three, so this page is 专属助手 / 应用接入 / 语言与聊天习惯.
-        _GlobalBehaviorSectionCard(
-          title: '语言与聊天习惯',
-          children: <Widget>[
-            const AppLanguageControl(),
-            const _ChatScrollNavigatorSideControl(),
-            const _EnterSendsMessageControl(),
-            const _LongPastedTextBehaviorControl(),
-          ],
+        Material(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              for (var i = 0; i < _entries.length; i++) ...<Widget>[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 62,
+                    endIndent: 14,
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.35),
+                  ),
+                SettingsCategoryTile(
+                  spec: SettingsCategorySpec(
+                    title: _entries[i].title,
+                    subtitle: _entries[i].subtitle,
+                    description: '',
+                    icon: _entries[i].icon,
+                  ),
+                  colorIndex: i,
+                  selected: false,
+                  onTap: () => _openSubPage(context, _entries[i]),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _AssistantEntry {
+  const _AssistantEntry({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.child,
+  });
+
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Widget child;
+}
+
+/// One small subpage of 助手与手机操控.
+class _AssistantSubPage extends StatelessWidget {
+  const _AssistantSubPage({required this.entry});
+
+  final _AssistantEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(entry.title)),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        children: <Widget>[entry.child],
+      ),
     );
   }
 }
@@ -117,55 +218,9 @@ class _ChatScrollNavigatorSideControl extends StatelessWidget {
         dense: true,
         visualDensity: VisualDensity.compact,
         title: Text(l10n.settingsGlobalBehaviorChatScrollNavigatorOnLeft),
-        subtitle: Text(
-          l10n.settingsGlobalBehaviorChatScrollNavigatorOnLeftDescription,
-        ),
         value: enabled,
         onChanged: (value) => unawaited(
           const UserPreferencesManager().saveChatScrollNavigatorOnLeft(value),
-        ),
-      ),
-    );
-  }
-}
-
-class _GlobalBehaviorSectionCard extends StatelessWidget {
-  const _GlobalBehaviorSectionCard({
-    super.key,
-    required this.title,
-    required this.children,
-  });
-
-  final String title;
-  final List<Widget> children;
-
-  /// Builds a grouped settings card for this page.
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(12);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: OperitGlassSurface(
-        color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.36),
-        borderRadius: radius,
-        border: Border.all(
-          color: colorScheme.outlineVariant.withValues(alpha: 0.18),
-        ),
-        material: true,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                title,
-                style: SettingsControlStyles.sectionTitleTextStyle(context),
-              ),
-              const SizedBox(height: 6),
-              ...children,
-            ],
-          ),
         ),
       ),
     );
@@ -212,7 +267,6 @@ class _EnterSendsMessageControl extends StatelessWidget {
         dense: true,
         visualDensity: VisualDensity.compact,
         title: Text(l10n.settingsGlobalBehaviorEnterSendsMessage),
-        subtitle: Text(l10n.settingsGlobalBehaviorEnterSendsMessageDescription),
         value: enabled ?? useTabletLayoutForContext(context),
         onChanged: (value) => unawaited(
           const UserPreferencesManager().saveEnterSendsMessage(value),

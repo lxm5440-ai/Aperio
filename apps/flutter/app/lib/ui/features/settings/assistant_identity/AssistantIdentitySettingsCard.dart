@@ -13,11 +13,40 @@ import 'HealthStatusLights.dart';
 import 'SamsungBatteryGuide.dart';
 import '../global_behavior/UiNodeProbeCard.dart';
 
+/// Which slice of the card to render. The 助手与手机操控 page split
+/// into small subpages (v2.3.46), each showing one section; [all]
+/// keeps the old single long card. Every section loads/saves the
+/// whole identity through the same controllers, so a section that
+/// hides a field never resets it.
+enum AssistantIdentitySection {
+  all,
+
+  /// 专属助手： status lights, name/address/wake word/device model,
+  /// wake switches.
+  identity,
+
+  /// 语音与悬浮： auto-read, sensitivity, floating dot/window,
+  /// dual avatars, virtual-avatar circle, avatar pickers.
+  voiceFloating,
+
+  /// 备份与检测： config backup/hot config + UI-node probe.
+  backup,
+
+  /// 头像与名字 only, embedded at the top of 设备空间 (the settings
+  /// identity card jumps there since v2.3.46).
+  identityEdit,
+}
+
 /// Manual in-app editor for the assistant's name, how it addresses the
 /// user, and the wake word(s). Everything is typed by the user here and
 /// saved locally; nothing is hardcoded.
 class AssistantIdentitySettingsCard extends StatefulWidget {
-  const AssistantIdentitySettingsCard({super.key});
+  const AssistantIdentitySettingsCard({
+    super.key,
+    this.section = AssistantIdentitySection.all,
+  });
+
+  final AssistantIdentitySection section;
 
   @override
   State<AssistantIdentitySettingsCard> createState() =>
@@ -371,255 +400,312 @@ class _AssistantIdentitySettingsCardState
     );
   }
 
+  Widget _saveButton() {
+    return FilledButton.icon(
+      onPressed: _loaded ? () => unawaited(_save()) : null,
+      style: FilledButton.styleFrom(backgroundColor: _accentBlue),
+      icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
+      label: Text(_savedFlash ? '已保存' : '保存'),
+    );
+  }
+
+  /// 专属助手： status lights + identity/wake fields + wake switches.
+  List<Widget> _identitySection() {
+    return <Widget>[
+      _sectionHeader('自检状态灯'),
+      const HealthStatusLights(),
+      _sectionHeader('身份与唤醒'),
+      _field(
+        controller: _assistantNameController,
+        label: '助手名字',
+        hint: '比如：小蓝',
+        icon: Icons.smart_toy_outlined,
+      ),
+      _field(
+        controller: _userAddressController,
+        label: '它怎么称呼我',
+        hint: '比如：主人 / 你的名字',
+        icon: Icons.person_outline_rounded,
+      ),
+      _field(
+        controller: _wakeWordsController,
+        label: '唤醒词',
+        hint: '比如：小欧小欧（留空默认）',
+        icon: Icons.record_voice_over_outlined,
+      ),
+      _field(
+        controller: _deviceModelController,
+        label: '设备型号（选填）',
+        hint: '识别不对时填，如：小米 14',
+        icon: Icons.phone_android_outlined,
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        dense: true,
+        visualDensity: VisualDensity.compact,
+        title: const Text(
+          '语音唤醒',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        ),
+        subtitle: const Text('只说唤醒词会继续听指令'),
+        value: _wakeEnabled,
+        onChanged: _loaded
+            ? (value) {
+                setState(() => _wakeEnabled = value);
+                unawaited(_save());
+              }
+            : null,
+      ),
+      _featureCenterRow(
+        title: '后台常驻唤醒（实验）',
+        subtitle: '息屏听唤醒词；需电池不受限制',
+        select: (identity) => identity.backgroundWakeEnabled,
+        update: (identity, value) =>
+            identity.copyWith(backgroundWakeEnabled: value),
+        onToggled: (value) =>
+            _channel(value ? 'startBackgroundWake' : 'stopBackgroundWake'),
+      ),
+      const SizedBox(height: 4),
+      _saveButton(),
+    ];
+  }
+
+  /// 语音与悬浮： auto-read, sensitivity, dot/window, avatars.
+  List<Widget> _voiceFloatingSection() {
+    return <Widget>[
+      _featureCenterRow(
+        title: '自动朗读回答',
+        subtitle: '每条新回答自动朗读',
+        select: (identity) => identity.autoReadReplies,
+        update: (identity, value) =>
+            identity.copyWith(autoReadReplies: value),
+      ),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(
+          children: <Widget>[
+            const Text('唤醒灵敏度'),
+            const SizedBox(width: 12),
+            SegmentedButton<int>(
+              segments: const <ButtonSegment<int>>[
+                ButtonSegment<int>(value: 0, label: Text('灵敏')),
+                ButtonSegment<int>(value: 1, label: Text('均衡')),
+                ButtonSegment<int>(value: 2, label: Text('防误触')),
+              ],
+              selected: <int>{_wakeSensitivity},
+              onSelectionChanged: _loaded
+                  ? (selection) {
+                      setState(() => _wakeSensitivity = selection.first);
+                      unawaited(_save());
+                    }
+                  : null,
+            ),
+          ],
+        ),
+      ),
+      _featureCenterRow(
+        title: '悬浮小光点',
+        subtitle: '切出应用出现，点开小窗',
+        select: (identity) => identity.floatingDotEnabled,
+        update: (identity, value) =>
+            identity.copyWith(floatingDotEnabled: value),
+        onToggled: (value) async {
+          await _toggleDot(value);
+        },
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(
+          spacing: 8,
+          children: <Widget>[
+            TextButton.icon(
+              onPressed: _loaded
+                  ? () => unawaited(
+                        _assistantChannel
+                            .invokeMethod<bool>('openBatterySettings')
+                            .catchError((Object _) => false),
+                      )
+                  : null,
+              icon: const Icon(Icons.battery_saver_outlined),
+              label: const Text('电池不受限制设置'),
+            ),
+            TextButton.icon(
+              onPressed: _loaded
+                  ? () => unawaited(
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const SamsungBatteryGuidePage(),
+                          ),
+                        ),
+                      )
+                  : null,
+              icon: const Icon(Icons.phone_android_outlined),
+              label: const Text('白名单引导'),
+            ),
+            TextButton.icon(
+              onPressed: _loaded
+                  ? () async {
+                      await _save();
+                      await _assistantChannel
+                          .invokeMethod<bool>('startBackgroundWake')
+                          .catchError((Object _) => false);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('已启动唤醒聆听，息屏说唤醒词试试；失败看通知或复制日志'),
+                        ),
+                      );
+                    }
+                  : null,
+              icon: const Icon(Icons.mic_outlined),
+              label: const Text('测试唤醒'),
+            ),
+            TextButton.icon(
+              onPressed: _loaded
+                  ? () async {
+                      final log = await _assistantChannel
+                          .invokeMethod<String>('getWakeDiagnostics')
+                          .catchError((Object _) => '读取日志失败');
+                      await Clipboard.setData(
+                        ClipboardData(text: log ?? '暂无唤醒日志'),
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('唤醒日志已复制，可粘贴反馈')),
+                      );
+                    }
+                  : null,
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('复制唤醒日志'),
+            ),
+          ],
+        ),
+      ),
+      _featureCenterRow(
+        title: '聊天双头像',
+        subtitle: '消息旁显示头像',
+        select: (identity) => identity.showAvatars,
+        update: (identity, value) => identity.copyWith(showAvatars: value),
+      ),
+      _featureCenterRow(
+        title: '虚拟形象大圆',
+        subtitle: '聊天页右下大圆，默认关',
+        select: (identity) => identity.showVirtualAvatar,
+        update: (identity, value) =>
+            identity.copyWith(showVirtualAvatar: value),
+      ),
+      // Avatar pickers folded by default so this subpage is not one
+      // long strip; detail stays editable even while switches are off.
+      ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
+        title: const Text(
+          '头像样式',
+          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        ),
+        children: <Widget>[
+          _avatarPicker(
+            label: 'AI 头像 / 虚拟形象',
+            style: _aiAvatarStyle,
+            imagePath: _aiAvatarImagePath,
+            allowCustomImage: true,
+            onStyleChanged: (value) =>
+                setState(() => _aiAvatarStyle = value),
+          ),
+          _avatarPicker(
+            label: '我的头像底色（没设图片时）',
+            style: _userAvatarStyle,
+            imagePath: '',
+            allowCustomImage: false,
+            onStyleChanged: (value) =>
+                setState(() => _userAvatarStyle = value),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '我的头像图片在个人资料里换',
+                style: TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ),
+        ],
+      ),
+      _featureCenterRow(
+        title: '操作悬浮小窗',
+        subtitle: '操作其他应用时缩成小窗',
+        select: (identity) => identity.floatingWindowEnabled,
+        update: (identity, value) =>
+            identity.copyWith(floatingWindowEnabled: value),
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: _loaded
+              ? () => unawaited(
+                    _assistantChannel
+                        .invokeMethod<bool>('openOverlaySettings')
+                        .catchError((Object _) => false),
+                  )
+              : null,
+          icon: const Icon(Icons.picture_in_picture_alt_outlined),
+          label: const Text('悬浮窗权限设置'),
+        ),
+      ),
+      const SizedBox(height: 4),
+      _saveButton(),
+    ];
+  }
+
+  /// 备份与检测： config backup/hot config + UI-node probe.
+  List<Widget> _backupSection() {
+    return const <Widget>[
+      AperioHotConfigPanel(),
+      SizedBox(height: 12),
+      UiNodeProbeCard(),
+    ];
+  }
+
+  /// 头像与名字 only (设备空间 top): name field + AI avatar picker.
+  List<Widget> _identityEditSection() {
+    return <Widget>[
+      _field(
+        controller: _assistantNameController,
+        label: '助手名字',
+        hint: '比如：小欧',
+        icon: Icons.smart_toy_outlined,
+      ),
+      _avatarPicker(
+        label: 'AI 头像 / 虚拟形象',
+        style: _aiAvatarStyle,
+        imagePath: _aiAvatarImagePath,
+        allowCustomImage: true,
+        onStyleChanged: (value) => setState(() => _aiAvatarStyle = value),
+      ),
+      const SizedBox(height: 4),
+      _saveButton(),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final children = switch (widget.section) {
+      AssistantIdentitySection.identity => _identitySection(),
+      AssistantIdentitySection.voiceFloating => _voiceFloatingSection(),
+      AssistantIdentitySection.backup => _backupSection(),
+      AssistantIdentitySection.identityEdit => _identityEditSection(),
+      AssistantIdentitySection.all => <Widget>[
+          ..._identitySection(),
+          _sectionHeader('语音与悬浮'),
+          ..._voiceFloatingSection(),
+          _sectionHeader('配置备份与热更新'),
+          ..._backupSection(),
+        ],
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text(
-          '在这里手动填写，保存后它就按你定的名字和称呼来。',
-          style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
-        ),
-        _sectionHeader('自检状态灯'),
-        const HealthStatusLights(),
-        _sectionHeader('身份与唤醒'),
-        _field(
-          controller: _assistantNameController,
-          label: '助手名字',
-          hint: '比如：小蓝',
-          icon: Icons.smart_toy_outlined,
-        ),
-        _field(
-          controller: _userAddressController,
-          label: '它怎么称呼我',
-          hint: '比如：主人 / 你的名字',
-          icon: Icons.person_outline_rounded,
-        ),
-        _field(
-          controller: _wakeWordsController,
-          label: '唤醒词',
-          hint: '比如：小欧小欧（留空默认小欧小欧，多个用逗号隔开）',
-          icon: Icons.record_voice_over_outlined,
-        ),
-        _field(
-          controller: _deviceModelController,
-          label: '设备型号（选填）',
-          hint: '自动识别不对时填，如：小米 14 / Galaxy S20 Ultra，方便快速适配',
-          icon: Icons.phone_android_outlined,
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          visualDensity: VisualDensity.compact,
-          title: const Text('语音唤醒', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-          subtitle: const Text(
-            '打开后，在应用内点麦克风说话时，句首的唤醒词会被识别并去掉；'
-            '只说唤醒词会继续聆听等你说指令。',
-          ),
-          value: _wakeEnabled,
-          onChanged: _loaded
-              ? (value) {
-                  setState(() => _wakeEnabled = value);
-                  unawaited(_save());
-                }
-              : null,
-        ),
-        _featureCenterRow(
-          title: '后台常驻唤醒（实验）',
-          subtitle:
-              '默认关。打开后会有常驻通知和麦克风指示，息屏也能听唤醒词；'
-              '唤醒小模型已内置，息屏说唤醒词即可唤起；改唤醒词保存后把上面开关关开一次生效。'
-              '还需在电池设置里把本应用设为不受限制，并加入永不休眠应用（部分机型）；'
-              '重启或覆盖安装后需打开一次应用恢复。耗电取决于模型与环境音。',
-          select: (identity) => identity.backgroundWakeEnabled,
-          update: (identity, value) =>
-              identity.copyWith(backgroundWakeEnabled: value),
-          onToggled: (value) =>
-              _channel(value ? 'startBackgroundWake' : 'stopBackgroundWake'),
-        ),
-
-        _sectionHeader('语音与悬浮'),
-        _featureCenterRow(
-          title: '自动朗读回答',
-          subtitle:
-              '打开后，每条新回答都会自动朗读（语音问的和打字问的都算）；'
-              '关掉则只显示文字，想听时点回答旁的朗读按钮。朗读声音在设置 → 语音与识别里换。',
-          select: (identity) => identity.autoReadReplies,
-          update: (identity, value) =>
-              identity.copyWith(autoReadReplies: value),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(
-            children: <Widget>[
-              const Text('唤醒灵敏度'),
-              const SizedBox(width: 12),
-              SegmentedButton<int>(
-                segments: const <ButtonSegment<int>>[
-                  ButtonSegment<int>(value: 0, label: Text('灵敏')),
-                  ButtonSegment<int>(value: 1, label: Text('均衡')),
-                  ButtonSegment<int>(value: 2, label: Text('防误触')),
-                ],
-                selected: <int>{_wakeSensitivity},
-                onSelectionChanged: _loaded
-                    ? (selection) {
-                        setState(() => _wakeSensitivity = selection.first);
-                        unawaited(_save());
-                      }
-                    : null,
-              ),
-            ],
-          ),
-        ),
-        _featureCenterRow(
-          title: '悬浮小光点',
-          subtitle:
-              '常驻小光点（无字）：App在前台时隐藏，切出去自动出现；点开是小窗（说话/全屏/缩回）。'
-              '需要悬浮窗权限，电池设为不受限制。默认开。',
-          select: (identity) => identity.floatingDotEnabled,
-          update: (identity, value) =>
-              identity.copyWith(floatingDotEnabled: value),
-          onToggled: (value) async {
-            await _toggleDot(value);
-          },
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Wrap(
-            spacing: 8,
-            children: <Widget>[
-              TextButton.icon(
-                onPressed: _loaded
-                    ? () => unawaited(
-                          _assistantChannel
-                              .invokeMethod<bool>('openBatterySettings')
-                              .catchError((Object _) => false),
-                        )
-                    : null,
-                icon: const Icon(Icons.battery_saver_outlined),
-                label: const Text('电池不受限制设置'),
-              ),
-              TextButton.icon(
-                onPressed: _loaded
-                    ? () => unawaited(
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) =>
-                                  const SamsungBatteryGuidePage(),
-                            ),
-                          ),
-                        )
-                    : null,
-                icon: const Icon(Icons.phone_android_outlined),
-                label: const Text('白名单引导'),
-              ),
-              TextButton.icon(
-                onPressed: _loaded
-                    ? () async {
-                        await _save();
-                        await _assistantChannel
-                            .invokeMethod<bool>('startBackgroundWake')
-                            .catchError((Object _) => false);
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('已启动唤醒聆听，息屏说唤醒词试试；失败看通知或复制日志'),
-                          ),
-                        );
-                      }
-                    : null,
-                icon: const Icon(Icons.mic_outlined),
-                label: const Text('测试唤醒'),
-              ),
-              TextButton.icon(
-                onPressed: _loaded
-                    ? () async {
-                        final log = await _assistantChannel
-                            .invokeMethod<String>('getWakeDiagnostics')
-                            .catchError((Object _) => '读取日志失败');
-                        await Clipboard.setData(
-                          ClipboardData(text: log ?? '暂无唤醒日志'),
-                        );
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('唤醒日志已复制，可粘贴反馈')),
-                        );
-                      }
-                    : null,
-                icon: const Icon(Icons.copy_outlined),
-                label: const Text('复制唤醒日志'),
-              ),
-            ],
-          ),
-        ),
-        _featureCenterRow(
-          title: '虚拟形象',
-          subtitle:
-              '开：聊天里显示双头像和悬浮虚拟形象，点 AI 头像开始/结束语音。'
-              '关：全部隐藏，只看文字。每个人需求不一样，按自己喜好开关。',
-          select: (identity) => identity.showAvatars,
-          update: (identity, value) =>
-              identity.copyWith(showAvatars: value),
-        ),
-        // Detail stays editable even while the switch is off, so the
-        // look can be prepared before turning it on above.
-        _avatarPicker(
-          label: 'AI 头像 / 虚拟形象',
-          style: _aiAvatarStyle,
-          imagePath: _aiAvatarImagePath,
-          allowCustomImage: true,
-          onStyleChanged: (value) => setState(() => _aiAvatarStyle = value),
-        ),
-        _avatarPicker(
-          label: '我的头像底色（没设图片时）',
-          style: _userAvatarStyle,
-          imagePath: '',
-          allowCustomImage: false,
-          onStyleChanged: (value) => setState(() => _userAvatarStyle = value),
-        ),
-        const Padding(
-          padding: EdgeInsets.only(bottom: 8),
-          child: Text(
-            '我的头像图片只在设置 → 个人资料里换，这里只选没图片时的底色。',
-            style: TextStyle(fontSize: 12.5),
-          ),
-        ),
-        _featureCenterRow(
-          title: '操作悬浮小窗',
-          subtitle:
-              '它操作其他应用时自动缩成半透明小窗，你能看着它操作；小窗上有停止按钮，点小窗回对话，操作结束自动回来。'
-              '需要悬浮窗权限，电池设为不受限制，否则小窗可能被杀；没权限时只在应用内显示状态。',
-          select: (identity) => identity.floatingWindowEnabled,
-          update: (identity, value) =>
-              identity.copyWith(floatingWindowEnabled: value),
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _loaded
-                ? () => unawaited(
-                      _assistantChannel
-                          .invokeMethod<bool>('openOverlaySettings')
-                          .catchError((Object _) => false),
-                    )
-                : null,
-            icon: const Icon(Icons.picture_in_picture_alt_outlined),
-            label: const Text('悬浮窗权限设置'),
-          ),
-        ),
-        const SizedBox(height: 4),
-        FilledButton.icon(
-          onPressed: _loaded ? () => unawaited(_save()) : null,
-          style: FilledButton.styleFrom(backgroundColor: _accentBlue),
-          icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
-          label: Text(_savedFlash ? '已保存' : '保存'),
-        ),
-        _sectionHeader('配置备份与热更新'),
-        const AperioHotConfigPanel(),
-        const SizedBox(height: 12),
-        const UiNodeProbeCard(),
-      ],
+      children: children,
     );
   }
 }

@@ -10,15 +10,25 @@ import 'AppAccessStore.dart';
 /// assistant may open/operate. Installed apps come from the native
 /// `app.operit/app_access` channel (PackageManager); choices persist via
 /// [AppAccessStore] and are injected into the system prompt by the core.
+/// Which slice of the card to render; the 助手与手机操控 page split
+/// into subpages (v2.3.46) with 应用接入 and 直达方式 as separate
+/// entries. [all] keeps the old combined card.
+enum AppAccessSection { all, apps, direct }
+
 class AppAccessSettingsCard extends StatefulWidget {
-  const AppAccessSettingsCard({super.key});
+  const AppAccessSettingsCard({
+    super.key,
+    this.section = AppAccessSection.all,
+  });
+
+  final AppAccessSection section;
 
   @override
   State<AppAccessSettingsCard> createState() => _AppAccessSettingsCardState();
 }
 
 class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
-  static const _tealBlue = Color(0xFF0E9BB5);
+  static const _tealBlue = Color(0xFF5E9CC4); // 固定浅蓝水彩主题色
   static const _channel = MethodChannel('app.operit/app_access');
 
   /// Packages preselected by the 仅常用 quick action, when installed.
@@ -208,14 +218,12 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
       );
     }
     final visible = _visibleApps;
+    final showApps = widget.section != AppAccessSection.direct;
+    final showDirect = widget.section != AppAccessSection.apps;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          '自由选择助手可以打开、操作你手机上的哪些应用。关掉的应用它不会去碰，'
-          '比如银行、支付类建议关掉。选择保存在本机，改完立刻生效。',
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
+        if (showApps) ...<Widget>[
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           dense: true,
@@ -223,8 +231,8 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
           title: const Text('仅允许已选应用'),
           subtitle: Text(
             _config.restrictToSelected
-                ? '已开启：只有下面勾选的应用能被打开操作，其他一律拒绝。'
-                : '未开启：除你手动关掉的应用外，其他都能用。选好应用后直接打开这个开关。',
+                ? '只有勾选的应用能被操作'
+                : '除手动关掉的外都能用；选好后打开',
           ),
           value: _config.restrictToSelected,
           onChanged: (value) {
@@ -261,15 +269,16 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        const Text(
-          '直达方式（优先深链直达，没有再用 Shizuku 读界面点击）',
-          style: TextStyle(fontWeight: FontWeight.w600),
-        ),
-        Text(
-          '预置常见应用的直达链接，可逐个开关；关掉后该应用只走界面操作。',
-          style: TextStyle(color: scheme.onSurfaceVariant),
-        ),
+        ],
+        if (showDirect) ...<Widget>[
+        if (showApps)
+          const Padding(
+            padding: EdgeInsets.only(top: 8, bottom: 4),
+            child: Text(
+              '直达方式（深链优先）',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         for (final route in directAccessPresets)
           if (_apps.any((app) => app.packageName == route.packageName))
             SwitchListTile(
@@ -293,6 +302,8 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
                 );
               },
             ),
+        ],
+        if (showApps) ...<Widget>[
         const SizedBox(height: 8),
         TextField(
           controller: _searchController,
@@ -356,6 +367,7 @@ class _AppAccessSettingsCardState extends State<AppAccessSettingsCard> {
               },
             ),
           ),
+        ],
       ],
     );
   }

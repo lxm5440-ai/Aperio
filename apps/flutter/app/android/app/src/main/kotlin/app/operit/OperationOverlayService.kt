@@ -306,7 +306,7 @@ class OperationOverlayService : Service() {
             setPadding(dpPx(16), dpPx(10), dpPx(16), dpPx(10))
             background = GradientDrawable().apply {
                 cornerRadius = dpPx(24).toFloat()
-                setColor(0xD9333333.toInt())
+                setColor(0xD922384A.toInt())
             }
         }
         val params = WindowManager.LayoutParams(
@@ -396,6 +396,7 @@ class OperationOverlayService : Service() {
         )
         val notification: Notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setColor(WATERCOLOR_PRIMARY)
             .setContentTitle("小欧正在操作")
             .setContentText(status)
             .setContentIntent(openIntent)
@@ -412,12 +413,14 @@ class OperationOverlayService : Service() {
         }
     }
 
-    /** Bixby-style flowing glass: near-opaque warm gradient so text
-     * stays readable over any wallpaper, white rim light on top. */
+    /** Bixby-style flowing glass: near-opaque light-blue watercolor
+     * gradient (same palette as the in-app OperitTheme light scheme:
+     * surface #F2F8FC / container #DCEEF8 / #CBE4F2) so text stays
+     * readable over any wallpaper, white rim light on top. */
     private fun glassBackground(dp: (Int) -> Int): GradientDrawable =
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xF7FFF8EC.toInt(), 0xF2FFE7CC.toInt(), 0xEEF6E8D4.toInt()),
+            intArrayOf(0xF7F2F8FC.toInt(), 0xF2DCEEF8.toInt(), 0xEECBE4F2.toInt()),
         ).apply {
             cornerRadius = dp(32).toFloat()
             setStroke(dp(1), 0xE6FFFFFF.toInt())
@@ -427,7 +430,7 @@ class OperationOverlayService : Service() {
     private fun innerCard(dp: (Int) -> Int): GradientDrawable =
         GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xF2FFFFFF.toInt(), 0xE6FFF3E2.toInt()),
+            intArrayOf(0xF2FFFFFF.toInt(), 0xE6E4F1F9.toInt()),
         ).apply {
             cornerRadius = dp(22).toFloat()
             setStroke(dp(1), 0x99FFFFFF.toInt())
@@ -445,9 +448,9 @@ class OperationOverlayService : Service() {
                 gradientType = GradientDrawable.RADIAL_GRADIENT
                 colors = intArrayOf(
                     0xFFFFFFFF.toInt(),
-                    0xFF9ADBE8.toInt(),
-                    0xFF3E7CB1.toInt(),
-                    0xFF7C5CBF.toInt(),
+                    WATERCOLOR_HIGHLIGHT,
+                    WATERCOLOR_PRIMARY,
+                    WATERCOLOR_EDGE,
                 )
                 gradientRadius = dp(29).toFloat()
             }
@@ -514,13 +517,13 @@ class OperationOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(24).toFloat()
-                // Translucent teal: the operated app stays visible around
+                // Deep watercolor blue: the operated app stays visible around
                 // and partly through the pill.
-                setColor(0xCC8A5A3B.toInt())
+                setColor(0xD92E5A7A.toInt())
             }
             alpha = 0.92f
             if (mode == MODE_DOT) {
-                // Vivid teardrop dot: blue-violet core, white ring, one
+                // Vivid teardrop dot: watercolor-blue core, white ring, one
                 // pinched corner so it reads as a marker, not a smudge,
                 // on any wallpaper. No text; 44dp touch area.
                 background = null
@@ -539,9 +542,9 @@ class OperationOverlayService : Service() {
                         gradientType = GradientDrawable.RADIAL_GRADIENT
                         colors = intArrayOf(
                             0xFFFFFFFF.toInt(),
-                            0xFF38BDF8.toInt(),
-                            0xFF6366F1.toInt(),
-                            0xFF7C3AED.toInt(),
+                            WATERCOLOR_SECONDARY,
+                            WATERCOLOR_PRIMARY,
+                            WATERCOLOR_EDGE,
                         )
                         gradientRadius = dp(24).toFloat()
                         setStroke(dp(2), 0xFFFFFFFF.toInt())
@@ -573,7 +576,7 @@ class OperationOverlayService : Service() {
                         }
                         background = GradientDrawable().apply {
                             cornerRadius = dp(2).toFloat()
-                            setColor(0xFFE8875A.toInt())
+                            setColor(WATERCOLOR_PRIMARY)
                         }
                         tag = i
                     }
@@ -585,7 +588,7 @@ class OperationOverlayService : Service() {
                     bars.forEach { addView(it) }
                     addView(TextView(this@OperationOverlayService).apply {
                         text = "Aperio 语音"
-                        setTextColor(0xFF7C4A21.toInt())
+                        setTextColor(0xFF2E5A7A.toInt())
                         textSize = 14f
                         typeface = android.graphics.Typeface.DEFAULT_BOLD
                         setPadding(dp(6), 0, 0, 0)
@@ -593,7 +596,7 @@ class OperationOverlayService : Service() {
                 })
                 status.apply {
                     text = lastStatus
-                    setTextColor(0xFF3A2A1C.toInt())
+                    setTextColor(0xFF22384A.toInt())
                     textSize = 16f
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -616,7 +619,7 @@ class OperationOverlayService : Service() {
                         Button(this@OperationOverlayService).apply {
                             text = label
                             textSize = 13f
-                            setTextColor(0xFF0E7C8C.toInt())
+                            setTextColor(0xFF2E6E9E.toInt())
                             setBackgroundColor(Color.TRANSPARENT)
                             minWidth = 0
                             minimumWidth = 0
@@ -677,7 +680,7 @@ class OperationOverlayService : Service() {
                 setPadding(dp(18), dp(14), dp(18), dp(14))
                 addView(TextView(this@OperationOverlayService).apply {
                     text = "Aperio 小窗"
-                    setTextColor(0xFF7C4A21.toInt())
+                    setTextColor(0xFF2E5A7A.toInt())
                     textSize = 14f
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
                 })
@@ -685,7 +688,7 @@ class OperationOverlayService : Service() {
                 // mini-window so leaving Aperio does not lose context.
                 val historyText = TextView(this@OperationOverlayService).apply {
                     text = historyText(this@OperationOverlayService)
-                    setTextColor(0xFF5A4230.toInt())
+                    setTextColor(0xFF46657C.toInt())
                     textSize = 13f
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                 }
@@ -702,7 +705,7 @@ class OperationOverlayService : Service() {
                 historyBox.post { historyBox.fullScroll(View.FOCUS_DOWN) }
                 status.apply {
                     text = lastStatus
-                    setTextColor(0xFF3A2A1C.toInt())
+                    setTextColor(0xFF22384A.toInt())
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -717,8 +720,8 @@ class OperationOverlayService : Service() {
                 addView(status)
                 val input = EditText(this@OperationOverlayService).apply {
                     hint = "打字发给小欧…"
-                    setTextColor(0xFF3A2A1C.toInt())
-                    setHintTextColor(0xFF9A7B5F.toInt())
+                    setTextColor(0xFF22384A.toInt())
+                    setHintTextColor(0xFF6E93AC.toInt())
                     textSize = 15f
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -729,7 +732,7 @@ class OperationOverlayService : Service() {
                     background = GradientDrawable().apply {
                         cornerRadius = dp(24).toFloat()
                         setColor(0xF2FFFFFF.toInt())
-                        setStroke(dp(1), 0x99FFFFFF.toInt())
+                        setStroke(dp(1), 0x99BCD6E8.toInt())
                     }
                     setPadding(dp(16), dp(12), dp(16), dp(12))
                 }
@@ -774,7 +777,7 @@ class OperationOverlayService : Service() {
                     fun panelButton(label: String, action: () -> Unit) = Button(this@OperationOverlayService).apply {
                         text = label
                         textSize = 13f
-                        setTextColor(0xFF0E7C8C.toInt())
+                        setTextColor(0xFF2E6E9E.toInt())
                         setBackgroundColor(Color.TRANSPARENT)
                         minWidth = 0
                         minimumWidth = 0
@@ -798,6 +801,11 @@ class OperationOverlayService : Service() {
                         status.text = "已停止"
                         lastStatus = "已停止"
                     })
+                    addView(panelButton("接管") {
+                        MainActivity.currentActivity()?.requestOverlayTakeover()
+                        status.text = "已接管，自动执行已暂停"
+                        lastStatus = "已接管，自动执行已暂停"
+                    })
                     addView(panelButton("全屏") {
                         bringChatToFront()
                         hide(this@OperationOverlayService, bringFront = false)
@@ -816,16 +824,23 @@ class OperationOverlayService : Service() {
             } else {
                 addView(status)
                 addView(pillButton("停止") {
+                    // 真停: native automation halts immediately and Dart
+                    // cancels the turn. Stay in the target app and show
+                    // 已停止 instead of yanking the user back to chat.
                     MainActivity.currentActivity()?.requestOverlayStop()
-                    bringChatToFront()
-                    hide(this@OperationOverlayService, bringFront = false)
+                    taskActive = false
+                    status.text = "已停止"
+                    lastStatus = "已停止"
                 })
                 addView(pillButton("接管") {
-                    // Take over in chat: virtual-screen task keeps
-                    // running, user watches/steers from Aperio.
-                    // Pill hides so it does not cover the chat.
-                    bringChatToFront()
-                    hide(this@OperationOverlayService, bringFront = false)
+                    // 真接管: pause automatic execution at once; the
+                    // user operates this app themselves and the model
+                    // must not fight for control. Only a fresh user
+                    // message resumes. Stay here, do not jump to chat.
+                    MainActivity.currentActivity()?.requestOverlayTakeover()
+                    taskActive = false
+                    status.text = "已接管，自动执行已暂停"
+                    lastStatus = "已接管，自动执行已暂停"
                 })
                 addView(pillButton("回对话") {
                     bringChatToFront()
@@ -1093,6 +1108,13 @@ class OperationOverlayService : Service() {
         private const val TAG = "OperitOverlay"
         private const val CHANNEL_ID = "operit_operation_overlay"
         private const val NOTIFICATION_ID = 4201
+        // 【固定主题 · 浅蓝水彩】与 app 主题一致，以后不变（见
+        // OperitTheme.dart _brandSeedColor）：光点/小窗/通知只用这套，
+        // 不用旧暖色/蓝紫。改色时 Dart 与这里一起改。
+        private val WATERCOLOR_PRIMARY = 0xFF5E9CC4.toInt()
+        private val WATERCOLOR_SECONDARY = 0xFF9CC8E4.toInt()
+        private val WATERCOLOR_EDGE = 0xFF4C8BB5.toInt()
+        private val WATERCOLOR_HIGHLIGHT = 0xFFB9D9EE.toInt()
         private const val ACTION_SHOW = "app.operit.OVERLAY_SHOW"
         private const val ACTION_HIDE = "app.operit.OVERLAY_HIDE"
         private const val ACTION_HIDE_DOT = "app.operit.OVERLAY_HIDE_DOT"

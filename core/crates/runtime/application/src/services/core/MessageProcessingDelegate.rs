@@ -340,6 +340,12 @@ pub struct ChatRuntime {
     receipt: Option<Arc<Mutex<ChatTurnReceiptState>>>,
     pub executionLease: Option<ChatExecutionLease>,
     pub isCancelling: bool,
+    /// Task-level user stop latch: set by every user-facing stop, even
+    /// between physical segments. Continuation segments must not clear
+    /// it; only a fresh user turn does. Without this, a stop landing
+    /// between segments (or racing a continuation start) was silently
+    /// wiped by beginChatTurn and the model kept calling tools.
+    pub userStopLatched: bool,
     pub activeStreamingAiMessage: Option<ChatMessage>,
     pub tokenUsage: TurnTokenUsage,
     pub sendJob: Option<String>,
@@ -365,6 +371,7 @@ impl ChatRuntime {
             receipt: None,
             executionLease: None,
             isCancelling: false,
+            userStopLatched: false,
             activeStreamingAiMessage: None,
             tokenUsage: TurnTokenUsage::default(),
             sendJob: None,
@@ -393,6 +400,16 @@ impl ChatRuntime {
         if expectedTurnId.is_some_and(|expected| self.activeTurnId != expected) {
             return Err("Work generation is no longer active".to_string());
         }
+        if expectedTurnId.is_none() {
+            // User stop is task-level and persistent across segments:
+            // record it even when no segment is processing right now,
+            // so a queued continuation cannot resurrect the task.
+            self.userStopLatched = true;
+            self.cancellationToken.cancel();
+            if let Some(inbox) = &self.guidanceInbox {
+                inbox.closeAndClear();
+            }
+        }
         if !isProcessing || self.isCancelling {
             if expectedTurnId.is_some() { return Err("Work execution is no longer running".to_string()); }
             return Ok(None);
@@ -405,6 +422,22 @@ impl ChatRuntime {
         }
         self.activeTurnId = self.activeTurnId.checked_add(1).expect("chat turn id must not overflow");
         Ok(Some((cancelledTurnId, self.activeTurnId)))
+    }
+}
+
+impl ChatRuntime {
+    /// Applies the stop latch at a segment boundary. A continuation of a
+    /// user-stopped task stays cancelled; only a fresh user turn clears
+    /// the latch and gets a fresh cancellation token.
+    pub(crate) fn beginTurnCancellation(&mut self, isContinuation: bool) {
+        if isContinuation && self.userStopLatched {
+            self.isCancelling = true;
+            self.cancellationToken.cancel();
+        } else {
+            self.userStopLatched = false;
+            self.isCancelling = false;
+            self.cancellationToken = MessageCancellationToken::default();
+        }
     }
 }
 
@@ -787,8 +820,8 @@ impl MessageProcessingDelegate {
         attachments: Vec<AttachmentInfo>,
         provisional_title: String,
     ) {
-        let titleErrors = self.toastEventFlow.clone();
-        let retryErrors = titleErrors.clone();
+        // 标题生成是后台锦上添花：密钥失效（401）等任何失败都静默，
+        // 只记日志，不弹 toast 打扰用户（保留临时标题即可）。
         defaultHostRuntimeTaskSchedulerHost()
             .scheduleHostRuntimeAsyncTask(
                 "conversation-title-generation",
@@ -803,7 +836,12 @@ impl MessageProcessingDelegate {
                                     .map(|attachment| attachment.fileName)
                                     .collect(),
                                 Arc::new(move |error| {
-                                    retryErrors.set_value(Some(format!("会话标题生成：{error}")));
+                                    AppLogger::w(
+                                        "MessageProcessingDelegate",
+                                        &format!(
+                                            "conversation title generation retry: {error}"
+                                        ),
+                                    );
                                 }),
                             )
                             .await
@@ -826,7 +864,6 @@ impl MessageProcessingDelegate {
                                     "MessageProcessingDelegate",
                                     &format!("conversation title generation failed: {error}"),
                                 );
-                                titleErrors.set_value(Some(format!("会话标题生成失败：{error}")));
                             }
                         }
                     })
@@ -967,8 +1004,7 @@ impl MessageProcessingDelegate {
                 .activeTurnId
                 .checked_add(1)
                 .expect("chat turn id must not overflow");
-            runtime.isCancelling = false;
-            runtime.cancellationToken = MessageCancellationToken::default();
+            runtime.beginTurnCancellation(turnOptions.continuation.is_some());
             runtime.executionLease = Some(executionLease);
             runtime.currentTurnOptions = turnOptions;
             runtime.requestSentAt = messageTimingNow().startedAtMs as i64;
@@ -1067,7 +1103,7 @@ impl MessageProcessingDelegate {
     #[allow(non_snake_case)]
     pub(crate) fn isCurrentChatTurn(&self, chatId: &str, turnId: u64) -> bool {
         self.withExistingRuntime(Some(chatId.to_string()), |runtime| {
-            runtime.activeTurnId == turnId && !runtime.isCancelling
+            runtime.activeTurnId == turnId && !runtime.isCancelling && !runtime.userStopLatched
         })
         .unwrap_or(false)
     }
@@ -1647,11 +1683,21 @@ impl MessageProcessingDelegate {
         settleCancellation: impl FnOnce(Result<Option<ChatMessage>, String>) -> Result<Option<ChatMessage>, String> + 'static,
     ) -> impl std::future::Future<Output = Result<Option<ChatMessage>, String>> + 'static {
         if expectedTurnId.is_none() { self.cancelSummaryTasks(Some(&chatId)); }
-        let cancellation = self.withExistingRuntime(Some(chatId.clone()), |runtime| {
-            runtime.reserveCancellation(expectedTurnId, self.isChatProcessing(&chatId)).map(|reservation|
-                reservation.map(|(cancelled, cancelling)| (cancelled, cancelling,
-                    runtime.responseStream.clone(), runtime.enhancedAiService.take(), runtime.workspaceToolHook.take())))
-        });
+        // A user stop must latch even if the runtime entry does not
+        // exist yet (stop pressed before the turn registered).
+        let cancellation = if expectedTurnId.is_none() {
+            Some(self.withRuntime(Some(chatId.clone()), |runtime| {
+                runtime.reserveCancellation(expectedTurnId, self.isChatProcessing(&chatId)).map(|reservation|
+                    reservation.map(|(cancelled, cancelling)| (cancelled, cancelling,
+                        runtime.responseStream.clone(), runtime.enhancedAiService.take(), runtime.workspaceToolHook.take())))
+            }))
+        } else {
+            self.withExistingRuntime(Some(chatId.clone()), |runtime| {
+                runtime.reserveCancellation(expectedTurnId, self.isChatProcessing(&chatId)).map(|reservation|
+                    reservation.map(|(cancelled, cancelling)| (cancelled, cancelling,
+                        runtime.responseStream.clone(), runtime.enhancedAiService.take(), runtime.workspaceToolHook.take())))
+            })
+        };
         let mut delegate = self.clone_for_core();
         async move {
             let Some(reservation) = cancellation else {
@@ -1815,7 +1861,7 @@ impl MessageProcessingDelegate {
     #[allow(non_snake_case)]
     pub fn steerMessage(&self, chatId: String, messageText: String) -> Result<(), String> {
         self.withExistingRuntime(Some(chatId.clone()), |runtime| {
-            if !self.isChatLoading(chatId.clone()) || runtime.isCancelling {
+            if !self.isChatLoading(chatId.clone()) || runtime.isCancelling || runtime.userStopLatched {
                 return Err("The current chat turn is no longer running".to_string());
             }
             let inbox = runtime.guidanceInbox.as_ref().ok_or_else(|| {
@@ -2978,7 +3024,7 @@ impl MessageProcessingDelegate {
         turnId: u64,
     ) -> Option<(Arc<Mutex<ChatTurnReceiptState>>, ChatExecutionLease)> {
         self.withExistingRuntime(Some(chatId.to_string()), |runtime| {
-            if runtime.activeTurnId != turnId || runtime.isCancelling {
+            if runtime.activeTurnId != turnId || runtime.isCancelling || runtime.userStopLatched {
                 return None;
             }
             Some((
@@ -3253,7 +3299,8 @@ fn aiMessageNotificationPreview(parts: &[MessagePart]) -> String {
 mod tests {
     use super::{
         aiMessageNotificationPreview, collectToolPkgChatRuntimeStatistics, ChatExecutionState,
-        ChatSummaryTask, ChatSummaryTasks, ChatTurnReceiptState, MessageProcessingCallbacks,
+        ChatRuntime, ChatSummaryTask, ChatSummaryTasks, ChatTurnReceiptState,
+        MessageProcessingCallbacks,
     };
     use futures_util::future::{ready, AbortHandle};
     use futures_util::FutureExt;
@@ -3294,6 +3341,29 @@ mod tests {
         };
         assert!(summary.isProcessing());
         assert!(!summary.isLoading);
+    }
+
+    /// A user stop between segments latches: continuations stay cancelled
+    /// across rounds, and only a fresh user turn clears the latch.
+    #[test]
+    fn user_stop_latch_survives_continuations_until_fresh_user_turn() {
+        let mut runtime = ChatRuntime::new();
+        // Stop pressed while no segment is processing (between segments).
+        assert!(runtime.reserveCancellation(None, false).unwrap().is_none());
+        assert!(runtime.userStopLatched);
+        assert!(runtime.cancellationToken.isCancelled());
+        // A queued guidance/token-limit continuation must not resurrect it.
+        runtime.beginTurnCancellation(true);
+        assert!(runtime.userStopLatched);
+        assert!(runtime.isCancelling);
+        assert!(runtime.cancellationToken.isCancelled());
+        runtime.beginTurnCancellation(true);
+        assert!(runtime.cancellationToken.isCancelled());
+        // Only a fresh user turn clears the latch with a fresh token.
+        runtime.beginTurnCancellation(false);
+        assert!(!runtime.userStopLatched);
+        assert!(!runtime.isCancelling);
+        assert!(!runtime.cancellationToken.isCancelled());
     }
 
     /// Persists the paused turn's input, output and cache usage together with its partial reply.

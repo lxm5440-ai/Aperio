@@ -25,7 +25,12 @@ class RuntimeHostInteractionDelivery {
   )
   respond;
   final RuntimeHostInteractionResponse Function(Object error) errorResponse;
-  final void Function(Object error, StackTrace stackTrace) onDispatchError;
+  final void Function(
+    Object error,
+    StackTrace stackTrace,
+    RuntimeHostInteractionRequest request,
+  )
+  onDispatchError;
   final _pending = <String, _Delivery>{};
 
   /// Includes completed operations awaiting delivery, even if Core has expired them.
@@ -55,7 +60,7 @@ class RuntimeHostInteractionDelivery {
     try {
       return await dispatch(request);
     } catch (error, stackTrace) {
-      onDispatchError(error, stackTrace);
+      onDispatchError(error, stackTrace, request);
       return errorResponse(error);
     }
   }

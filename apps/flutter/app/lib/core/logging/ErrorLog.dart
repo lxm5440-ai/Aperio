@@ -48,13 +48,20 @@ class ErrorLog {
     if (_ring.length > _ringCapacity) {
       _ring.removeRange(0, _ring.length - _ringCapacity);
     }
-    if (ClientLogger.isInitialized) {
-      ClientLogger.e(
-        clean,
-        tag: 'ErrorLog/${category.code}',
-        error: error == null ? null : sanitize('$error'),
-        stackTrace: stackTrace,
-      );
+    // Logging must never crash its caller — record() runs inside
+    // FlutterError/zone handlers, where a throw would mask the
+    // original error and can take the app down with it.
+    try {
+      if (ClientLogger.isInitialized) {
+        ClientLogger.e(
+          clean,
+          tag: 'ErrorLog/${category.code}',
+          error: error == null ? null : sanitize('$error'),
+          stackTrace: stackTrace,
+        );
+      }
+    } catch (_) {
+      // Ring buffer above still holds the entry for summaries.
     }
   }
 

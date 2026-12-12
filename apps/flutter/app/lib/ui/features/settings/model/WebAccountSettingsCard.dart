@@ -1,7 +1,6 @@
 // ignore_for_file: file_names
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:webview_all/webview_all.dart';
@@ -10,6 +9,7 @@ import '../../../../core/web_account/WebAccountChannel.dart';
 import '../../../../core/web_account/WebAccountProvider.dart';
 import '../../../../core/web_account/WebAccountStore.dart';
 import '../../../../core/web_account/WebToolCallParser.dart';
+import '../../../common/WebAccountPageDriver.dart';
 
 /// 网页端账号通道（实验）设置卡片，放在模型配置页。
 ///
@@ -125,7 +125,7 @@ class _WebAccountSettingsCardState extends State<WebAccountSettingsCard> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('启用网页账号通道（实验）'),
-              subtitle: const Text('用网页版登录态发消息做任务，不替代 API；关掉不影响现有模型配置。'),
+              subtitle: const Text('用网页登录态做任务，不替代 API'),
               value: config.enabled,
               onChanged: (value) =>
                   unawaited(_save(config.copyWith(enabled: value))),
@@ -163,11 +163,8 @@ class _WebAccountSettingsCardState extends State<WebAccountSettingsCard> {
             Text(provider.billingNote, style: theme.textTheme.bodySmall),
             const SizedBox(height: 4),
             Text(
-              '注意：这不是各家官方接口，是在内嵌网页里模拟打字发送；'
-              '网页改版可能失效，自动化也可能触发限流、验证码，严重时可能封号。'
-              '登录会话只存在本机，不上传。'
-              '用 Google 账号登录 ChatGPT/Claude 时，Google 可能拦内嵌网页，'
-              '可改用邮箱登录。',
+              '非官方接口：模拟打字发送，改版可能失效，也可能触发限流/验证码/封号。'
+              '登录只存本机。Google 登录被拦时改用邮箱。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.error,
               ),
@@ -216,7 +213,7 @@ class _WebAccountSettingsCardState extends State<WebAccountSettingsCard> {
 
 /// 内嵌登录页：用户自己登录；底部可检测状态、试发一条验证通道。
 /// 试发走完整的「强格式提示词 → 解析 → 失败重试」编排，
-/// 但回退 API 在这里只是提示（聊天主循环接线是下一步，见通道骨架说明）。
+/// 试发失败只在这里提示；对话页正式发送失败会回退 API 模型。
 class WebAccountLoginPage extends StatefulWidget {
   const WebAccountLoginPage({super.key, required this.config});
 
@@ -230,6 +227,7 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
   late final WebViewController _controller;
   bool _loading = true;
   bool _busy = false;
+  WebAccountPageDriver? _driver;
   String _statusText = '在网页里登录你的账号，登录好点下面「检测状态」。';
 
   WebAccountProvider get _provider => widget.config.provider;
@@ -271,12 +269,12 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
 
   /// 读当前网址+页面文字，判断登录过期/限流/已登录并记录状态。
   Future<WebAccountStatus> _detectAndRecord({bool quiet = false}) async {
-    final url = await _controller.currentUrl() ?? '';
-    final text = await _evalString(
-      'document.body ? document.body.innerText.slice(0, 3000) : ""',
+    final driver = WebAccountPageDriver(
+      controller: _controller,
+      provider: _provider,
     );
-    final problem = detectWebAccountProblem(url: url, pageText: text);
-    final hasInput = await _evalString(_hasInputScript()) == 'yes';
+    final problem = await driver.detectProblem();
+    final hasInput = await driver.hasInput();
     final status =
         problem ??
         (hasInput ? WebAccountStatus.signedIn : WebAccountStatus.unknown);
@@ -303,24 +301,44 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
       _busy = true;
       _statusText = '正在试发（模拟打字发送，等网页回复）…';
     });
+    final driver = WebAccountPageDriver(
+      controller: _controller,
+      provider: _provider,
+      onProgress: (message) {
+        if (mounted && _busy) {
+          setState(() => _statusText = message);
+        }
+      },
+    );
+    _driver = driver;
     final channel = WebAccountChannel(
-      transport: _sendPromptViaPage,
+      transport: driver.sendPrompt,
       executeTool: (name, arguments) async => '测试工具已执行，参数 $arguments',
       fallback: (task, notice) async =>
           '（骨架提示：正式接线后这里会回退当前 API 模型继续，$notice）',
     );
     try {
-      final result = await channel.runTask(
-        task: '这是通道测试：请调用工具 ping，参数 message 填「通道正常」，'
-            '拿到工具结果后用 reply 回复测试结论。',
-        tools: const <WebToolSpec>[
-          WebToolSpec(
-            name: 'ping',
-            description: '通道测试工具',
-            parametersHint: '{"message":"任意文字"}',
-          ),
-        ],
-      );
+      final result = await channel
+          .runTask(
+            task: '这是通道测试：请调用工具 ping，参数 message 填「通道正常」，'
+                '拿到工具结果后用 reply 回复测试结论。',
+            tools: const <WebToolSpec>[
+              WebToolSpec(
+                name: 'ping',
+                description: '通道测试工具',
+                parametersHint: '{"message":"任意文字"}',
+              ),
+            ],
+          )
+          // 试发总超时：多轮发送每轮都有界，这里再兜一层，
+          // 绝不无限卡在「试发中」。
+          .timeout(
+            const Duration(minutes: 5),
+            onTimeout: () => throw const WebAccountException(
+              '试发超时（5 分钟还没完成），网页可能卡住了，请刷新页面后重试。',
+              status: WebAccountStatus.pageChanged,
+            ),
+          );
       await WebAccountStore.recordStatus(
         _provider.id,
         WebAccountStatus.signedIn,
@@ -334,7 +352,9 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
         });
       }
     } on WebAccountException catch (error) {
-      await WebAccountStore.recordStatus(_provider.id, error.status);
+      if (error.status != WebAccountStatus.unknown) {
+        await WebAccountStore.recordStatus(_provider.id, error.status);
+      }
       if (mounted) {
         setState(() {
           _statusText = error.needsRelogin
@@ -347,187 +367,10 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
         setState(() => _statusText = '试发失败：$error');
       }
     } finally {
+      _driver = null;
       if (mounted) {
         setState(() => _busy = false);
       }
-    }
-  }
-
-  /// 传输层：在网页输入框填提示词、点发送、轮询等回复稳定。
-  Future<String> _sendPromptViaPage(String prompt) async {
-    final before = await _lastReplyText();
-    final sent = await _evalString(_fillAndSendScript(prompt));
-    if (sent == 'no-input') {
-      final status = await _detectAndRecord(quiet: true);
-      throw WebAccountException(
-        status == WebAccountStatus.sessionExpired
-            ? '登录已过期，找不到聊天输入框，请重新登录。'
-            : '找不到聊天输入框，网页可能改版或还没进聊天页，通道暂时失效。',
-        status: status == WebAccountStatus.sessionExpired
-            ? status
-            : WebAccountStatus.pageChanged,
-        needsRelogin: status == WebAccountStatus.sessionExpired,
-      );
-    }
-    if (sent != 'ok') {
-      throw WebAccountException(
-        '发送失败（$sent），请在网页里手动确认状态后重试。',
-        status: WebAccountStatus.pageChanged,
-      );
-    }
-    // 轮询回复：文本变化后连续两次相同视为生成完成。
-    String? lastSeen;
-    var stableCount = 0;
-    for (var i = 0; i < 80; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 1500));
-      final url = await _controller.currentUrl() ?? '';
-      final pageText = await _evalString(
-        'document.body ? document.body.innerText.slice(0, 3000) : ""',
-      );
-      final problem = detectWebAccountProblem(url: url, pageText: pageText);
-      if (problem == WebAccountStatus.sessionExpired) {
-        throw const WebAccountException(
-          '登录已过期，请重新登录后再试。',
-          status: WebAccountStatus.sessionExpired,
-          needsRelogin: true,
-        );
-      }
-      if (problem == WebAccountStatus.rateLimited) {
-        throw const WebAccountException(
-          '被限流了（发太快或额度用完），请稍后再试，或换回 API 模型。',
-          status: WebAccountStatus.rateLimited,
-        );
-      }
-      final reply = await _lastReplyText();
-      if (reply.isEmpty || reply == before) {
-        continue;
-      }
-      if (reply == lastSeen) {
-        stableCount++;
-        if (stableCount >= 2) {
-          return reply;
-        }
-      } else {
-        lastSeen = reply;
-        stableCount = 0;
-      }
-    }
-    throw const WebAccountException(
-      '等回复超时（约 2 分钟），网页可能还在生成或已卡住，请手动看一眼。',
-      status: WebAccountStatus.pageChanged,
-    );
-  }
-
-  Future<String> _lastReplyText() async {
-    final selectors = _provider.replySelectors.isEmpty
-        ? const <String>[
-            '[class*="markdown"]',
-            '[class*="message"]',
-            'article',
-          ]
-        : _provider.replySelectors;
-    return _evalString('''
-(function(){
-  var selectors = ${jsonEncode(selectors)};
-  for (var s = 0; s < selectors.length; s++) {
-    var nodes = document.querySelectorAll(selectors[s]);
-    if (nodes.length > 0) {
-      return (nodes[nodes.length - 1].innerText || '').trim();
-    }
-  }
-  return '';
-})()
-''');
-  }
-
-  String _hasInputScript() {
-    return '''
-(function(){
-  var selectors = ${jsonEncode(_inputSelectors())};
-  for (var s = 0; s < selectors.length; s++) {
-    if (document.querySelector(selectors[s])) return 'yes';
-  }
-  return 'no';
-})()
-''';
-  }
-
-  List<String> _inputSelectors() => <String>[
-    ..._provider.inputSelectors,
-    'textarea',
-    'div[contenteditable="true"]',
-  ];
-
-  String _fillAndSendScript(String prompt) {
-    return '''
-(function(){
-  var selectors = ${jsonEncode(_inputSelectors())};
-  var input = null;
-  for (var s = 0; s < selectors.length && !input; s++) {
-    var nodes = document.querySelectorAll(selectors[s]);
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i].offsetParent !== null) { input = nodes[i]; break; }
-    }
-  }
-  if (!input) return 'no-input';
-  var text = ${jsonEncode(prompt)};
-  input.focus();
-  if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
-    var proto = input.tagName === 'TEXTAREA'
-      ? window.HTMLTextAreaElement.prototype
-      : window.HTMLInputElement.prototype;
-    var setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
-    setter.call(input, text);
-    input.dispatchEvent(new Event('input', {bubbles: true}));
-    input.dispatchEvent(new Event('change', {bubbles: true}));
-  } else {
-    document.execCommand('selectAll', false, null);
-    document.execCommand('insertText', false, text);
-    input.dispatchEvent(new InputEvent('input', {bubbles: true}));
-  }
-  var sendSelectors = ${jsonEncode(_provider.sendButtonSelectors)};
-  for (var b = 0; b < sendSelectors.length; b++) {
-    var btn = document.querySelector(sendSelectors[b]);
-    if (btn && !btn.disabled) { btn.click(); return 'ok'; }
-  }
-  var buttons = document.querySelectorAll('button');
-  for (var k = 0; k < buttons.length; k++) {
-    var label = (buttons[k].getAttribute('aria-label') || '') +
-      (buttons[k].title || '');
-    if (/send|发送/i.test(label) && !buttons[k].disabled) {
-      buttons[k].click();
-      return 'ok';
-    }
-  }
-  var enter = new KeyboardEvent('keydown', {
-    key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true
-  });
-  input.dispatchEvent(enter);
-  return 'ok';
-})()
-''';
-  }
-
-  /// 执行 JS 并把结果统一成字符串（各平台返回值形态不一）。
-  Future<String> _evalString(String script) async {
-    try {
-      final result = await _controller.runJavaScriptReturningResult(script);
-      if (result is String) {
-        if (result.length >= 2 && result.startsWith('"')) {
-          try {
-            final decoded = jsonDecode(result);
-            if (decoded is String) {
-              return decoded;
-            }
-          } on FormatException {
-            return result;
-          }
-        }
-        return result;
-      }
-      return result?.toString() ?? '';
-    } catch (_) {
-      return '';
     }
   }
 
@@ -570,6 +413,13 @@ class _WebAccountLoginPageState extends State<WebAccountLoginPage> {
                         onPressed: _busy ? null : () => unawaited(_testSend()),
                         child: Text(_busy ? '试发中…' : '试发一条测试'),
                       ),
+                      if (_busy) ...<Widget>[
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: () => _driver?.cancel(),
+                          child: const Text('取消试发'),
+                        ),
+                      ],
                     ],
                   ),
                 ],

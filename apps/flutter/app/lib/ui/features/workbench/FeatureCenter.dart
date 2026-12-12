@@ -35,8 +35,9 @@ class FeatureCenter extends StatefulWidget {
 
 class _FeatureCenterState extends State<FeatureCenter> {
   static const _assistantChannel = MethodChannel('app.operit/assistant');
-  static const _teal = Color(0xFF0E9BB5);
-  static const _warm = Color(0xFFC2410C);
+  // 固定浅蓝水彩主题色（见 OperitTheme.dart），状态字也用深蓝不用旧暖橙。
+  static const _accent = Color(0xFF5E9CC4);
+  static const _status = Color(0xFF2E5A7A);
 
   @override
   void initState() {
@@ -186,7 +187,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
           _row(
           context,
           icon: Icons.face_outlined,
-          title: '虚拟形象 / 双头像',
+          title: '聊天双头像',
           subtitle: identity.aiAvatarImagePath.isNotEmpty
               ? '已用自定义图片，点进去换'
               : '预设「${assistantAvatarPresetNames[identity.aiAvatarStyle.clamp(0, assistantAvatarPresetNames.length - 1)]}」，点进去换',
@@ -325,10 +326,10 @@ class _FeatureCenterState extends State<FeatureCenter> {
               width: 36,
               height: 36,
               decoration: BoxDecoration(
-                color: _teal.withValues(alpha: isDark ? 0.3 : 0.13),
+                color: _accent.withValues(alpha: isDark ? 0.3 : 0.13),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: _teal, size: 20),
+              child: Icon(icon, color: _accent, size: 20),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -363,7 +364,7 @@ class _FeatureCenterState extends State<FeatureCenter> {
                 Text(
                   status,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: _warm,
+                    color: _status,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

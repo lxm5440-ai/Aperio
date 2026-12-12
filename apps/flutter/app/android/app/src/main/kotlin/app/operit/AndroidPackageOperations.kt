@@ -26,7 +26,13 @@ internal class AndroidPackageOperations(
     private val uninstaller = AndroidAppUninstaller(context)
 
     /** Executes one package operation and returns its verified outcome. */
-    fun execute(operation: String, params: JSONObject): JSONObject = when (operation) {
+    fun execute(operation: String, params: JSONObject): JSONObject {
+        // Mutating package actions obey the same task halt latch as UI
+        // automation (user stop / takeover / completed).
+        if (operation in setOf("install_app", "uninstall_app", "start_app", "stop_app")) {
+            AndroidUiServer.checkAutomationNotHalted()
+        }
+        return when (operation) {
         "application_update_base" -> updateBase()
         "install_app" -> install(params.getString("path"))
         "uninstall_app" -> uninstall(packageName(params))
@@ -35,6 +41,7 @@ internal class AndroidPackageOperations(
         "stop_app" -> stop(packageName(params))
         "get_app_usage_time" -> usage(params)
         else -> throw IllegalArgumentException("Unsupported Android package operation: $operation")
+        }
     }
 
     /** Exposes only a monolithic APK; split installations require their complete package set. */

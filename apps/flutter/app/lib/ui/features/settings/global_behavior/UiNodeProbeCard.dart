@@ -155,18 +155,11 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
               builder: (context, identity, _) => Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Text(
-                    identity.accessibilityEnabled
-                        ? '无障碍通道已打开：界面操作走无障碍。关掉立即回到仅 Shizuku。'
-                        : '默认仅 Shizuku 一条路：界面操作全走 Shizuku，不使用无障碍。',
-                  ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     title: const Text('无障碍通道'),
-                    subtitle: const Text(
-                      '默认关。打开后才可使用无障碍；不打开就只有 Shizuku，不会自动切换。',
-                    ),
+                    subtitle: const Text('默认关，只走 Shizuku'),
                     value: identity.accessibilityEnabled,
                     onChanged: (value) => AssistantIdentityStore.save(
                       identity.copyWith(accessibilityEnabled: value),
@@ -219,8 +212,7 @@ class _UiNodeProbeCardState extends State<UiNodeProbeCard> {
                       if (mounted) {
                         setState(() {
                           _ok = false;
-                          _message =
-                              '没找到 Shizuku 应用：请先安装 Shizuku，或用本应用内嵌 Shizuku 配对启动。';
+                          _message = '没找到 Shizuku，请先安装或内嵌配对。';
                         });
                       }
                     }

@@ -43,6 +43,7 @@ internal class AndroidUiAutomation(
 
     /** Confirms that Android exposed the launched application on the exact hosted display. */
     fun launch(component: String) = synchronized(operationLock) {
+        AndroidUiServer.checkAutomationNotHalted()
         val window = uiServer.launch(component)
         val deadline = SystemClock.uptimeMillis() + 6000
         try {
@@ -132,6 +133,30 @@ internal class AndroidUiAutomation(
 
     /** Reads the full streamed response and preserves native provider failures. */
     fun execute(request: JSONObject): JSONObject {
+        // Task-level halt (user stop / takeover / completed) gates every
+        // channel here, including the accessibility companion and the
+        // read-only fallback, so no screenshot or screen read can sneak
+        // past a stop. Only cleanup operations remain allowed.
+        val haltOperation = request.optString("operation")
+        if (haltOperation !in setOf(
+                "complete_ui_operation", "close_windows", "close_package",
+                "close_surface_video",
+            )
+        ) {
+            AndroidUiServer.checkAutomationNotHalted()
+        }
+        val result = executeChecked(request)
+        if (haltOperation == "complete_ui_operation") {
+            AndroidUiServer.haltAutomation("completed")
+            result.put(
+                "taskEnded",
+                "本次界面操作已结束。禁止再调用任何界面工具（包括截图/读屏），立即回复用户汇报结果。",
+            )
+        }
+        return result
+    }
+
+    private fun executeChecked(request: JSONObject): JSONObject {
         if (request.getString("operation") == "list_displays") {
             if (uiServer.isAuthorized() && !uiServer.accessibilityEnabled()) return uiServer.executeAutomation(request)
             val displays = JSONArray()

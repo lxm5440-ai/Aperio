@@ -15,6 +15,7 @@ import 'WebAccountProvider.dart';
 class WebAccountConfig {
   const WebAccountConfig({
     this.enabled = false,
+    this.chatSelected = false,
     this.providerId = 'deepseek',
     this.customUrl = '',
     this.statuses = const <String, WebAccountStatus>{},
@@ -23,6 +24,9 @@ class WebAccountConfig {
 
   /// 是否启用网页账号通道（实验，默认关，不替代 API）。
   final bool enabled;
+
+  /// 对话页模型选择里当前选中的是不是网页账号（选 API 模型时清掉）。
+  final bool chatSelected;
 
   final String providerId;
   final String customUrl;
@@ -40,6 +44,7 @@ class WebAccountConfig {
 
   WebAccountConfig copyWith({
     bool? enabled,
+    bool? chatSelected,
     String? providerId,
     String? customUrl,
     Map<String, WebAccountStatus>? statuses,
@@ -47,6 +52,7 @@ class WebAccountConfig {
   }) {
     return WebAccountConfig(
       enabled: enabled ?? this.enabled,
+      chatSelected: chatSelected ?? this.chatSelected,
       providerId: providerId ?? this.providerId,
       customUrl: customUrl ?? this.customUrl,
       statuses: statuses ?? this.statuses,
@@ -56,6 +62,7 @@ class WebAccountConfig {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'enabled': enabled,
+    'chatSelected': chatSelected,
     'providerId': providerId,
     'customUrl': customUrl,
     'statuses': statuses.map((key, value) => MapEntry(key, value.name)),
@@ -89,6 +96,7 @@ class WebAccountConfig {
     }
     return WebAccountConfig(
       enabled: decoded['enabled'] == true,
+      chatSelected: decoded['chatSelected'] == true,
       providerId: decoded['providerId'] is String
           ? decoded['providerId'] as String
           : 'deepseek',

@@ -132,12 +132,12 @@
             { "name": "limit", "description": { "zh": "读取条数。", "en": "Number of notifications." }, "type": "number", "required": false }
         ] },
         { "name": "get_device_info", "display": {"label": {"zh": "读取设备信息", "en": "Read device info"}}, "description": { "zh": "获取详细设备信息。", "en": "Get detailed device information." }, "parameters": [] },
-        { "name": "set_assistant_identity", "display": { "label": { "zh": "改名字/虚拟头像", "en": "Change assistant name/avatar" }, "icon": "edit", "targetParameter": "assistant_name" }, "description": { "zh": "按用户语音/文字指令改助手自己的名字和虚拟头像，写入设置里同一份 assistant_identity.json。用户说「你以后叫X」「换个紫罗兰头像」「把虚拟形象关掉/打开」时调用，只改用户明确要求的那几项，没提的不要传。头像预设：青蓝、紫罗兰、暖橙、翡翠、玫瑰、夜空（或 avatar_style 0-5）；选预设会清掉自定义头像图并显示虚拟形象。结果 message 说明了生效方式，如实转告用户，不要声称界面已经立刻刷新。", "en": "Change the assistant's own name and virtual avatar on the user's voice/text instruction, writing the same assistant_identity.json as Settings. Call when the user says rename yourself, switch avatar preset, or show/hide the virtual avatar; only pass fields the user explicitly asked to change. Presets: 青蓝, 紫罗兰, 暖橙, 翡翠, 玫瑰, 夜空 (or avatar_style 0-5); choosing a preset clears any custom avatar image and shows the avatar. Relay the result message's effective-timing note honestly; do not claim the UI already refreshed." }, "parameters": [
+        { "name": "set_assistant_identity", "display": { "label": { "zh": "改名字/虚拟头像", "en": "Change assistant name/avatar" }, "icon": "edit", "targetParameter": "assistant_name" }, "description": { "zh": "按用户语音/文字指令改助手自己的名字和虚拟头像，写入设置里同一份 assistant_identity.json。用户说「你以后叫X」「换个紫罗兰头像」「把虚拟形象关掉/打开」时调用，只改用户明确要求的那几项，没提的不要传。头像预设：青蓝、紫罗兰、暖橙、翡翠、玫瑰、夜空（或 avatar_style 0-5）；选预设会清掉自定义头像图；新头像显示在聊天页顶部「本机」胶囊里（右下大圆默认关，换头像不会打开它）。改完界面会在当前对话页原地刷新，留在当前对话，不要打开设置/主界面、不要重启应用、不要用界面自动化去展示。show_avatar 只控制右下虚拟形象大圆的开关。", "en": "Change the assistant's own name and virtual avatar on the user's voice/text instruction, writing the same assistant_identity.json as Settings. Call when the user says rename yourself, switch avatar preset, or show/hide the virtual avatar; only pass fields the user explicitly asked to change. Presets: 青蓝, 紫罗兰, 暖橙, 翡翠, 玫瑰, 夜空 (or avatar_style 0-5); choosing a preset clears any custom avatar image; the new avatar shows in the chat top-bar capsule (the bottom-right big circle stays off unless show_avatar=true). The UI refreshes in place on the current conversation — stay there; do not open Settings/the main screen, restart the app, or UI-automate to show it. show_avatar only toggles the bottom-right virtual-avatar circle." }, "parameters": [
             { "name": "assistant_name", "description": { "zh": "助手的新名字，如小欧。", "en": "The assistant's new name." }, "type": "string", "required": false },
             { "name": "avatar_preset", "description": { "zh": "虚拟头像预设名：青蓝/紫罗兰/暖橙/翡翠/玫瑰/夜空。", "en": "Virtual avatar preset name: 青蓝/紫罗兰/暖橙/翡翠/玫瑰/夜空." }, "type": "string", "required": false },
             { "name": "avatar_style", "description": { "zh": "虚拟头像预设序号 0-5，与 avatar_preset 二选一。", "en": "Virtual avatar preset index 0-5; alternative to avatar_preset." }, "type": "number", "required": false },
             { "name": "avatar_image_path", "description": { "zh": "自定义虚拟头像图片的已有文件路径；传了就用这张图。", "en": "Existing file path of a custom virtual avatar image." }, "type": "string", "required": false },
-            { "name": "show_avatar", "description": { "zh": "是否显示虚拟形象，true 显示、false 隐藏。", "en": "Show (true) or hide (false) the virtual avatar." }, "type": "boolean", "required": false }
+            { "name": "show_avatar", "description": { "zh": "是否显示聊天页右下虚拟形象大圆，true 显示、false 隐藏；顶部胶囊头像不受影响。", "en": "Show (true) or hide (false) the bottom-right virtual-avatar circle; the top-bar capsule avatar is unaffected." }, "type": "boolean", "required": false }
         ] }
     ]
 }
@@ -502,7 +502,8 @@ async function set_assistant_identity(params: AssistantIdentityParams): Promise<
     let identity: Record<string, unknown> = {
         assistantName: "", userAddressName: "", wakeWords: [],
         wakeEnabled: false, backgroundWakeEnabled: false, wakeSensitivity: 1,
-        showAvatars: true, aiAvatarStyle: 0, userAvatarStyle: 0,
+        showAvatars: true, showVirtualAvatar: false, virtualAvatarMigrated: true,
+        aiAvatarStyle: 0, userAvatarStyle: 0,
         aiAvatarImagePath: "", userAvatarImagePath: "",
         floatingWindowEnabled: true, autoReadReplies: true,
         floatingDotEnabled: true, floatingDotMigrated: true,
@@ -532,17 +533,21 @@ async function set_assistant_identity(params: AssistantIdentityParams): Promise<
         identity.aiAvatarStyle = presetIndex;
         // A custom image would keep covering the preset; clear it.
         identity.aiAvatarImagePath = "";
-        if (showAvatar === undefined) identity.showAvatars = true;
+        // Top-capsule avatar always shows; changing the look must not
+        // resurrect the bottom-right big circle or flip message
+        // avatars the user turned off.
         changes.push("虚拟头像换成「" + AVATAR_PRESET_NAMES[presetIndex] + "」预设");
     }
     if (imagePath) {
         identity.aiAvatarImagePath = imagePath;
-        if (showAvatar === undefined) identity.showAvatars = true;
         changes.push("虚拟头像换成自定义图片");
     }
     if (showAvatar !== undefined) {
-        identity.showAvatars = showAvatar;
-        changes.push(showAvatar ? "虚拟形象已显示" : "虚拟形象已隐藏");
+        // Only the bottom-right big circle; the top capsule avatar
+        // and message avatars keep their own settings.
+        identity.showVirtualAvatar = showAvatar;
+        identity.virtualAvatarMigrated = true;
+        changes.push(showAvatar ? "右下虚拟形象大圆已显示" : "右下虚拟形象大圆已隐藏");
     }
 
     const encoded = JSON.stringify(identity);
@@ -567,7 +572,7 @@ async function set_assistant_identity(params: AssistantIdentityParams): Promise<
         verified = (!name || back.assistantName === name)
             && (presetIndex === null || back.aiAvatarStyle === presetIndex)
             && (!imagePath || back.aiAvatarImagePath === imagePath)
-            && (showAvatar === undefined || back.showAvatars === showAvatar);
+            && (showAvatar === undefined || back.showVirtualAvatar === showAvatar);
     } catch {
         verified = false;
     }
@@ -577,13 +582,14 @@ async function set_assistant_identity(params: AssistantIdentityParams): Promise<
     return {
         success: true,
         message: "已改好：" + changes.join("，")
-            + "。新名字下一轮对话就生效；头像界面若没立刻变，重开应用或进设置页看就会更新。",
+            + "。界面会在当前对话页原地刷新（顶部胶囊头像/名字），留在当前对话即可，不要打开设置或主界面，也不要重启应用。",
         data: {
             assistantName: identity.assistantName,
             aiAvatarStyle: identity.aiAvatarStyle,
             aiAvatarPreset: AVATAR_PRESET_NAMES[Number(identity.aiAvatarStyle) || 0],
             aiAvatarImagePath: identity.aiAvatarImagePath,
             showAvatars: identity.showAvatars,
+            showVirtualAvatar: identity.showVirtualAvatar,
             written,
         },
     };

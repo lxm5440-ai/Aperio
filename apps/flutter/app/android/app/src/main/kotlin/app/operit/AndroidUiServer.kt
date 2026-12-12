@@ -85,6 +85,7 @@ internal class AndroidUiServer(private val context: Context) {
     /** Launches an ordinary application in the Host's independently rendered native window. */
     @Synchronized
     fun launch(component: String): JSONObject {
+        checkAutomationNotHalted()
         enforceAppAccess(component.substringBefore('/'))
         check(android.provider.Settings.canDrawOverlays(context)) { "Enable the existing Android overlay permission for native windows" }
         // Anti-repeat: the same app opens once. A repeat launch of the
@@ -105,6 +106,12 @@ internal class AndroidUiServer(private val context: Context) {
         val result = call(
             requireServer(),
             JSONObject().put("operation", "launch").put("component", component),
+        )
+        result.put(
+            "taskGuidance",
+            "目标应用已打开。若用户目标只是打开/查看该应用，目标已达成：" +
+                "立即调用 complete_ui_operation 结束并回复用户，不要再截图、读屏或重复确认。" +
+                "只有目标还没达成时才继续下一步操作。",
         )
         lastLaunchComponent = component
         lastLaunchAtMs = now
@@ -184,6 +191,9 @@ internal class AndroidUiServer(private val context: Context) {
 
     /** Streams full native UI responses without requiring an installed accessibility service. */
     fun executeAutomation(request: JSONObject): JSONObject {
+        if (request.optString("operation") !in HALT_EXEMPT_OPERATIONS) {
+            checkAutomationNotHalted()
+        }
         enforceAppAccessInRequest(request)
         // Anti-loop guard (progress-aware): identical step failing twice
         // stops the third attempt; the burst budget grows while distinct
@@ -270,6 +280,18 @@ internal class AndroidUiServer(private val context: Context) {
             }
         }
         try {
+            if (operation !in HALT_EXEMPT_OPERATIONS) checkAutomationNotHalted()
+            if (operation == "capture_screenshot") {
+                // Screenshots are verification reads too: they share the
+                // unchanged-screen cap so the model cannot bypass it by
+                // alternating get_page_info and capture_screenshot.
+                val reads = synchronized(this) { verifyReadCount += 1; verifyReadCount }
+                if (reads > 3) {
+                    OperationOverlayService.show(context,
+                        "已多次确认界面，已停止重复截图/读屏。")
+                    error("防打转：已连续截图/读屏确认${reads}次且无新操作。目标达成或验证通过就立即 complete_ui_operation 并回复用户，不要再截图/读屏重复确认；未达成则汇报卡点等用户决定。")
+                }
+            }
             val response = executeAutomationRaw(request)
             if (operation == "get_page_info") {
                 injectAutomationHints(response)
@@ -306,7 +328,22 @@ internal class AndroidUiServer(private val context: Context) {
                 writeCheckpoint(request, signature, beforePage, response)
             }
             if (!isReadOnly) appendOperationLog(request, beforePage, true, null)
+            if (operation == "capture_screenshot" &&
+                synchronized(this) { verifyReadCount } >= 3
+            ) {
+                response.put(
+                    "verificationCap",
+                    "验证已达上限：不要再截图/读屏确认。目标达成立即 complete_ui_operation 并回复；未达成汇报卡点。",
+                )
+            }
             if (operation in COMPLETE_OPERATIONS) clearCheckpoint()
+            if (operation == "complete_ui_operation") {
+                haltAutomation("completed")
+                response.put(
+                    "taskEnded",
+                    "本次界面操作已结束。禁止再调用任何界面工具（包括截图/读屏），立即回复用户汇报结果。",
+                )
+            }
             synchronized(this) {
                 failCounts.remove(targetKey)
                 if (!isReadOnly) distinctSuccess.add(signature)
@@ -799,6 +836,7 @@ internal class AndroidUiServer(private val context: Context) {
             var changed = false
             var polls = 0
             for (delayMs in listOf(350L, 700L)) {
+                if (automationHaltReason() != null) break
                 Thread.sleep(delayMs)
                 polls += 1
                 afterPage = executeAutomationRaw(
@@ -1348,6 +1386,52 @@ internal class AndroidUiServer(private val context: Context) {
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     companion object {
+        /**
+         * Task-level automation halt latch. Set by user stop, user
+         * takeover, or complete_ui_operation; checked before every
+         * automation step (input and read-only alike, so no screenshot
+         * or screen read can sneak past). It persists across model
+         * rounds and tool-result continuations and is cleared only
+         * when the user sends a new message (Dart automationResume).
+         */
+        @Volatile private var automationHaltReason: String? = null
+
+        fun haltAutomation(reason: String) {
+            // First halt wins: a later complete must not rewrite a
+            // user stop/takeover into a normal completion.
+            if (automationHaltReason == null) automationHaltReason = reason
+        }
+
+        fun clearAutomationHalt() {
+            automationHaltReason = null
+        }
+
+        fun automationHaltReason(): String? = automationHaltReason
+
+        fun checkAutomationNotHalted() {
+            when (automationHaltReason) {
+                null -> Unit
+                "takeover" -> error(
+                    "用户已接管：自动执行已暂停，禁止再调用任何界面工具（包括截图/读屏），" +
+                        "不要跟用户抢操作。立即回复用户说明已暂停，等用户发新消息再继续。",
+                )
+                "completed" -> error(
+                    "本次界面操作已完成并结束：禁止再调用任何界面工具（包括截图/读屏重复确认），" +
+                        "立即回复用户汇报结果。只有用户发新消息才能开始新任务。",
+                )
+                else -> error(
+                    "用户已点停止：本任务已终止，禁止再调用任何界面工具（包括截图/读屏），" +
+                        "立即回复用户说明已停止，不要争辩、不要自动恢复。" +
+                        "只有用户发新消息才能开始新任务。",
+                )
+            }
+        }
+
+        /** Cleanup operations still allowed after a halt. */
+        private val HALT_EXEMPT_OPERATIONS = setOf(
+            "complete_ui_operation", "close_windows", "close_package",
+        )
+
         /** Operations safe to replay once after a dead-Binder reconnect. */
         private val READ_ONLY_OPERATIONS = setOf(
             "get_page_info", "list_windows", "list_displays", "get_window_frame",

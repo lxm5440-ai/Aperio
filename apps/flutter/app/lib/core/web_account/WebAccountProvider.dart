@@ -54,6 +54,12 @@ const List<WebAccountProvider> webAccountProviders = <WebAccountProvider>[
     chatUrl: 'https://chat.deepseek.com/',
     billingNote: '走 DeepSeek 账号余额/免费额度，不是无限免费。',
     inputSelectors: <String>['textarea'],
+    // DeepSeek 发送是无文字图标按钮，类名带 send；找不到时驱动层再按
+    // 输入框容器内的图标按钮/回车兜底。
+    sendButtonSelectors: <String>[
+      'div[role="button"][class*="send"]',
+      'button[class*="send"]',
+    ],
     replySelectors: <String>['.ds-markdown'],
   ),
   WebAccountProvider(
@@ -62,7 +68,11 @@ const List<WebAccountProvider> webAccountProviders = <WebAccountProvider>[
     chatUrl: 'https://chatgpt.com/',
     billingNote: '好用的模型一般要 ChatGPT Plus 等付费订阅，免费版限流较严。',
     inputSelectors: <String>['#prompt-textarea', 'div[contenteditable="true"]'],
-    sendButtonSelectors: <String>['button[data-testid="send-button"]'],
+    sendButtonSelectors: <String>[
+      'button[data-testid="send-button"]',
+      'button[data-testid="composer-submit-button"]',
+      'button[aria-label="Send prompt"]',
+    ],
     replySelectors: <String>['div[data-message-author-role="assistant"]'],
   ),
   WebAccountProvider(
@@ -71,6 +81,10 @@ const List<WebAccountProvider> webAccountProviders = <WebAccountProvider>[
     chatUrl: 'https://claude.ai/new',
     billingNote: '好用的模型一般要 Claude Pro 等付费订阅，免费版额度有限。',
     inputSelectors: <String>['div[contenteditable="true"]'],
+    sendButtonSelectors: <String>[
+      'button[aria-label="Send message"]',
+      'button[aria-label="Send Message"]',
+    ],
     replySelectors: <String>['.font-claude-message'],
   ),
   WebAccountProvider(
@@ -79,6 +93,10 @@ const List<WebAccountProvider> webAccountProviders = <WebAccountProvider>[
     chatUrl: 'https://www.doubao.com/chat/',
     billingNote: '豆包免费额度内可用，超了会限流。',
     inputSelectors: <String>['textarea'],
+    sendButtonSelectors: <String>[
+      'button[class*="send"]',
+      'div[role="button"][class*="send"]',
+    ],
   ),
   WebAccountProvider(
     id: WebAccountProvider.customId,

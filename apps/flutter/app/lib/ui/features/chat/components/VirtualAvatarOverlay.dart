@@ -30,6 +30,34 @@ class VirtualAvatarOverlay extends StatefulWidget {
 
 enum _AvatarMood { idle, listening, thinking, speaking, done, error }
 
+/// The virtual assistant face at any size, idle expression. Used by
+/// the chat top-bar capsule （本机合成胶囊） so the virtual avatar lives
+/// at the top with its progress ring, not only in the big
+/// bottom-right circle (default off).
+class VirtualAvatarFace extends StatelessWidget {
+  const VirtualAvatarFace({
+    super.key,
+    required this.styleIndex,
+    this.size = 22,
+  });
+
+  final int styleIndex;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: _AvatarFacePainter(
+        mood: _AvatarMood.idle,
+        t: 0,
+        level: 0,
+        styleIndex: styleIndex,
+      ),
+    );
+  }
+}
+
 class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
@@ -127,7 +155,11 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
   @override
   Widget build(BuildContext context) {
     final identity = AssistantIdentityStore.current.value;
-    if (!identity.showAvatars) {
+    // Big bottom-right circle has its own switch (default off since
+    // v2.3.46); message dual avatars stay on showAvatars. Staying
+    // mounted while shrunk keeps voiceToggleHandler registered, so
+    // tapping the AI message avatar still starts/stops voice input.
+    if (!identity.showVirtualAvatar) {
       return const SizedBox.shrink();
     }
     final mood = _mood;
@@ -189,10 +221,10 @@ class _VirtualAvatarOverlayState extends State<VirtualAvatarOverlay>
               margin: const EdgeInsets.only(top: 2),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
               decoration: BoxDecoration(
-                color: const Color(0xCC8A5A3B),
+                color: const Color(0xCC2E5A7A),
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(
-                  color: const Color(0xFFFFD9A8).withValues(alpha: 0.5),
+                  color: const Color(0xFFB9D9EE).withValues(alpha: 0.6),
                 ),
               ),
               child: Text(

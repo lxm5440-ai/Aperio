@@ -1,8 +1,10 @@
 // ignore_for_file: file_names
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart' show FileImage;
 import 'package:path_provider/path_provider.dart';
 
 /// User-customizable assistant identity, edited manually in Settings.
@@ -43,6 +45,8 @@ class AssistantIdentity {
     this.backgroundWakeEnabled = false,
     this.wakeSensitivity = 1,
     this.showAvatars = true,
+    this.showVirtualAvatar = false,
+    this.virtualAvatarMigrated = true,
     this.aiAvatarStyle = 0,
     this.userAvatarStyle = 0,
     this.aiAvatarImagePath = '',
@@ -74,12 +78,19 @@ class AssistantIdentity {
   /// Wake sensitivity: 0 灵敏 / 1 均衡 / 2 防误触. Default 均衡.
   final int wakeSensitivity;
 
-  /// WeChat-style dual avatars in chat (AI left, user right). Default on;
-  /// turning it off hides both message avatars and the floating face.
-  /// This is the single avatar-visibility field, toggled only by
-  /// 「虚拟形象」 in 专属助手 settings. The theme snapshot's
+  /// WeChat-style dual avatars in chat (AI left, user right). Default on.
+  /// Message avatars only — the big virtual face at the chat page's
+  /// bottom-right is [showVirtualAvatar], split out in v2.3.46 because
+  /// the big circle took too much room. The theme snapshot's
   /// bubbleShowAvatar is legacy and no longer read.
   final bool showAvatars;
+
+  /// Big virtual-avatar circle at the chat page's bottom-right
+  /// (tap to talk). Default off since v2.3.46; existing configs are
+  /// collapsed once via [virtualAvatarMigrated], after which the
+  /// user's own on/off choice in 语音与悬浮 settings is respected.
+  final bool showVirtualAvatar;
+  final bool virtualAvatarMigrated;
 
   /// AI avatar preset index into [assistantAvatarPresetNames].
   final int aiAvatarStyle;
@@ -134,6 +145,8 @@ class AssistantIdentity {
     bool? backgroundWakeEnabled,
     int? wakeSensitivity,
     bool? showAvatars,
+    bool? showVirtualAvatar,
+    bool? virtualAvatarMigrated,
     int? aiAvatarStyle,
     int? userAvatarStyle,
     String? aiAvatarImagePath,
@@ -154,6 +167,9 @@ class AssistantIdentity {
           backgroundWakeEnabled ?? this.backgroundWakeEnabled,
       wakeSensitivity: wakeSensitivity ?? this.wakeSensitivity,
       showAvatars: showAvatars ?? this.showAvatars,
+      showVirtualAvatar: showVirtualAvatar ?? this.showVirtualAvatar,
+      virtualAvatarMigrated:
+          virtualAvatarMigrated ?? this.virtualAvatarMigrated,
       aiAvatarStyle: aiAvatarStyle ?? this.aiAvatarStyle,
       userAvatarStyle: userAvatarStyle ?? this.userAvatarStyle,
       aiAvatarImagePath: aiAvatarImagePath ?? this.aiAvatarImagePath,
@@ -176,6 +192,8 @@ class AssistantIdentity {
     'backgroundWakeEnabled': backgroundWakeEnabled,
     'wakeSensitivity': wakeSensitivity,
     'showAvatars': showAvatars,
+    'showVirtualAvatar': showVirtualAvatar,
+    'virtualAvatarMigrated': virtualAvatarMigrated,
     'aiAvatarStyle': aiAvatarStyle,
     'userAvatarStyle': userAvatarStyle,
     'aiAvatarImagePath': aiAvatarImagePath,
@@ -203,6 +221,14 @@ class AssistantIdentity {
       backgroundWakeEnabled: json['backgroundWakeEnabled'] as bool? ?? false,
       wakeSensitivity: (json['wakeSensitivity'] as num? ?? 1).toInt().clamp(0, 2),
       showAvatars: json['showAvatars'] as bool? ?? true,
+      // v2.3.46 migration: the big bottom-right virtual-avatar
+      // circle used to ride on showAvatars (default on) and took
+      // too much room, so collapse it once for every existing
+      // config; after that the stored choice is respected.
+      showVirtualAvatar: (json['virtualAvatarMigrated'] as bool? ?? false)
+          ? (json['showVirtualAvatar'] as bool? ?? false)
+          : false,
+      virtualAvatarMigrated: true,
       aiAvatarStyle: (json['aiAvatarStyle'] as num? ?? 0).toInt().clamp(
         0,
         assistantAvatarPresetNames.length - 1,
@@ -296,6 +322,12 @@ class AssistantIdentityStore {
 
   static bool _loaded = false;
 
+  /// Signature (path|mtime|size) of the identity file [current] was
+  /// read from / written to, so external writes can be detected.
+  static String? _fileSignature;
+  static DateTime? _lastRefreshCheck;
+  static bool _refreshRunning = false;
+
   /// Toggle-voice handler registered by the chat page's virtual avatar,
   /// so tapping the AI message avatar starts/stops voice input too.
   /// Null when no chat page is mounted.
@@ -321,6 +353,22 @@ class AssistantIdentityStore {
     return files;
   }
 
+  /// Signature of the first existing identity file (the one [load]
+  /// reads), or null when none exists yet.
+  static Future<String?> _currentSignature() async {
+    for (final file in await _files()) {
+      try {
+        final stat = await file.stat();
+        if (stat.type == FileSystemEntityType.notFound) continue;
+        return '${file.path}|${stat.modified.millisecondsSinceEpoch}'
+            '|${stat.size}';
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
   /// Loads the saved identity once; later calls return the cached value.
   static Future<AssistantIdentity> load({bool force = false}) async {
     if (_loaded && !force) return current.value;
@@ -337,7 +385,45 @@ class AssistantIdentityStore {
       // Keep defaults; the user can re-enter values in Settings.
     }
     _loaded = true;
+    _fileSignature = await _currentSignature();
+    // A custom avatar image may have been replaced at the same path
+    // (set_assistant_identity); drop the cached bitmap so the top
+    // capsule / bubbles repaint with the new picture in place.
+    final imagePath = current.value.aiAvatarImagePath;
+    if (imagePath.isNotEmpty) {
+      unawaited(
+        FileImage(File(imagePath)).evict().catchError((Object _) => false),
+      );
+    }
     return current.value;
+  }
+
+  /// Picks up identity changes written outside this store — notably
+  /// the set_assistant_identity tool, which writes the JSON file
+  /// directly — and republishes them through [current] so the chat
+  /// page (top capsule avatar, bubbles, virtual face) refreshes in
+  /// place. No navigation, no restart: the user stays in the current
+  /// conversation. Cheap when nothing changed (one stat, throttled);
+  /// callers invoke it when a chat turn settles.
+  static Future<AssistantIdentity> refreshIfChanged() async {
+    if (!_loaded) return load();
+    final now = DateTime.now();
+    final last = _lastRefreshCheck;
+    if (_refreshRunning ||
+        (last != null && now.difference(last).inMilliseconds < 250)) {
+      return current.value;
+    }
+    _refreshRunning = true;
+    _lastRefreshCheck = now;
+    try {
+      final signature = await _currentSignature();
+      if (signature == null || signature == _fileSignature) {
+        return current.value;
+      }
+      return await load(force: true);
+    } finally {
+      _refreshRunning = false;
+    }
   }
 
   /// Persists [identity] to every known location and updates [current].
@@ -352,5 +438,7 @@ class AssistantIdentityStore {
         // One writable copy is enough; never surface storage errors here.
       }
     }
+    // Our own write is not an external change; don't reload it.
+    _fileSignature = await _currentSignature();
   }
 }

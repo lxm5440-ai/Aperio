@@ -16,6 +16,8 @@ import '../../../../core/host/SelectedFileInput.dart';
 import '../../../../core/host/IncomingAttachmentService.dart';
 import '../../../../core/link/CoreLinkProtocol.dart';
 import '../../../../core/logging/ClientLogger.dart';
+import '../../../../core/web_account/WebAccountStore.dart';
+import '../web_account/WebAccountChatRunnerPage.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
 import '../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../core/bridge/ProxyCoreRuntimeBridge.dart';
@@ -319,6 +321,13 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Whether the current turn started by voice and its reply should be spoken.
   bool _voiceReplyPending = false;
   bool _overlayTaskPending = false;
+
+  /// Task-level user stop latch. Set by every stop entry (chat stop
+  /// button, overlay 停止/接管, dot drag-cancel, voice cancel) and
+  /// cleared only when the user sends a fresh message. While latched,
+  /// queued messages must not auto-dequeue and resurrect the task
+  /// after cancellation settles.
+  bool _userStoppedTask = false;
 
   /// Only AI messages newer than this timestamp may be spoken as the reply.
   int _voiceReplyAfterTimestamp = 0;
@@ -1595,7 +1604,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   /// Requests a Rust-owned automatic dequeue after the active chat becomes ready.
   void _syncPendingQueueAfterSnapshot() {
     final contentData = _chatContentDataNotifier.value;
-    if (!_isQueueBlocked && contentData.pendingQueueMessages.isNotEmpty) {
+    if (!_userStoppedTask &&
+        !_isQueueBlocked &&
+        contentData.pendingQueueMessages.isNotEmpty) {
       _schedulePendingQueueAutoDequeue();
     }
   }
@@ -1610,6 +1621,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     Future<void>.delayed(const Duration(milliseconds: 250), () {
       final currentContentData = _chatContentDataNotifier.value;
       if (!mounted ||
+          _userStoppedTask ||
           _currentChatId != queueChatId ||
           _isQueueBlocked ||
           currentContentData.pendingQueueMessages.isEmpty) {
@@ -1621,6 +1633,9 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
 
   /// Atomically takes and submits the next Rust-owned queued message when available.
   Future<void> _takeNextPendingQueueMessageIfReady(String chatId) async {
+    if (_userStoppedTask) {
+      return;
+    }
     try {
       final item = await _viewModel.takeNextPendingQueueMessageIfReady(chatId);
       if (item == null) {
@@ -1769,6 +1784,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (queueChatId == null) {
       return;
     }
+    _clearUserStopLatch();
     try {
       final item = await _viewModel.takePendingQueueMessage(
         chatId: queueChatId,
@@ -2587,6 +2603,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
             : [for (final message in _messages) pluginMessageState(message)],
       };
     }
+    final wasProcessing = _inputProcessingState.isProcessing;
     final chatFlowErrorMessage = _chatFlowErrorMessage;
     if (_chatFlowError != null) {
       _loading = false;
@@ -2619,6 +2636,13 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     _syncPendingQueueAfterSnapshot();
     _updateIncomingAttachmentReceiver();
+    if (wasProcessing && !_loading && !_inputProcessingState.isProcessing) {
+      // A turn just settled: if it changed the assistant name/avatar
+      // (set_assistant_identity writes the identity file directly),
+      // refresh the top capsule / bubbles in place. Staying on this
+      // conversation — no navigation to settings or the main screen.
+      unawaited(AssistantIdentityStore.refreshIfChanged());
+    }
     _maybeSpeakVoiceReply();
     _maybeModelFallback();
   }
@@ -2784,6 +2808,44 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
 
     final chatId = _currentChatId!;
+    // 网页账号通道（实验）：对话页模型选择里选了网页账号时，
+    // 这条消息走网页版登录态发送；失败回退 API 并中文提示。
+    final webConfig = await WebAccountStore.load();
+    if (!mounted || _currentChatId != chatId) {
+      return;
+    }
+    if (webConfig.enabled &&
+        webConfig.chatSelected &&
+        busyMode == _BusyDraftSendMode.queue &&
+        text.isNotEmpty) {
+      if (hasAttachments || _replyToMessage != null) {
+        _showLocalToast('网页通道暂不支持附件/引用，已改用 API 模型发送。');
+      } else if (webConfig.activeUrl.isEmpty) {
+        _showLocalToast('网页通道还没填网址，已改用 API 模型发送。');
+      } else {
+        _clearMentionSuggestionState();
+        _messageController.clear();
+        _inputFocusNode.unfocus();
+        final outcome = await Navigator.of(context)
+            .push<WebAccountChatOutcome>(
+              MaterialPageRoute<WebAccountChatOutcome>(
+                builder: (_) => WebAccountChatRunnerPage(
+                  config: webConfig,
+                  task: text,
+                ),
+              ),
+            );
+        if (!mounted || _currentChatId != chatId) {
+          return;
+        }
+        if (outcome?.shouldFallbackToApi == true) {
+          _showLocalToast(outcome!.fallbackNoticeZh!);
+          _startSendMessageText(text, chatId);
+        }
+        // 成功时回复已在运行页展示（暂不写入对话历史，实验标注已说明）。
+        return;
+      }
+    }
     final inputValue = _messageController.value;
     final decision = await _viewModel.dispatchChatInputSubmitRequested(
       chatId: chatId,
@@ -3090,6 +3152,15 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
         // 停止 on the floating operation mini-window.
         _cancelMessage();
       }
+      if (call.method == 'overlayTakeover') {
+        // 接管: pause automatic execution; user operates the device,
+        // the model must not fight for control. A fresh user message
+        // is the only way to resume.
+        _cancelMessage(reason: 'takeover');
+        if (mounted) {
+          _showLocalToast('已接管，自动执行已暂停。发新消息可继续。');
+        }
+      }
       if (call.method == 'overlaySend') {
         // Typed in the dot mini-window: send through the normal path.
         final args = call.arguments;
@@ -3365,6 +3436,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     if (_currentChatId != chatId) {
       return;
     }
+    _clearUserStopLatch();
     // Mark this turn's reply for auto-read (Settings toggle decides
     // whether it is actually spoken). Covers typed sends too, not only
     // voice; the timestamp guard keeps old replies from being read.
@@ -3443,12 +3515,35 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     });
   }
 
-  /// Cancels the active turn for the selected chat.
-  void _cancelMessage() {
+  /// Clears the stop latch for a fresh user message and re-enables
+  /// native automation. Queue auto-dequeue never calls this.
+  void _clearUserStopLatch() {
+    // Always notify native: its latch may be set by complete_ui_operation
+    // even when the Dart stop latch was never set.
+    _userStoppedTask = false;
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('automationResume')
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// Cancels the active turn for the selected chat. Every stop entry
+  /// (chat button, overlay 停止/接管, dot drag-cancel, voice cancel)
+  /// funnels here: latch first, halt native automation, then cancel
+  /// in Core. Never silently dropped for chat-switch bookkeeping —
+  /// a stop the user pressed must always take effect.
+  void _cancelMessage({String reason = 'stopped'}) {
+    _userStoppedTask = true;
+    unawaited(
+      _assistantChannel
+          .invokeMethod<bool>('automationHalt', <String, Object>{
+            'reason': reason,
+          })
+          .catchError((Object _) => false),
+    );
     final chatId = _currentChatId;
-    if (chatId == null ||
-        _isPreparingChatSwitch ||
-        _requestedChatFlowChatId != chatId) {
+    if (chatId == null || chatId.isEmpty) {
       return;
     }
     _viewModel.cancelMessage(chatId).catchError((

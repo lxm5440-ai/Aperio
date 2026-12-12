@@ -13,6 +13,8 @@ import 'package:operit2/ui/main/screens/ScreenRouteRegistry.dart';
 import 'package:operit2/ui/features/settings/models/SettingsModels.dart';
 
 import '../../../../../../../core/model_selection/AgentModelSelectorController.dart';
+import '../../../../../../../core/web_account/WebAccountProvider.dart';
+import '../../../../../../../core/web_account/WebAccountStore.dart';
 import '../../../../../../../core/proxy/generated/CoreProxyClients.g.dart';
 import '../../../../../../../data/model_selection/AgentModelSelectorRepository.dart';
 import '../../../../../../../core/proxy/generated/CoreProxyModels.g.dart'
@@ -81,6 +83,7 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
   @override
   void initState() {
     super.initState();
+    unawaited(WebAccountStore.load());
     _controller.cachedData = _repository.cached(widget.currentChatId);
     _controller.settingsFuture = _loadSettings(
       forceRefresh: _controller.cachedData != null,
@@ -138,6 +141,11 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
       _controller.startLoad(_loadSettings());
       return;
     }
+    // 选了 API 模型就不再走网页通道。
+    final webConfig = await WebAccountStore.load();
+    if (webConfig.chatSelected) {
+      await WebAccountStore.save(webConfig.copyWith(chatSelected: false));
+    }
     await _setChatModel(viewModel, chatId, provider, model);
     prewarmAgentModelSelectorData(viewModel.clients, chatId, forceRefresh: true);
     if (!mounted) return;
@@ -145,6 +153,24 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
       model.id,
       providerTypeId: provider.providerTypeId,
       providerName: provider.name,
+    );
+    widget.onDismiss();
+  }
+
+  /// Selects a web-account channel (experimental) for chat sending.
+  Future<void> _selectWebAccount(WebAccountProvider provider) async {
+    final config = await WebAccountStore.load();
+    await WebAccountStore.save(
+      config.copyWith(
+        enabled: true,
+        providerId: provider.id,
+        chatSelected: true,
+      ),
+    );
+    if (!mounted) return;
+    widget.onModelChanged(
+      'web:${provider.id}',
+      providerName: provider.displayName,
     );
     widget.onDismiss();
   }
@@ -257,6 +283,8 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
                           ),
                         ),
                       ],
+                      const SizedBox(height: 14),
+                      _WebAccountModelSection(onSelect: _selectWebAccount),
                     ],
                   ),
                 );
@@ -282,6 +310,54 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
   }
 }
 
+
+/// 网页账号通道（实验）选择区：选中后对话页发消息走网页版登录态，
+/// 不替代 API；登录/试发在设置→模型配置的网页账号卡片里。
+class _WebAccountModelSection extends StatelessWidget {
+  const _WebAccountModelSection({required this.onSelect});
+
+  final void Function(WebAccountProvider provider) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ValueListenableBuilder<WebAccountConfig>(
+      valueListenable: WebAccountStore.current,
+      builder: (context, config, _) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text('网页账号通道（实验）', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            Text(
+              '用网页版登录态发消息，非官方接口，可能限流或失效；'
+              '失败会自动回退上面的 API 模型。先在设置→模型配置里登录。',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: <Widget>[
+                for (final provider in webAccountProviders)
+                  ChoiceChip(
+                    label: Text(
+                      '${provider.displayName}'
+                      ' · ${config.statusOf(provider.id).labelZh}',
+                    ),
+                    selected:
+                        config.chatSelected &&
+                        config.providerId == provider.id,
+                    onSelected: (_) => onSelect(provider),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
 
 /// Big header of the large model selector: title, current model, manage.
 class _LargeModelSelectorHeader extends StatelessWidget {
@@ -681,9 +757,32 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
       _controller.startLoad(_loadSettings());
       return;
     }
+    // 选了 API 模型就不再走网页通道。
+    final webConfig = await WebAccountStore.load();
+    if (webConfig.chatSelected) {
+      await WebAccountStore.save(webConfig.copyWith(chatSelected: false));
+    }
     await _setChatModel(viewModel, chatId, provider, model);
     prewarmAgentModelSelectorData(viewModel.clients, chatId, forceRefresh: true);
     if (!mounted) return;
+    widget.onDismiss();
+  }
+
+  /// Selects a web-account channel (experimental) for chat sending.
+  Future<void> _selectWebAccount(WebAccountProvider provider) async {
+    final config = await WebAccountStore.load();
+    await WebAccountStore.save(
+      config.copyWith(
+        enabled: true,
+        providerId: provider.id,
+        chatSelected: true,
+      ),
+    );
+    if (!mounted) return;
+    widget.onModelChanged(
+      'web:${provider.id}',
+      providerName: provider.displayName,
+    );
     widget.onDismiss();
   }
 
@@ -832,6 +931,8 @@ class _AgentModelMenuSectionState extends State<AgentModelMenuSection> {
                             onChanged: (level) =>
                                 _setThinkingLevel(data, level),
                           ),
+                        const SizedBox(height: 8),
+                        _WebAccountModelSection(onSelect: _selectWebAccount),
                       ],
                     ),
                   ),

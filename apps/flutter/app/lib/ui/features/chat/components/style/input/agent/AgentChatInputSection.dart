@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:operit_ui/operit_ui.dart';
 
 import '../../../../../../../core/logging/ClientLogger.dart';
+import '../../../../../../../core/web_account/WebAccountStore.dart';
 import '../../../../../../../data/model_selection/AgentModelSelectorRepository.dart';
 import '../../../../../../../core/application/PluginHotReload.dart';
 import '../../../../../../common/contributions/ToolPkgChatUiCatalog.dart';
@@ -178,6 +179,9 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.controller.addListener(_handleInputChanged);
+    // 网页账号选中状态变化时刷新模型名（显示「网页·…（实验）」）。
+    WebAccountStore.current.addListener(_requestModelRefresh);
+    unawaited(WebAccountStore.load());
     _watchCurrentModelLabel();
     PluginHotReload.revision.addListener(_requestModelRefresh);
   }
@@ -554,8 +558,12 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
           break;
         }
       }
+      final webConfig = WebAccountStore.current.value;
+      final webSelected = webConfig.enabled && webConfig.chatSelected;
       setState(() {
-        _modelLabel = selection.labelUsing(
+        _modelLabel = webSelected
+            ? '网页·${webConfig.provider.displayName}（实验）'
+            : selection.labelUsing(
           (modelId) => modelDisplayName(
             modelId,
             listedName: listedNameInProfiles(
@@ -713,6 +721,7 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
     _modelProfilesSubscription?.cancel();
     _modelCatalogSubscription?.cancel();
     PluginHotReload.revision.removeListener(_requestModelRefresh);
+    WebAccountStore.current.removeListener(_requestModelRefresh);
     _modelLabelGeneration++;
     _removePopupImmediately(_modelPopup, rebuild: false);
     _removePopupImmediately(_inputMenuPopup, rebuild: false);

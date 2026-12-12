@@ -1224,7 +1224,7 @@ class _DrawerContentState extends State<DrawerContent> {
               fontSize: 15,
               fontWeight: FontWeight.w800,
               color: light
-                  ? const Color(0xFF3A2C20)
+                  ? const Color(0xFF22384A)
                   : widget.appearance.titleColor,
             ),
           ),
@@ -1327,8 +1327,8 @@ class _DrawerContentState extends State<DrawerContent> {
         child: _sidebarBlockHeader(
           icon: Icons.theater_comedy_outlined,
           label: '角色卡',
-          lightLine: const Color(0xFFD9C2D6),
-          lightIcon: const Color(0xFF8A6B86),
+          lightLine: const Color(0xFFCBE4F2),
+          lightIcon: const Color(0xFF5486A8),
           trailingLabel: '全部',
           onTrailing: () =>
               _openPluginEntry('toolpkg:com.operit.character_cards:sidebar'),
@@ -1339,8 +1339,8 @@ class _DrawerContentState extends State<DrawerContent> {
           icon: Icons.theater_comedy_outlined,
           label: '角色卡',
           subtitle: '查看、新建和切换角色',
-          lightCard: const Color(0xFFF6ECF4),
-          lightIcon: const Color(0xFF8A6B86),
+          lightCard: const Color(0xFFE4F1F9),
+          lightIcon: const Color(0xFF5486A8),
           onTap: () =>
               _openPluginEntry('toolpkg:com.operit.character_cards:sidebar'),
         ),
@@ -1349,8 +1349,8 @@ class _DrawerContentState extends State<DrawerContent> {
         child: _sidebarBlockHeader(
           icon: Icons.psychology_outlined,
           label: '记忆',
-          lightLine: const Color(0xFFC9CFDD),
-          lightIcon: const Color(0xFF66708A),
+          lightLine: const Color(0xFFBCD6E8),
+          lightIcon: const Color(0xFF46657C),
         ),
       ),
       SliverToBoxAdapter(
@@ -1358,8 +1358,8 @@ class _DrawerContentState extends State<DrawerContent> {
           icon: Icons.psychology_outlined,
           label: '记忆',
           subtitle: '查看和管理记忆',
-          lightCard: const Color(0xFFEEF0F6),
-          lightIcon: const Color(0xFF66708A),
+          lightCard: const Color(0xFFF2F8FC),
+          lightIcon: const Color(0xFF46657C),
           onTap: () => _openPluginEntry(
             'toolpkg:com.operit.character_cards:memory-settings',
           ),
@@ -1569,7 +1569,7 @@ class _WorkspaceHeader extends StatelessWidget {
     ),
     child: Material(
       color: Theme.of(context).brightness == Brightness.light
-          ? const Color(0xFFEEF3EA)
+          ? const Color(0xFFEAF3FA)
           : appearance.buttonContainerColor.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(12),
       child: InkWell(
@@ -1674,10 +1674,10 @@ class _NewChatButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final light = Theme.of(context).brightness == Brightness.light;
     final contentColor =
-        light ? const Color(0xFF3A2C20) : appearance.selectedContentColor;
+        light ? const Color(0xFF1E3A4D) : appearance.selectedContentColor;
     return Material(
       color: light
-          ? const Color(0xFFF3D9C8)
+          ? const Color(0xFFD6EBF7)
           : appearance.selectedContainerColor,
       borderRadius: BorderRadius.circular(999),
       child: InkWell(

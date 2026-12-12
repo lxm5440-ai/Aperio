@@ -165,7 +165,7 @@ class _AppearanceThemeEditor extends StatelessWidget {
           title: '一键主题',
           icon: Icons.auto_awesome_outlined,
           children: <Widget>[
-            const _BodyText('点一下同时换配色、明暗和字号；想细调再展开下面的高级设置。'),
+            const _BodyText('点一下换配色、明暗和字号。'),
             const SizedBox(height: 4),
             _OneTapThemePresets(
               themeController: themeController,
@@ -625,7 +625,7 @@ class _AppearanceThemeEditor extends StatelessWidget {
           title: l10n.settingsAppearanceAvatarSection,
           icon: Icons.account_circle_outlined,
           children: <Widget>[
-            // 虚拟形象开关只在「全局行为 → 专属助手」出现一次，这里只
+            // 头像开关只在「助手与手机操控 → 语音与悬浮」出现，这里只
             // 调头像形状，不再重复同一个开关。
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

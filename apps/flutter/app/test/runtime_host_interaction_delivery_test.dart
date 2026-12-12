@@ -50,7 +50,7 @@ void main() {
         if (responseError != null) throw responseError!;
       },
       errorResponse: (error) => _response(error: error.toString()),
-      onDispatchError: (error, stack) => reported.add(error),
+      onDispatchError: (error, stack, request) => reported.add(error),
     );
   });
 

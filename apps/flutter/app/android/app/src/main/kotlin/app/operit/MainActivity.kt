@@ -266,6 +266,20 @@ class MainActivity : FlutterActivity() {
                             startActivity(intent); result.success(true)
                         } catch (e: Exception) { result.error("OVERLAY_SETTINGS_FAILED", e.message, null) }
                     }
+                    "automationHalt" -> {
+                        // Dart stop/takeover (chat stop button, voice
+                        // cancel): latch native automation immediately,
+                        // before the Core cancellation round-trip.
+                        AndroidUiServer.haltAutomation(
+                            call.argument<String>("reason") ?: "stopped",
+                        )
+                        result.success(true)
+                    }
+                    "automationResume" -> {
+                        // Only a fresh user message clears the halt.
+                        AndroidUiServer.clearAutomationHalt()
+                        result.success(true)
+                    }
                     "setTaskActive" -> {
                         OperationOverlayService.taskActive =
                             call.argument<Boolean>("active") ?: false
@@ -542,11 +556,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Floating mini-window 停止: cancel the current turn in Flutter. */
+    /** Floating mini-window 停止: halt native automation at once, then
+     * cancel the current turn in Flutter. The latch lands first so the
+     * next tool step is blocked even if Dart/Core cancellation lags. */
     fun requestOverlayStop() {
+        AndroidUiServer.haltAutomation("stopped")
         runOnUiThread {
             try {
                 assistantChannel?.invokeMethod("overlayStop", null)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    /** 接管: pause automatic execution immediately; the user operates
+     * the device themselves and the model must not fight for control.
+     * Dart cancels the turn; only a fresh user message resumes. */
+    fun requestOverlayTakeover() {
+        AndroidUiServer.haltAutomation("takeover")
+        runOnUiThread {
+            try {
+                assistantChannel?.invokeMethod("overlayTakeover", null)
             } catch (_: Exception) {
             }
         }

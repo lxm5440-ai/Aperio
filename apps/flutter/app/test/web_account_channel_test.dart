@@ -1,6 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:operit2/core/web_account/WebAccountChannel.dart';
+import 'package:operit2/core/web_account/WebAccountPageScript.dart';
 import 'package:operit2/core/web_account/WebAccountProvider.dart';
+import 'package:operit2/core/web_account/WebAccountStore.dart';
 import 'package:operit2/core/web_account/WebToolCallParser.dart';
 
 void main() {
@@ -207,6 +209,46 @@ void main() {
         ),
         isNull,
       );
+    });
+  });
+  group('网页注入脚本（React 受控输入框）', () {
+    final deepseek = webAccountProviderById('deepseek');
+
+    test('填入脚本走 execCommand + 原生 setter + InputEvent 并回读', () {
+      final script = webAccountFillScript(deepseek, '你好"世界');
+      expect(script, contains("execCommand('insertText'"));
+      expect(script, contains('HTMLTextAreaElement.prototype'));
+      expect(script, contains("new InputEvent('input'"));
+      expect(script, contains('fill-failed'));
+      // 提示词经 JSON 编码嵌入，引号不会冲破脚本。
+      expect(script, contains(r'你好\"世界'));
+    });
+
+    test('发送脚本多选择器兜底 + 回车兜底', () {
+      final script = webAccountSendScript(deepseek);
+      expect(script, contains('class*=\"send\"'));
+      expect(script, contains("key: 'Enter'"));
+      expect(script, contains('aria-disabled'));
+    });
+
+    test('各家都有发送选择器或通用兜底', () {
+      for (final provider in webAccountProviders) {
+        expect(webAccountSendScript(provider), contains('Enter'));
+        expect(webAccountInputSelectors(provider), isNotEmpty);
+      }
+    });
+  });
+
+  group('对话页选中状态持久化', () {
+    test('chatSelected 往返不丢', () {
+      const config = WebAccountConfig(
+        enabled: true,
+        providerId: 'deepseek',
+        chatSelected: true,
+      );
+      final restored = WebAccountConfig.fromJson(config.toJson());
+      expect(restored.chatSelected, isTrue);
+      expect(restored.enabled, isTrue);
     });
   });
 }

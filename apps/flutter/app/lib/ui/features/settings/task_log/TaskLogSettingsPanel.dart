@@ -95,8 +95,7 @@ class _TaskLogSettingsPanelState extends State<TaskLogSettingsPanel> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
           children: [
             Text(
-              '每次任务的路径、每步结果和最终判定都会落盘保存（密钥等敏感信息已脱敏），'
-              '最多保留最近 ${TaskLogStore.maxEntries} 条。点任意一条看详情。',
+              '最近 ${TaskLogStore.maxEntries} 条任务记录（已脱敏），点一条看详情。',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

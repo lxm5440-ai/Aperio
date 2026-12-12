@@ -21,12 +21,12 @@ enum SettingsCategory {
   about,
 }
 
-/// A named section inside a settings category that a deep link can scroll
-/// straight to, so direct-entry cards （功能中心's 专属助手 / Shizuku 测试）
-/// land on their controls instead of the top of the category page.
+/// A named subpage inside a settings category that a deep link can open
+/// straight away, so direct-entry cards （功能中心's 专属助手 / Shizuku 测试）
+/// land on their controls instead of the category entry list.
 /// Both current anchors live in [SettingsCategory.globalBehavior]:
-/// [assistant] is the 专属助手 section, [shizukuProbe] is the Shizuku
-/// 读界面测试 card at the end of that same section.
+/// [assistant] is the 专属助手 subpage, [shizukuProbe] is the 备份与检测
+/// subpage holding the Shizuku 读界面测试 card.
 enum SettingsAnchor {
   assistant,
   shizukuProbe,
@@ -97,8 +97,8 @@ class SettingsCategorySpec {
       // 助手与手机操控 under 能力， so the home list stays short.
       SettingsCategory.globalBehavior => const SettingsCategorySpec(
         title: '助手与手机操控',
-        subtitle: '专属助手 · 应用接入 · 语言与聊天习惯',
-        description: '助手名字与头像、唤醒、悬浮光点、应用接入和聊天习惯都在这里',
+        subtitle: '专属助手 · 语音与悬浮 · 应用接入',
+        description: '助手、唤醒、光点与应用接入',
         icon: Icons.smart_toy_outlined,
       ),
       SettingsCategory.appearance => SettingsCategorySpec(
@@ -118,7 +118,7 @@ class SettingsCategorySpec {
       SettingsCategory.taskLog => const SettingsCategorySpec(
         title: '任务日志',
         subtitle: '每次任务的路径与判定',
-        description: '查看每一次任务的执行过程、每步结果和最终判定（已脱敏）',
+        description: '任务过程与判定（已脱敏）',
         icon: Icons.receipt_long_outlined,
       ),
       SettingsCategory.accessLinks => SettingsCategorySpec(

@@ -1967,6 +1967,10 @@ const List<String> _monospaceFontFamilyFallback = <String>[
   'monospace',
 ];
 
+/// 【固定主题 · 浅蓝水彩】以后不变：app / 小窗 / 悬浮光点统一这套
+/// 浅蓝水彩色（主色 #5E9CC4、辅色 #9CC8E4、水白底 #F2F8FC）。
+/// 不要再换暖米/棕/橙或蓝紫；原生浮层同色见
+/// OperationOverlayService.kt 的 WATERCOLOR_* 常量，改色两边一起改。
 /// Watercolor-cloud brand seed: soft sky blue matching the launcher
 /// icon's cloud outline and wash.
 const Color _brandSeedColor = Color(0xFF5E9CC4);

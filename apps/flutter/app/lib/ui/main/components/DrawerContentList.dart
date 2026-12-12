@@ -60,8 +60,8 @@ extension _LazyWorkspaceContent on _DrawerContentState {
           () => _sidebarBlockHeader(
             icon: Icons.chat_bubble_outline_rounded,
             label: '普通聊天',
-            lightLine: const Color(0xFFD8BFA5),
-            lightIcon: const Color(0xFF9A6B4F),
+            lightLine: const Color(0xFFBCD6E8),
+            lightIcon: const Color(0xFF4C8BB5),
           ),
         ),
         if (normalSections.isEmpty)
@@ -80,8 +80,8 @@ extension _LazyWorkspaceContent on _DrawerContentState {
           () => _sidebarBlockHeader(
             icon: Icons.folder_outlined,
             label: '工作区',
-            lightLine: const Color(0xFFB7C9B8),
-            lightIcon: const Color(0xFF5F7A63),
+            lightLine: const Color(0xFFA9CCE4),
+            lightIcon: const Color(0xFF3E7396),
             trailingLabel: '新建',
             trailingIcon: Icons.add_rounded,
             onTrailing: () => unawaited(_showCreateWorkspaceDialog()),

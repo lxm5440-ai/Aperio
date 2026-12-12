@@ -249,8 +249,63 @@ class RuntimeHostInteractionSubscriber {
     _scheduleReconnect();
   }
 
+  /// True for ordinary tool/operation failures: the operation ran and
+  /// failed in an expected way (no GPS signal, app has no launchable
+  /// entry, permission denied, bad tool parameters, timeout). These
+  /// already return to Core/model as the structured error response, so
+  /// they must not also be reported as Flutter framework crashes --
+  /// that turned 3 tool failures into "FlutterFramework x42" in the
+  /// exported error log. Genuine programming/protocol errors (type
+  /// errors, missing payloads, missing plugins) still report as
+  /// crashes below so real bugs stay visible.
+  static bool _isExpectedToolFailure(
+    Object error,
+    RuntimeHostInteractionRequest request,
+  ) {
+    if (error is PlatformException ||
+        error is FormatException ||
+        error is TimeoutException) {
+      return true;
+    }
+    // System operations are plain tools (start_app, location,
+    // floating_window, clipboard, ...): their argument/state/
+    // unsupported failures are tool results, not crashes. Programming
+    // errors (type errors, missing plugins, assertions) are not
+    // ArgumentError/StateError/UnsupportedError, so they still report.
+    if (request.kind == RuntimeHostInteractionKind.systemOperation &&
+        (error is ArgumentError ||
+            error is StateError ||
+            error is UnsupportedError)) {
+      return true;
+    }
+    // Foreground-location failures are crafted StateErrors whose
+    // message starts with a [LOC_*] code (see _locationFailure).
+    if (error is StateError && error.message.startsWith('[LOC_')) {
+      return true;
+    }
+    // geolocator's service/permission exceptions, matched by name to
+    // avoid depending on which of its types the barrel file exports.
+    final type = error.runtimeType.toString();
+    return type == 'LocationServiceDisabledException' ||
+        type == 'PermissionDeniedException';
+  }
+
   /// Reports native execution failures while their structured response returns to Core.
-  static void _reportDispatchError(Object error, StackTrace stackTrace) {
+  static void _reportDispatchError(
+    Object error,
+    StackTrace stackTrace,
+    RuntimeHostInteractionRequest request,
+  ) {
+    if (_isExpectedToolFailure(error, request)) {
+      // One warning line for diagnosis; the failure itself reaches
+      // the model through the error response, not the crash log.
+      ClientLogger.w(
+        'owner host interaction tool failure: '
+        '${error.toString().replaceAll('\n', ' ')}',
+        tag: 'RuntimeHostInteraction',
+      );
+      return;
+    }
     FlutterError.reportError(
       FlutterErrorDetails(
         exception: error,
@@ -657,14 +712,48 @@ class RuntimeHostInteractionSubscriber {
     if (payload.operation == 'get_device_location_foreground') {
       return _handleForegroundLocationOperation(payload);
     }
-    final rawResponse = await _channel.invokeMethod<Object?>(
-      'ownerSystemOperation',
-      payload.toJson(),
-    );
+    final Object? rawResponse;
+    try {
+      rawResponse = await _channel.invokeMethod<Object?>(
+        'ownerSystemOperation',
+        payload.toJson(),
+      );
+    } on PlatformException catch (error) {
+      throw _friendlySystemOperationError(payload.operation, error);
+    }
     final response = RuntimeHostInteractionSystemOperationResponse.fromJson(
       _requireMethodResponseMap(rawResponse, 'ownerSystemOperation'),
     );
     return _response(systemOperation: response);
+  }
+
+  /// Rewrites known native system-operation failures into a readable
+  /// Chinese tool error for the model; anything else passes through
+  /// unchanged. The result still travels as the normal error response.
+  static Object _friendlySystemOperationError(
+    String operation,
+    PlatformException error,
+  ) {
+    final message = error.message ?? '';
+    if (operation == 'start_app') {
+      final noEntry = RegExp(
+        r'No launchable activity found for ([A-Za-z0-9_.]+)',
+      ).firstMatch(message);
+      if (noEntry != null) {
+        // Keep it a PlatformException so _isExpectedToolFailure
+        // classifies it as a normal tool failure, not a crash.
+        return PlatformException(
+          code: error.code,
+          message:
+              'start_app 失败：未找到可启动入口（包名 ${noEntry.group(1)}）。'
+              '该应用可能未安装、已被停用，或这台机型/渠道版的包名不同'
+              '（例如三星版应用包名可能与通用版不一样）。'
+              '请先用 list_installed_apps 核对手机上实际的包名再启动，'
+              '不要反复重试同一个包名。',
+        );
+      }
+    }
+    return error;
   }
 
   /// Reads one foreground location through the Flutter geolocation plugin.

@@ -187,6 +187,21 @@ void main() {
       expect(manifest.matchesTarget('2.3.43', 129), isFalse);
     });
 
+    test('matches installed versionCode with split-per-abi offset', () {
+      // Regression: arm64 split-per-abi installs pubspec build 129 as
+      // Android versionCode 2129, and PackageInfo.buildNumber reports
+      // that, while the manifest/tag/patch name use raw build 129.
+      // The update dialog therefore never offered the delta patch.
+      final manifest = AperioUpdateManifest.tryParseJson(body)!;
+      expect(manifest.matchesInstalled('2.3.43', 2129), isTrue);
+      expect(manifest.matchesInstalled('2.3.43', 2130), isFalse);
+      expect(manifest.matchesTarget('2.3.44', 2130), isTrue);
+      expect(AperioUpdateManifest.canonicalInstalledBuild(2130), 130);
+      expect(AperioUpdateManifest.canonicalInstalledBuild(130), 130);
+      expect(AperioUpdateManifest.buildsMatch(130, 2130), isTrue);
+      expect(AperioUpdateManifest.buildsMatch(130, 131), isFalse);
+    });
+
     test('rejects malformed manifests', () {
       expect(AperioUpdateManifest.tryParseJson('not json'), isNull);
       expect(AperioUpdateManifest.tryParseJson('{}'), isNull);

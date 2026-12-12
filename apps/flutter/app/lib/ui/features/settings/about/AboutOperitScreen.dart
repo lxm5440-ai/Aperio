@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../common/OperitLogoMark.dart';
 import '../../../theme/OperitGlassSurface.dart';
 import '../../../../core/application/OperitBuildIdentity.dart';
+import '../../../../core/update/AperioDeltaUpdate.dart';
 import '../../../../core/update/AperioUpdateCheck.dart';
 
 final Uri _projectUri = Uri.parse('https://github.com/AAswordman/Operit2');
@@ -89,7 +90,14 @@ class _AboutHeaderState extends State<_AboutHeader> {
         packageInfo.buildNumber.trim().isEmpty) {
       throw StateError('Application package version or build number is empty.');
     }
-    return '${packageInfo.version}+${packageInfo.buildNumber}';
+    // buildNumber is the Android versionCode with the split-per-abi
+    // offset (2130 on arm64 for pubspec build 130); show the raw
+    // build so About matches the release tag (+130, not +2130).
+    final rawBuild = int.tryParse(packageInfo.buildNumber.trim());
+    final build = rawBuild == null
+        ? packageInfo.buildNumber.trim()
+        : '${AperioUpdateManifest.canonicalInstalledBuild(rawBuild)}';
+    return '${packageInfo.version}+$build';
   }
 
   /// Builds the application identity header.

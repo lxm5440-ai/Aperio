@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../../../l10n/generated/app_localizations.dart';
 import '../../../../settings/assistant_identity/AssistantIdentityStore.dart';
+import '../../VirtualAvatarOverlay.dart';
 
 import 'TopBarCapsuleModels.dart';
 
@@ -184,29 +185,24 @@ class _CapsuleAvatarRing extends StatelessWidget {
     return ValueListenableBuilder<AssistantIdentity>(
       valueListenable: AssistantIdentityStore.current,
       builder: (context, identity, _) {
-        final preset = assistantAvatarPresetColors[identity.aiAvatarStyle
-            .clamp(0, assistantAvatarPresetColors.length - 1)];
         final name = identity.assistantName.trim();
-        final avatar = Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[Color(preset[0]), Color(preset[1])],
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
+        // Virtual avatar in the top capsule: custom image when set,
+        // otherwise the painted virtual face in the chosen preset.
+        // Rebuilds from AssistantIdentityStore.current, so a name /
+        // avatar change (Settings or set_assistant_identity tool)
+        // refreshes here in place; the progress ring stays outside.
+        final avatar = SizedBox.square(
+          dimension: 22,
           child: identity.aiAvatarImagePath.isNotEmpty
-              ? Image.file(
-                  File(identity.aiAvatarImagePath),
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) =>
-                      _initial(name),
+              ? ClipOval(
+                  child: Image.file(
+                    File(identity.aiAvatarImagePath),
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        _initial(name),
+                  ),
                 )
-              : _initial(name),
+              : VirtualAvatarFace(styleIndex: identity.aiAvatarStyle),
         );
         final ring = fraction == null && active
             ? CircularProgressIndicator(
@@ -243,7 +239,16 @@ class _CapsuleAvatarRing extends StatelessWidget {
   }
 
   Widget _initial(String name) {
-    return Center(
+    return Container(
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: <Color>[Color(0xFF5E9CC4), Color(0xFFB9D9EE)],
+        ),
+      ),
+      alignment: Alignment.center,
       child: Text(
         name.isEmpty ? '欧' : name.characters.first,
         style: const TextStyle(

@@ -11,9 +11,9 @@ import '../assistant_identity/AssistantIdentityStore.dart';
 import '../models/SettingsModels.dart';
 
 /// Settings home / sidebar: search pinned at the top, then the assistant
-/// identity card (avatar + name + one status line, tapping opens the
-/// 专属助手 section where name/avatar/wake/virtual-face are edited — the
-/// card itself holds no switches), then plain grouped lists in four
+/// identity card (avatar + name + one status line, tapping opens 设备空间
+/// where avatar/name are edited at the top — the card itself holds no
+/// switches), then plain grouped lists in four
 /// sections （AI与模型 / 能力 / 外观与交互 / 数据与系统）. Every existing
 /// category stays reachable by scrolling; nothing new is invented and
 /// each switch lives on exactly one category page.
@@ -72,14 +72,15 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
         SettingsCategory.globalBehavior:
             '专属助手 唤醒词 光点 悬浮光点 悬浮 虚拟形象 头像 自动朗读 无障碍 shizuku root 应用接入 设备型号 电池 停止 取消',
         SettingsCategory.appearance: '外观 主题 壁纸 字体 气泡 头像形状',
-        SettingsCategory.accessLinks: '设备连接 远程',
+        SettingsCategory.accessLinks: '设备空间 设备连接 远程 头像 名字 小欧',
         SettingsCategory.data: '数据 备份 导出 导入 任务日志 错误日志',
         SettingsCategory.taskLog: '任务日志 记录 历史',
         SettingsCategory.about: '关于 版本 更新',
       };
 
   // Four sections only. The old 全局行为 page sits in 能力 as
-  // 助手与手机操控 (identity card above jumps to its 专属助手 section);
+  // 助手与手机操控 (entry list of small subpages); the identity card
+  // above jumps to 设备空间 (avatar/name edit at its top), not there.
   // 个人资料 moves to 数据与系统 so the top card is the one identity
   // entry. Token 用量 stays hidden on the phone home (chat top bar).
   static const List<_SettingsCategoryGroup> _groups =
@@ -172,7 +173,7 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
         const SizedBox(height: 12),
         _AssistantIdentityHeader(
           onTap: () =>
-              widget.onCategorySelected(SettingsCategory.globalBehavior),
+              widget.onCategorySelected(SettingsCategory.accessLinks),
         ),
       ],
       if (groups.isEmpty)
@@ -351,8 +352,8 @@ class SettingsCategoryTile extends StatelessWidget {
 }
 
 /// Assistant identity card at the very top of Settings: avatar, editable
-/// name (edited in 专属助手, reached by tapping) and one status line.
-/// Display only — no switches here, so nothing is duplicated.
+/// name (edited at the top of 设备空间, reached by tapping) and one
+/// status line. Display only — no switches here.
 class _AssistantIdentityHeader extends StatelessWidget {
   const _AssistantIdentityHeader({required this.onTap});
 

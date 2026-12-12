@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../l10n/generated/app_localizations.dart';
+import '../assistant_identity/AssistantIdentitySettingsCard.dart';
 import '../runtime/RuntimeSettingsPanel.dart';
 
 class AccessLinksSettingsPanel extends StatelessWidget {
@@ -11,12 +12,37 @@ class AccessLinksSettingsPanel extends StatelessWidget {
 
   final VoidCallback onOpenProfile;
 
-  /// Builds the combined device-space and browser-access settings page.
+  /// 设备空间 page: 头像与名字 edit at the top (the settings identity
+  /// card jumps here since v2.3.46), then the device-space panel and
+  /// the browser-access entry.
   @override
   Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
+        Material(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: const Padding(
+            padding: EdgeInsets.fromLTRB(14, 12, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Text(
+                  '头像与名字',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                SizedBox(height: 10),
+                AssistantIdentitySettingsCard(
+                  section: AssistantIdentitySection.identityEdit,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
         RuntimeSettingsPanel(embedded: true, onOpenProfile: onOpenProfile),
         const SizedBox(height: 2),
         _buildWebEntry(context),

@@ -27,15 +27,17 @@ void main() {
     expect(find.text('AGPL-3.0'), findsWidgets);
   });
 
-  testWidgets('about page preserves the exact installed build number', (
+  testWidgets('about page strips the split-per-abi versionCode offset', (
     tester,
   ) async {
+    // Android versionCode 2015 = pubspec build 15 + arm64 offset;
+    // About shows the raw build (+15) to match the release tag.
     _setPackageMetadata(version: '2.0.0', buildNumber: '2015');
     await _pumpAbout(tester);
     await tester.pumpAndSettle();
 
-    expect(find.text('版本 2.0.0+2015'), findsOneWidget);
-    expect(find.text('版本 2.0.0+15'), findsNothing);
+    expect(find.text('版本 2.0.0+15'), findsOneWidget);
+    expect(find.text('版本 2.0.0+2015'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

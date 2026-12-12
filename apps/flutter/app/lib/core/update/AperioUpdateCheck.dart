@@ -31,6 +31,7 @@ class AperioRelease {
     required this.notes,
     this.patchUrl,
     this.patchSize,
+    this.patchName,
     this.manifestUrl,
   });
   final String version;
@@ -43,6 +44,10 @@ class AperioRelease {
   /// Delta patch asset (`aperio-<from>-to-<to>.patch`), when published.
   final String? patchUrl;
   final int? patchSize;
+
+  /// Patch asset file name, checked against the manifest's patchName
+  /// so a stray/renamed .patch asset is never applied as the delta.
+  final String? patchName;
 
   /// `aperio-update.json` manifest asset, when published.
   final String? manifestUrl;
@@ -91,7 +96,12 @@ class AperioUpdateCheck {
   /// parse failure so manual checks can report it.
   static Future<AperioRelease?> checkLatest() async {
     final info = await PackageInfo.fromPlatform();
-    final currentBuild = int.tryParse(info.buildNumber) ?? 0;
+    // buildNumber is the Android versionCode, which carries the
+    // split-per-abi offset (arm64: 2130 for pubspec build 130);
+    // tags/manifests use the raw build, so normalize before comparing.
+    final currentBuild = AperioUpdateManifest.canonicalInstalledBuild(
+      int.tryParse(info.buildNumber) ?? 0,
+    );
     final resp = await http
         .get(
           Uri.parse(_api),
@@ -118,6 +128,7 @@ class AperioUpdateCheck {
       int? apkSize;
       String? patchUrl;
       int? patchSize;
+      String? patchName;
       String? manifestUrl;
       final assets = item['assets'];
       if (assets is List) {
@@ -135,6 +146,7 @@ class AperioUpdateCheck {
           } else if (name.endsWith('.patch')) {
             patchUrl = url;
             patchSize = size;
+            patchName = name;
           }
         }
       }
@@ -150,6 +162,7 @@ class AperioUpdateCheck {
         notes: item['body'] as String? ?? '',
         patchUrl: patchUrl,
         patchSize: patchSize,
+        patchName: patchName,
         manifestUrl: manifestUrl,
       );
       if (best == null ||
@@ -165,12 +178,20 @@ class AperioUpdateCheck {
   }
 
   static int _compare(String v1, int b1, String v2, int b2) {
-    final a = v1.split('.').map(int.parse).toList();
-    final b = v2.split('.').map(int.parse).toList();
+    List<int> parts(String v) =>
+        v.split('.').map((part) => int.tryParse(part) ?? 0).toList();
+    final a = parts(v1);
+    final b = parts(v2);
     for (var i = 0; i < 3; i++) {
-      if (a[i] != b[i]) return a[i].compareTo(b[i]);
+      final ai = i < a.length ? a[i] : 0;
+      final bi = i < b.length ? b[i] : 0;
+      if (ai != bi) return ai.compareTo(bi);
     }
-    return b1.compareTo(b2);
+    // Same version: compare raw builds, tolerating a versionCode
+    // offset on either side (130 vs 2130 is the same build).
+    if (AperioUpdateManifest.buildsMatch(b1, b2)) return 0;
+    return AperioUpdateManifest.canonicalInstalledBuild(b1)
+        .compareTo(AperioUpdateManifest.canonicalInstalledBuild(b2));
   }
 
   /// Fetches and validates the release manifest, or null when the
@@ -264,11 +285,18 @@ class _AperioUpdateDialogState extends State<_AperioUpdateDialog> {
   Future<void> _loadManifest() async {
     final manifest = await AperioUpdateCheck.fetchManifest(release);
     var delta = false;
-    if (manifest != null && release.patchUrl != null) {
+    if (manifest != null &&
+        release.patchUrl != null &&
+        release.patchName == manifest.patchName) {
       final info = await PackageInfo.fromPlatform();
+      // info.buildNumber is the versionCode (2130 on arm64 for
+      // pubspec build 130); matchesInstalled tolerates that offset,
+      // but normalize anyway so the intent stays explicit.
       delta = manifest.matchesInstalled(
         info.version,
-        int.tryParse(info.buildNumber) ?? 0,
+        AperioUpdateManifest.canonicalInstalledBuild(
+          int.tryParse(info.buildNumber) ?? 0,
+        ),
       );
     }
     if (!mounted) return;

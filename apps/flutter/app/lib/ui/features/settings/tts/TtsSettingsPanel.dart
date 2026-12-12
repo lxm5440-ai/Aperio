@@ -712,7 +712,8 @@ class TtsSettingsPanel extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
         TtsProviderSection(clients: clients, initiallyExpanded: true),
-        SttProviderSection(clients: clients, initiallyExpanded: true),
+        // 识别默认折叠，页面不一长串；点标题展开。
+        SttProviderSection(clients: clients, initiallyExpanded: false),
       ],
     );
   }

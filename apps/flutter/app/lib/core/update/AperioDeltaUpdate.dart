@@ -45,13 +45,33 @@ class AperioUpdateManifest {
   String get fromLabel => '$fromVersion+$fromBuild';
   String get toLabel => '$toVersion+$toBuild';
 
+  /// Strips the split-per-abi offset Flutter bakes into the Android
+  /// versionCode (`abiCode * 1000 + pubspecBuild`; arm64-v8a is abi 2,
+  /// so pubspec build 130 installs as versionCode 2130 and
+  /// PackageInfo.buildNumber reports "2130", while release tags, patch
+  /// names and this manifest all use the raw pubspec build 130).
+  /// Only apply this to an installed versionCode, never to a tag or
+  /// manifest build. Pubspec builds stay below 1000, so the remainder
+  /// is the raw build; the patch/APK SHA-256 checks still gate any
+  /// false match before anything is installed.
+  static int canonicalInstalledBuild(int versionCode) =>
+      versionCode >= 1000 ? versionCode % 1000 : versionCode;
+
+  /// True when two build numbers name the same pubspec build, allowing
+  /// one side to carry the split-per-abi versionCode offset above
+  /// (130 vs 2130). Version strings must still match exactly, and the
+  /// hash verification in the update flow rejects a wrong base APK.
+  static bool buildsMatch(int a, int b) =>
+      a == b || (a - b).abs() % 1000 == 0;
+
   /// True when a device running [version]+[build] can apply the patch.
+  /// [build] may be the raw pubspec build or the installed versionCode.
   bool matchesInstalled(String version, int build) =>
-      version == fromVersion && build == fromBuild;
+      version == fromVersion && buildsMatch(build, fromBuild);
 
   /// True when this manifest describes the release [version]+[build].
   bool matchesTarget(String version, int build) =>
-      version == toVersion && build == toBuild;
+      version == toVersion && buildsMatch(build, toBuild);
 
   static AperioUpdateManifest? tryParse(Object? decoded) {
     if (decoded is! Map<String, dynamic>) return null;
