@@ -93,11 +93,13 @@ class SettingsCategorySpec {
         description: l10n.settingsCategoryWorkspaceDescription,
         icon: Icons.folder_outlined,
       ),
-      SettingsCategory.globalBehavior => SettingsCategorySpec(
-        title: l10n.settingsCategoryGlobalBehaviorTitle,
-        subtitle: l10n.settingsCategoryGlobalBehaviorSubtitle,
-        description: l10n.settingsCategoryGlobalBehaviorDescription,
-        icon: Icons.tune_outlined,
+      // Hardcoded like 任务日志： the old 全局行为 page is presented as
+      // 助手与手机操控 under 能力， so the home list stays short.
+      SettingsCategory.globalBehavior => const SettingsCategorySpec(
+        title: '助手与手机操控',
+        subtitle: '专属助手 · 应用接入 · 语言与聊天习惯',
+        description: '助手名字与头像、唤醒、悬浮光点、应用接入和聊天习惯都在这里',
+        icon: Icons.smart_toy_outlined,
       ),
       SettingsCategory.appearance => SettingsCategorySpec(
         title: l10n.settingsCategoryAppearanceTitle,

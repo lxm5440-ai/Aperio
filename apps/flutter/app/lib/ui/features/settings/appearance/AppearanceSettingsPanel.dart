@@ -4613,12 +4613,12 @@ class _OneTapPreset {
 }
 
 const List<_OneTapPreset> _oneTapPresets = <_OneTapPreset>[
-  _OneTapPreset('暖色治愈', ThemeMode.light, 0xFFE8875A, 0xFFF2B880, 1.05),
+  _OneTapPreset('水彩云朵', ThemeMode.light, 0xFF5E9CC4, 0xFF9CC8E4, 1.05),
   _OneTapPreset('青蓝清爽', ThemeMode.light, 0xFF4C9EEB, 0xFF32B8C6, 1.05),
   _OneTapPreset('紫罗兰夜色', ThemeMode.dark, 0xFF8B5CF6, 0xFFEC4899, 1.05),
   _OneTapPreset('抹茶护眼', ThemeMode.light, 0xFF5C8D48, 0xFFB08B42, 1.1),
   _OneTapPreset('暖橙活力', ThemeMode.light, 0xFFE46F3D, 0xFF9C6A2F, 1.0),
-  _OneTapPreset('自动·跟随系统', ThemeMode.system, 0xFFE8875A, 0xFFF2B880, 1.05),
+  _OneTapPreset('自动·跟随系统', ThemeMode.system, 0xFF5E9CC4, 0xFF9CC8E4, 1.05),
 ];
 
 class _OneTapThemePresets extends StatelessWidget {

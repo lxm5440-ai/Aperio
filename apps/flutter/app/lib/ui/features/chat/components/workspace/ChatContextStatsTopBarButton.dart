@@ -31,10 +31,16 @@ class ChatContextStatsTopBarButton extends StatefulWidget {
     required this.viewModel,
     required this.currentChatId,
     this.processingStateListenable,
+    this.idleLabelOverride,
   });
 
   final ChatViewModel viewModel;
   final String? currentChatId;
+
+  /// Idle label shown instead of the context percentage, e.g.
+  /// 「新对话 · 本机」 when this capsule doubles as the chat title.
+  /// Active/error states keep their status label.
+  final String? idleLabelOverride;
   final ValueListenable<core_proxy.InputProcessingState>?
   processingStateListenable;
 
@@ -470,7 +476,7 @@ class _ChatContextStatsTopBarButtonState
     final localSyncActive = localSync.any(
       (item) => item.status == core_proxy.SpaceSyncStatus.syncing,
     );
-    final capsulePresentation = TopBarCapsuleResolver.resolve(
+    final resolvedPresentation = TopBarCapsuleResolver.resolve(
       TopBarActivitySnapshot(
         summary: _summary,
         loadingSummary: _loading,
@@ -487,6 +493,21 @@ class _ChatContextStatsTopBarButtonState
       ),
       l10n,
     );
+
+    final capsulePresentation =
+        widget.idleLabelOverride != null &&
+            resolvedPresentation.tone == TopBarCapsuleTone.idle
+        ? TopBarCapsulePresentation(
+            iconKey: resolvedPresentation.iconKey,
+            iconKind: resolvedPresentation.iconKind,
+            tone: resolvedPresentation.tone,
+            label: widget.idleLabelOverride!,
+            compactLabel: widget.idleLabelOverride,
+            tooltip: resolvedPresentation.tooltip,
+            progressFraction: resolvedPresentation.progressFraction,
+            contextPercentage: resolvedPresentation.contextPercentage,
+          )
+        : resolvedPresentation;
 
     final canCompact =
         widget.currentChatId?.trim().isNotEmpty == true &&

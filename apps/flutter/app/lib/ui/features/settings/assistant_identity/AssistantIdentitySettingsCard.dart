@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../../../../core/application/OperitBuildIdentity.dart';
 import 'AperioHotConfig.dart';
 import 'AssistantIdentityStore.dart';
 import 'HealthStatusLights.dart';
@@ -27,7 +26,7 @@ class AssistantIdentitySettingsCard extends StatefulWidget {
 
 class _AssistantIdentitySettingsCardState
     extends State<AssistantIdentitySettingsCard> {
-  static const _warmOrange = Color(0xFFE8875A);
+  static const _accentBlue = Color(0xFF5E9CC4);
 
   final _assistantNameController = TextEditingController();
   final _userAddressController = TextEditingController();
@@ -315,9 +314,9 @@ class _AssistantIdentitySettingsCardState
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
-          prefixIcon: Icon(icon, color: _warmOrange),
+          prefixIcon: Icon(icon, color: _accentBlue),
           filled: true,
-          fillColor: _warmOrange.withValues(alpha: 0.05),
+          fillColor: _accentBlue.withValues(alpha: 0.05),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 14,
@@ -325,18 +324,18 @@ class _AssistantIdentitySettingsCardState
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
             borderSide: BorderSide(
-              color: _warmOrange.withValues(alpha: 0.25),
+              color: _accentBlue.withValues(alpha: 0.25),
             ),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
             borderSide: BorderSide(
-              color: _warmOrange.withValues(alpha: 0.25),
+              color: _accentBlue.withValues(alpha: 0.25),
             ),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(16),
-            borderSide: const BorderSide(color: _warmOrange, width: 1.6),
+            borderSide: const BorderSide(color: _accentBlue, width: 1.6),
           ),
         ),
       ),
@@ -354,7 +353,7 @@ class _AssistantIdentitySettingsCardState
             width: 4,
             height: 16,
             decoration: BoxDecoration(
-              color: _warmOrange,
+              color: _accentBlue,
               borderRadius: BorderRadius.circular(2),
             ),
           ),
@@ -364,7 +363,7 @@ class _AssistantIdentitySettingsCardState
             style: const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
-              color: _warmOrange,
+              color: _accentBlue,
             ),
           ),
         ],
@@ -378,26 +377,6 @@ class _AssistantIdentitySettingsCardState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: _warmOrange.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: _warmOrange.withValues(alpha: 0.35)),
-            ),
-            child: Text(
-              '当前版本 $operitBuildMarker',
-              style: const TextStyle(
-                color: _warmOrange,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
         Text(
           '在这里手动填写，保存后它就按你定的名字和称呼来。',
           style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
@@ -632,7 +611,7 @@ class _AssistantIdentitySettingsCardState
         const SizedBox(height: 4),
         FilledButton.icon(
           onPressed: _loaded ? () => unawaited(_save()) : null,
-          style: FilledButton.styleFrom(backgroundColor: _warmOrange),
+          style: FilledButton.styleFrom(backgroundColor: _accentBlue),
           icon: Icon(_savedFlash ? Icons.check_rounded : Icons.save_outlined),
           label: Text(_savedFlash ? '已保存' : '保存'),
         ),

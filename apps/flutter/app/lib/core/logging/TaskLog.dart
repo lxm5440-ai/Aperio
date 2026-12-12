@@ -193,82 +193,132 @@ text = '${text.substring(0, maxChars)}…';
 return text;
 }
 
-/// Learning from history: finds the most similar finished task and
-/// returns a compact lesson (successful path to reuse, failed steps
-/// to avoid) so the second similar task runs the proven route
-/// instead of re-searching/re-screenshotting from scratch.
-/// Null when nothing is similar enough.
+/// Learning from history, strengthened into a reusable skill: finds
+/// similar finished tasks, aggregates their outcomes (how often this
+/// kind of task succeeded, average time), picks the leanest proven
+/// path (fewest tool calls, then fastest) as the skill steps with
+/// parameter keys as the template, and collects pitfalls from every
+/// similar failure. The second similar task then applies the skill
+/// directly instead of re-searching/re-screenshotting from scratch.
+/// Null when nothing is similar enough or no tool path was proven.
 Future<String?> similarTaskLesson(String title) async {
 await load();
 final query = _tokens(title);
 if (query.isEmpty) return null;
-TaskLogEntry? best;
-var bestScore = 0.0;
-TaskLogEntry? bestSuccess;
-var bestSuccessScore = 0.0;
+final scored = <(double, TaskLogEntry)>[];
 for (final entry in _entries) {
 if (entry.isRunning) continue;
 final other = _tokens(entry.title);
 if (other.isEmpty) continue;
 final shared = query.intersection(other).length;
 final score = shared / query.union(other).length;
-if (score > bestScore) { bestScore = score; best = entry; }
-if (entry.verdict == TaskVerdict.success && score > bestSuccessScore) {
-bestSuccessScore = score; bestSuccess = entry;
+if (score >= 0.18) scored.add((score, entry));
+}
+if (scored.isEmpty) return null;
+scored.sort((a, b) => b.$1.compareTo(a.$1));
+final similar = scored.take(8).map((e) => e.$2).toList();
+int toolCount(TaskLogEntry e) =>
+e.steps.where((s) => s.kind == 'toolCall').length;
+final successes = similar
+.where((e) => e.verdict == TaskVerdict.success && toolCount(e) > 0)
+.toList()
+..sort((a, b) {
+final byTools = toolCount(a).compareTo(toolCount(b));
+if (byTools != 0) return byTools;
+return (a.duration?.inMilliseconds ?? 1 << 62)
+.compareTo(b.duration?.inMilliseconds ?? 1 << 62);
+});
+// A proven success beats a slightly-more-similar cancelled run; with
+// no success, teach from the most similar failure that used tools.
+final best = successes.isNotEmpty
+? successes.first
+: similar.firstWhere(
+(e) => toolCount(e) > 0,
+orElse: () => similar.first,
+);
+if (toolCount(best) == 0) return null;
+final durations = <int>[
+for (final e in successes)
+if (e.duration != null) e.duration!.inMilliseconds,
+];
+final avgMs = durations.isEmpty
+? null
+: durations.reduce((a, b) => a + b) ~/ durations.length;
+final pitfalls = <String>{};
+for (final entry in similar) {
+for (final step in entry.steps) {
+if (step.ok == false) {
+pitfalls.add(clean('${step.title} ${step.detail}', 120));
 }
 }
-// A proven success beats a slightly-more-similar cancelled run.
-if (bestSuccess != null && bestSuccessScore >= 0.18) {
-best = bestSuccess; bestScore = bestSuccessScore;
 }
-if (best == null || bestScore < 0.18) return null;
-final entry = best;
-final failed = <String>[
-for (final s in entry.steps)
-if (s.ok == false) clean('${s.title} ${s.detail}', 120),
-].take(3).join('；');
 final buffer = StringBuffer()
-..writeln('【历史任务学习·第二次走成功路径】')
-..writeln('上次相似任务：${clean(entry.title, 120)}（${entry.verdict.label}'
-'${entry.duration == null ? '' : '，用时${formatDuration(entry.duration!)}'}）')
-..writeln('上次路径：${_concretePath(entry)}');
-if (entry.verdict == TaskVerdict.success) {
-buffer.writeln('这次直接复用上次成功路径提速：优先深链/直达工具，'
+..writeln('【历史任务学习·技能套用】')
+..writeln('相似任务共${similar.length}次，成功${successes.length}次'
+'${avgMs == null ? '' : '，成功平均用时${formatDuration(Duration(milliseconds: avgMs))}'}'
+'。上次相似任务：${clean(best.title, 120)}（${best.verdict.label}'
+'${best.duration == null ? '' : '，用时${formatDuration(best.duration!)}'}）')
+..writeln('技能步骤（按顺序套用，只替换参数值，不要换顺序绕路）：'
+'${_skillSteps(best)}');
+if (best.verdict == TaskVerdict.success) {
+buffer.writeln('这次直接套用上面技能提速：优先深链/直达工具，'
 '少绕搜索、少截图验证；QQ音乐放歌用 play_qq_music 深链直达歌曲，'
-'不要打开App逐级搜索截图。只在直达失败时才整句搜索兜底。');
+'不要打开App逐级搜索截图。只在某步直达失败时才整句搜索兜底，'
+'并说明偏离了哪一步。');
 } else {
 buffer.writeln('上次没成功，这次避开失败路径，换直达方式，不要原样重试。');
 }
-if (failed.isNotEmpty) buffer.writeln('上次失败步（避开）：$failed');
+if (pitfalls.isNotEmpty) {
+buffer.writeln('历史失败步（避开）：${pitfalls.take(4).join('；')}');
+}
 buffer.writeln('窗口失效/无UI树时靠自动恢复（刷新窗口/重连）继续，'
 '不要停下让用户重配，也不要换工具绕圈。');
 return buffer.toString().trim();
 }
 
-/// Concrete inner-tool path: package_proxy steps carry the real
-/// tool in detail (tool_name=...); naming only the proxy teaches
-/// nothing. Consecutive duplicates collapse, capped for prompt size.
-static String _concretePath(TaskLogEntry entry) {
-final names = <String>[];
+/// Skill step template: concrete inner-tool name plus its parameter
+/// keys (values are task-specific and replaced on reuse), e.g.
+/// `open_map_route(origin,destination) → click_element(text)`.
+/// Consecutive duplicates collapse, capped for prompt size.
+static String _skillSteps(TaskLogEntry entry) {
+final steps = <String>[];
 for (final step in entry.steps) {
 if (step.kind != 'toolCall') continue;
 final match = RegExp(r'tool_name=([^;；\s]+)').firstMatch(step.detail);
 final name = match?.group(1) ??
 step.title.replaceFirst('调用工具 ', '');
-if (names.isEmpty || names.last != name) names.add(name);
+final keys = <String>[];
+for (final pair in step.detail.split(RegExp(r'[;；]'))) {
+final eq = pair.indexOf('=');
+if (eq <= 0) continue;
+final key = pair.substring(0, eq).trim();
+if (key.isEmpty || key == 'tool_name' || keys.contains(key)) continue;
+if (RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(key)) keys.add(key);
 }
-if (names.isEmpty) return entry.pathSummary;
-final shown = names.take(12).join(' → ');
-return names.length > 12 ? '$shown → …共 ${names.length} 步' : shown;
+final label = keys.isEmpty ? name : '$name(${keys.take(4).join(',')})';
+if (steps.isEmpty || steps.last != label) steps.add(label);
+}
+if (steps.isEmpty) return entry.pathSummary;
+final shown = steps.take(12).join(' → ');
+return steps.length > 12 ? '$shown → …共 ${steps.length} 步' : shown;
 }
 
 static Set<String> _tokens(String text) {
-final cleanText = text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
+// Filler words carry no task identity; stripping them keeps short
+// titles ("帮我放一下歌" vs "放歌") similar enough to match.
+var stripped = text.toLowerCase();
+for (final filler in const [
+'帮我', '麻烦', '请', '一下', '我要', '我想', '给我', '的', '了', '吧', '吗', '呢',
+]) {
+stripped = stripped.replaceAll(filler, '');
+}
+final cleanText = stripped.replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
 final tokens = <String>{};
 for (var i = 0; i + 1 < cleanText.length; i++) {
 tokens.add(cleanText.substring(i, i + 2));
 }
-for (final word in RegExp(r'[a-z0-9]+').allMatches(text.toLowerCase())) {
+if (cleanText.length == 1) tokens.add(cleanText);
+for (final word in RegExp(r'[a-z0-9]+').allMatches(stripped)) {
 tokens.add(word.group(0)!);
 }
 return tokens;

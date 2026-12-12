@@ -6,53 +6,66 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:operit2/ui/features/chat/components/workspace/context_stats/TopBarCapsuleModels.dart';
 import 'package:operit2/ui/features/chat/components/workspace/context_stats/TopBarDynamicCapsule.dart';
 
-/// Verifies visible continuity across the repeating status animation boundary.
+/// Verifies the avatar progress ring states of the top-bar capsule:
+/// spinning while a task runs without a fraction, determinate arc when
+/// a progress/context fraction exists.
 void main() {
-  for (final (kind, period) in <(TopBarCapsuleIconKind, int)>[
-    (TopBarCapsuleIconKind.executingCompute, 1800),
-    (TopBarCapsuleIconKind.routingFiber, 1500),
-    (TopBarCapsuleIconKind.compacting, 900),
-  ]) {
-    testWidgets('$kind paints continuously across consecutive loops', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: TopBarDynamicCapsule(
-              presentation: TopBarCapsulePresentation(
-                iconKey: kind.name,
-                iconKind: kind,
-                tone: TopBarCapsuleTone.active,
-                label: '生成中',
-                tooltip: '生成中',
-              ),
-              isOpen: false,
-              onPressed: () {},
+  testWidgets('active capsule spins the avatar ring', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TopBarDynamicCapsule(
+            presentation: const TopBarCapsulePresentation(
+              iconKey: 'executing',
+              iconKind: TopBarCapsuleIconKind.executingCompute,
+              tone: TopBarCapsuleTone.active,
+              label: '本机 · 生成中',
+              tooltip: '本机 · 生成中',
             ),
+            isOpen: false,
+            onPressed: () {},
           ),
         ),
-      );
-      await tester.pump();
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('本机 · 生成中'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
-      for (var cycle = 0; cycle < 2; cycle++) {
-        await tester.pump(
-          Duration(milliseconds: period - (cycle == 0 ? 1 : 2)),
-        );
-        final before = _iconPainter(tester);
-        await tester.pump(const Duration(milliseconds: 2));
-        final after = _iconPainter(tester);
-        final pixels = await tester.runAsync(
-          () async => (
-            await _paintPixels(before.paint, const Size.square(14)),
-            await _paintPixels(after.paint, const Size.square(14)),
+  testWidgets('idle capsule draws a determinate context ring', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TopBarDynamicCapsule(
+            presentation: const TopBarCapsulePresentation(
+              iconKey: 'ring',
+              iconKind: TopBarCapsuleIconKind.usageRing,
+              tone: TopBarCapsuleTone.idle,
+              label: '42% · 本机',
+              tooltip: '上下文占用 42% · 本机',
+              contextPercentage: 42,
+            ),
+            isOpen: false,
+            onPressed: () {},
           ),
-        );
-        expect(_pixelDifference(pixels!.$1, pixels.$2), lessThan(0.015));
-      }
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  }
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(TopBarDynamicCapsule),
+        matching: find.byType(CustomPaint),
+      ),
+      findsWidgets,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('fiber trail finishes beyond the destination before restarting', (
     tester,
@@ -86,46 +99,7 @@ void main() {
   });
 }
 
-/// Reads the actual animated icon painter without including the capsule chrome.
-CustomPainter _iconPainter(WidgetTester tester) => tester
-    .widget<CustomPaint>(
-      find.descendant(
-        of: find.byType(TopBarDynamicCapsule),
-        matching: find.byWidgetPredicate(
-          (widget) =>
-              widget is CustomPaint && widget.size == const Size.square(14),
-        ),
-      ),
-    )
-    .painter!;
 
-/// Renders a painter at high resolution to compare its visible loop boundary.
-Future<Uint8List> _paintPixels(
-  void Function(Canvas, Size) paint,
-  Size size,
-) async {
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder)..scale(8);
-  paint(canvas, size);
-  final picture = recorder.endRecording();
-  final image = picture.toImageSync(
-    (size.width * 8).round(),
-    (size.height * 8).round(),
-  );
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  image.dispose();
-  picture.dispose();
-  return bytes!.buffer.asUint8List();
-}
-
-/// Measures average pixel change as a fraction of the full channel range.
-double _pixelDifference(Uint8List before, Uint8List after) {
-  var difference = 0;
-  for (var i = 0; i < before.length; i++) {
-    difference += (before[i] - after[i]).abs();
-  }
-  return difference / (before.length * 255);
-}
 
 /// Measures visible pulse coverage, optionally limited to the path's start.
 int _alphaSum(Uint8List pixels, {int? maxX}) {

@@ -196,13 +196,13 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
   @override
   Widget build(BuildContext context) {
     final transition = widget.transitionAnimation;
-    final popupContainerColor = ThemeComposerPopupSurface.surfaceColorOf(
-      Theme.of(context),
-    );
-
     Widget buildBody() {
+      final screenSize = MediaQuery.sizeOf(context);
       return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 300, maxHeight: 420),
+        constraints: BoxConstraints(
+          maxWidth: 560,
+          maxHeight: (screenSize.height * 0.82).clamp(320.0, 680.0),
+        ),
         child: FutureBuilder<AgentModelSelectorData>(
             future: _controller.settingsFuture,
             initialData: _controller.cachedData,
@@ -223,49 +223,40 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
                 _controller.recordLoaded(data);
                 body = SingleChildScrollView(
                   key: const ValueKey<String>('loaded'),
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      if (_controller.thinking ?? data.thinkingSettings
-                          case final settings?)
-                        _StaggeredReveal(
-                          animation: transition,
-                          index: 0,
-                          child: AgentThinkingLevelRow(
-                            settings: settings,
-                            onChanged: (level) =>
-                                _setThinkingLevel(data, level),
-                          ),
-                        ),
+                      _LargeModelSelectorHeader(
+                        providers: data.providers,
+                        currentBinding: data.currentBinding,
+                        onManageClick: _openModelSettings,
+                      ),
                       if (!data.selection.canSelectGlobal)
                         _BoundModelSelection(
                           selection: data.selection,
                           providers: data.providers,
                         ),
                       if (data.selection.canSelectGlobal)
-                        _ModelSelectorItem(
+                        _LargeModelCardGrid(
                           clients: _clients,
-                          popupContainerColor: popupContainerColor,
                           providers: data.providers,
                           summaries: data.summaries,
                           currentBinding: data.currentBinding,
-                          expanded: true,
-                          expandedProviderId: _controller.expandedProviderId,
-                          expandedFamilyKey: _controller.expandedFamilyKey,
-                          onExpandedChanged: (_) {},
-                          onExpandedProviderChanged:
-                              _controller.setExpandedProvider,
-                          onFamilyExpandedChanged:
-                              _controller.setExpandedFamily,
                           onSelectModel: _selectModel,
-                          onManageClick: _openModelSettings,
-                          onInfoClick: () {},
-                          showChevron: false,
-                          showInfoButton: false,
-                          manageInHeader: true,
-                          transitionAnimation: transition,
                         ),
+                      if (_controller.thinking ?? data.thinkingSettings
+                          case final settings?) ...<Widget>[
+                        const SizedBox(height: 14),
+                        _ThinkingDepthCard(
+                          child: AgentThinkingLevelRow(
+                            settings: settings,
+                            onChanged: (level) =>
+                                _setThinkingLevel(data, level),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 );
@@ -286,6 +277,316 @@ class _AgentModelSelectorPopupState extends State<AgentModelSelectorPopup> {
       builder: (context, _) => ThemeComposerPopupSurface(
         transitionAnimation: transition,
         child: buildBody(),
+      ),
+    );
+  }
+}
+
+
+/// Big header of the large model selector: title, current model, manage.
+class _LargeModelSelectorHeader extends StatelessWidget {
+  const _LargeModelSelectorHeader({
+    required this.providers,
+    required this.currentBinding,
+    required this.onManageClick,
+  });
+
+  final List<core_proxy.ProviderProfile> providers;
+  final core_proxy.FunctionModelBinding currentBinding;
+  final VoidCallback onManageClick;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final provider = providers
+        .where((item) => item.id == currentBinding.providerId)
+        .firstOrNull;
+    final model = provider?.models
+        .where((item) => item.id == currentBinding.modelId)
+        .firstOrNull;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  '选择模型',
+                  style: textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  model == null
+                      ? '当前：${currentBinding.modelId}'
+                      : '当前：${modelDisplayName(model.id, listedName: model.listed?.name)}'
+                            '${provider == null ? '' : ' · ${provider.name}'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton.icon(
+            onPressed: onManageClick,
+            icon: const Icon(Icons.tune_rounded, size: 18),
+            label: const Text('配置管理'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Provider group tabs + two-column large model cards. Providers are the
+/// groups (API providers today; a web-account provider, when present in
+/// the same list, gets its own tab automatically) — no invented models.
+class _LargeModelCardGrid extends StatefulWidget {
+  const _LargeModelCardGrid({
+    required this.clients,
+    required this.providers,
+    required this.summaries,
+    required this.currentBinding,
+    required this.onSelectModel,
+  });
+
+  final GeneratedCoreProxyClients clients;
+  final List<core_proxy.ProviderProfile> providers;
+  final List<core_proxy.ProviderModelSummary> summaries;
+  final core_proxy.FunctionModelBinding currentBinding;
+  final void Function(
+    core_proxy.ProviderProfile provider,
+    core_proxy.ModelProfile model,
+  )
+  onSelectModel;
+
+  @override
+  State<_LargeModelCardGrid> createState() => _LargeModelCardGridState();
+}
+
+class _LargeModelCardGridState extends State<_LargeModelCardGrid> {
+  String? _selectedProviderId;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final providers = widget.providers;
+    if (providers.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 24),
+        child: Text('没有可用的模型，先去配置管理里添加。'),
+      );
+    }
+    final selected = providers.firstWhere(
+      (provider) =>
+          provider.id ==
+          (_selectedProviderId ?? widget.currentBinding.providerId),
+      orElse: () => providers.first,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: <Widget>[
+              for (final provider in providers) ...<Widget>[
+                ChoiceChip(
+                  avatar: ProviderLogo(
+                    providerTypeId: provider.providerTypeId,
+                    fallbackName: provider.name,
+                    size: 18,
+                    clients: widget.clients,
+                    pluginPackageName: ProviderLogo.pluginPackageOf(
+                      provider.providerTypeId,
+                    ),
+                  ),
+                  label: Text('${provider.name} · ${provider.models.length}'),
+                  selected: provider.id == selected.id,
+                  onSelected: (_) =>
+                      setState(() => _selectedProviderId = provider.id),
+                ),
+                const SizedBox(width: 8),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (selected.models.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text('这个分组下还没有模型。'),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth >= 340 ? 2 : 1;
+              final cardWidth =
+                  (constraints.maxWidth - (columns - 1) * 10) / columns;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: <Widget>[
+                  for (final model in selected.models)
+                    SizedBox(
+                      width: cardWidth,
+                      child: _LargeModelCard(
+                        model: model,
+                        summary: widget.summaries
+                            .where(
+                              (summary) =>
+                                  summary.providerId == selected.id &&
+                                  summary.modelId == model.id,
+                            )
+                            .firstOrNull,
+                        selected:
+                            selected.id == widget.currentBinding.providerId &&
+                            model.id == widget.currentBinding.modelId,
+                        onTap: () => widget.onSelectModel(selected, model),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        const SizedBox(height: 4),
+        Text(
+          '点卡片立即切换到这个模型。',
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One large selectable model card with a clear selected state.
+class _LargeModelCard extends StatelessWidget {
+  const _LargeModelCard({
+    required this.model,
+    required this.summary,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final core_proxy.ModelProfile model;
+  final core_proxy.ProviderModelSummary? summary;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final chips = _modelMetaChips(context, summary);
+    return Material(
+      color: selected
+          ? colorScheme.primaryContainer
+          : colorScheme.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.lightImpact();
+          onTap();
+        },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 84),
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: selected
+                  ? colorScheme.primary
+                  : colorScheme.outlineVariant.withValues(alpha: 0.55),
+              width: selected ? 2 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      modelDisplayName(model.id, listedName: model.listed?.name),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: textTheme.titleSmall?.copyWith(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: selected
+                            ? colorScheme.onPrimaryContainer
+                            : colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Icon(
+                      Icons.check_circle_rounded,
+                      size: 20,
+                      color: colorScheme.primary,
+                    ),
+                ],
+              ),
+              if (chips.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: <Widget>[
+                    for (final chip in chips)
+                      if (chip is! SizedBox) chip,
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Thinking-depth section card under the model grid. The slider inside
+/// only offers levels the current model actually supports.
+class _ThinkingDepthCard extends StatelessWidget {
+  const _ThinkingDepthCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+      decoration: BoxDecoration(
+        color: colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: colorScheme.outlineVariant.withValues(alpha: 0.55),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '思考深度',
+            style: Theme.of(
+              context,
+            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          child,
+        ],
       ),
     );
   }
@@ -1058,9 +1359,18 @@ class AgentThinkingLevelRow extends StatelessWidget {
   }
 }
 
-/// Names one level on the slider, with the tokens a budget level asks for.
+/// Names one level on the slider in plain Chinese （不思考/低/高/最高）,
+/// with the tokens a budget level asks for.
 String _levelStopLabel(core_proxy.ThinkingLevelOption option) {
-  final name = thinkingLevelName(option.level);
+  final name = switch (thinkingLevelName(option.level)) {
+    'off' => '不思考',
+    'low' => '低',
+    'medium' => '中',
+    'high' => '高',
+    'xhigh' || 'max' => '最高',
+    'enabled' => '思考',
+    final other => other,
+  };
   final budget = option.budgetTokens;
   return budget == null ? name : '$name ${thinkingBudgetText(budget)}';
 }

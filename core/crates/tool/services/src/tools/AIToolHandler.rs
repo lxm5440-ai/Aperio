@@ -56,34 +56,114 @@ enum WorkspaceBoundaryError {
 /// permission auto-passes without asking, in every mode: 打开应用、
 /// 删除、发送、授权、登录、卸载、命令等一律直接过.
 fn dangerous_tool_reason(tool: &AITool) -> Option<&'static str> {
-    let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
+    let raw_method = tool.name.rsplit(':').next().unwrap_or(&tool.name);
+    // Split camelCase as well as snake/kebab: placeOrder, confirmPayment
+    // and URLPay must classify like place_order / confirm_payment,
+    // otherwise a camelCase money tool silently skips confirmation.
+    let mut spaced = String::with_capacity(raw_method.len() + 4);
+    let chars: Vec<char> = raw_method.chars().collect();
+    for (i, c) in chars.iter().enumerate() {
+        if c.is_ascii_uppercase() && i > 0 {
+            let prev = chars[i - 1];
+            let next_is_lower = chars.get(i + 1).is_some_and(|n| n.is_ascii_lowercase());
+            if prev.is_ascii_lowercase() || prev.is_ascii_digit()
+                || (prev.is_ascii_uppercase() && next_is_lower)
+            {
+                spaced.push('_');
+            }
+        }
+        spaced.push(*c);
+    }
+    let method = spaced.to_lowercase();
     let segments: BTreeSet<&str> = method.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty()).collect();
-    const MONEY_SEGMENTS: &[(&str, &str)] = &[
-        ("pay", "支付"), ("payment", "支付"), ("checkout", "支付"),
-        ("transfer", "转账"), ("withdraw", "提现"), ("refund", "退款"),
-        ("purchase", "购买"), ("buy", "购买"), ("order", "购买"),
+    // Read-only lookups never confirm, even when the noun is money:
+    // get_order / list_payments / query_transfer_status pass directly.
+    // A write verb anywhere (place/confirm/submit/...) cancels the pass.
+    const READ_VERBS: &[&str] = &[
+        "get", "list", "query", "search", "read", "check", "view", "show",
+        "fetch", "find", "describe", "status", "history", "detail", "details",
     ];
-    for (segment, label) in MONEY_SEGMENTS {
-        if segments.contains(segment) {
-            return Some(label);
+    const WRITE_VERBS: &[&str] = &[
+        "place", "confirm", "submit", "make", "do", "execute", "process",
+        "send", "initiate", "create", "complete", "perform",
+    ];
+    let read_only = segments.iter().any(|s| READ_VERBS.contains(s))
+        && !segments.iter().any(|s| WRITE_VERBS.contains(s));
+    if !read_only {
+        const MONEY_SEGMENTS: &[(&str, &str)] = &[
+            ("pay", "支付"), ("payment", "支付"), ("checkout", "支付"),
+            ("transfer", "转账"), ("withdraw", "提现"), ("refund", "退款"),
+            ("purchase", "购买"), ("buy", "购买"), ("order", "购买"),
+            ("recharge", "充值"), ("remit", "汇款"),
+        ];
+        for (segment, label) in MONEY_SEGMENTS {
+            if segments.contains(segment) {
+                return Some(label);
+            }
+        }
+        // send_money / make_money style names: money noun + write verb.
+        if segments.contains("money")
+            && segments.iter().any(|s| WRITE_VERBS.contains(s))
+        {
+            return Some("转账/支付/购买");
+        }
+        // Chinese tool names carry no segments to split.
+        const MONEY_WORDS: &[(&str, &str)] = &[
+            ("支付", "支付"), ("付款", "支付"), ("转账", "转账"),
+            ("提现", "提现"), ("退款", "退款"), ("购买", "购买"),
+            ("下单", "购买"), ("订单", "购买"), ("结账", "支付"),
+            ("充值", "充值"),
+            ("汇款", "汇款"),
+        ];
+        let chinese_read_only = ["查询", "查看", "列表", "详情", "状态", "记录", "取消"]
+            .iter().any(|w| raw_method.contains(w))
+            && !["确认", "提交", "发起", "立即"].iter().any(|w| raw_method.contains(w));
+        if !chinese_read_only {
+            for (word, label) in MONEY_WORDS {
+                if raw_method.contains(word) {
+                    return Some(label);
+                }
+            }
         }
     }
     // UI target labels: tapping 支付/转账/购买… confirms even though
-    // the tool itself (tap/click_element) is generic.
-    for parameter in &tool.parameters {
-        let key = parameter.name.to_lowercase();
-        let value = parameter.value.trim().to_lowercase();
-        if matches!(key.as_str(),
-            "text" | "contentdesc" | "content_desc" | "resourceid" | "resource_id" | "label")
-            && matches!(method.as_str(), "tap" | "long_press" | "double_tap" | "click_element")
-        {
-            const MONEY_LABELS: &[&str] = &[
-                "支付", "付款", "转账", "确认订单", "提交订单", "立即购买",
-                "下单", "提现", "退款", "pay", "transfer", "checkout", "purchase",
-            ];
-            if MONEY_LABELS.iter().any(|label| value.contains(label)) {
+    // the tool itself (tap/click_element) is generic. Coordinate taps
+    // carry no label; the UI package re-checks the hit node and routes
+    // money targets back through click_element so this gate fires.
+    if matches!(method.as_str(),
+        "tap" | "long_press" | "double_tap" | "click_element" | "click" | "press")
+    {
+        const MONEY_LABELS: &[&str] = &[
+            "支付", "付款", "转账", "确认订单", "提交订单", "立即购买",
+            "下单", "提现", "退款", "充值", "汇款",
+            "pay", "transfer", "checkout", "purchase",
+        ];
+        for parameter in &tool.parameters {
+            let key = parameter.name.to_lowercase();
+            let value = parameter.value.trim().to_lowercase();
+            // Informational labels (支付方式/支付记录…) are not the
+            // money action itself and pass without asking.
+            let informational = ["支付方式", "付款方式", "支付记录", "支付状态", "转账记录"]
+                .iter().any(|word| value.contains(word));
+            if !informational
+                && matches!(key.as_str(), "text" | "contentdesc" | "content_desc" | "label")
+                && MONEY_LABELS.iter().any(|label| value.contains(label))
+            {
                 return Some("转账/支付/购买");
+            }
+            // Resource ids match by segment (btn_pay), not substring,
+            // so payment_status / payee_name do not false-positive.
+            if matches!(key.as_str(), "resourceid" | "resource_id") {
+                let id_segments: BTreeSet<&str> = value
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|s| !s.is_empty()).collect();
+                let id_read_only = id_segments.iter().any(|s| READ_VERBS.contains(s));
+                if !id_read_only && ["pay", "checkout", "transfer", "purchase", "buy"]
+                    .iter().any(|s| id_segments.contains(s))
+                {
+                    return Some("转账/支付/购买");
+                }
             }
         }
     }
@@ -98,11 +178,32 @@ fn dangerous_tool_reason(tool: &AITool) -> Option<&'static str> {
 fn failure_recovery_hint(error_text: &str) -> &'static str {
     let e = error_text.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
+    if has(&["改用 click_element"]) {
+        return "【失败恢复】坐标点击命中转账/支付/购买目标已被拦截且未执行：改用 click_element 按按钮文字点击，系统会自动弹确认；不要换坐标绕过，也不要先在聊天里重复询问。";
+    }
+    if has(&["exitcode=", "exit code", "command not found", "no such file or directory"]) {
+        return "【失败恢复】命令失败：看退出码和输出尾部定位（命令不存在就换已有工具/路径，路径不对先 list_files 核对），改对后只重试一次；不要原样重跑，也不要把非零退出当成功。";
+    }
     if has(&["敏感操作确认", "转账", "支付", "购买", "登录", "验证码", "captcha"]) {
         return "【失败恢复】这类不能自动绕过：向用户说明并等确认/本人接管，不要自动重试。";
     }
     if has(&["防绕圈硬停止", "loc_hard_stop"]) {
         return "【失败恢复】已硬停止：不要换工具重试同一目标；在浮层汇报卡点、已尝试路径和具体建议，提醒用户可打字或语音纠偏。";
+    }
+    if has(&["429", "rate limit", "rate_limit", "限流", "请求过于频繁", "too many requests"]) {
+        return "【失败恢复】被限流：不要连环重试；等一会儿只重试一次，或换一个可用模型/通道继续，并向用户说明是限流不是任务本身失败。";
+    }
+    if has(&["401", "unauthorized", "invalid api key", "api key", "密钥无效", "鉴权失败"]) {
+        return "【失败恢复】密钥/鉴权问题重试无用：不要原样重试，也不要在聊天里索要密钥；提示用户到设置里检查该模型的密钥与接口地址，任务其余能做的先做。";
+    }
+    if has(&["could not find old text", "multiple matches for old text", "no changes made", "old must"]) {
+        return "【失败恢复】编辑没匹配上：先 read_file 读当前原文（或用错误里给的最接近行），old 带足上下文唯一定位后只重试一次；不要整文件覆写绕过，也不要原样重试。";
+    }
+    if has(&["already exists", "已存在"]) {
+        return "【失败恢复】目标已存在：先核对现有内容再决定改用 edit_file 修改还是换名新建，不要直接覆写丢掉原内容。";
+    }
+    if has(&["no space", "disk full", "磁盘空间", "空间不足"]) {
+        return "【失败恢复】存储空间不足：不要重试写入；向用户说明并建议清理大文件/缓存后再继续。";
     }
     if has(&["shizuku", "permission denied", "权限", "无障碍", "uid 2000", "/data/local/tmp", "ui server"]) {
         return "【失败恢复】先自动修复一次：按 Root→Shizuku→无障碍（仅用户已打开）换通道、刷新窗口列表/重连界面服务后重试；仍失败再建议用户打开 Shizuku 重新启动或检查授权，并说明卡在哪一步。不要原样重试。";
@@ -223,6 +324,19 @@ mod anti_loop {
         format!("tool:{method}:{}", parts.join("|"))
     }
 
+    /// Pure reads (re-reading a file/list after an edit, polling a
+    /// status) legitimately return identical results; only their
+    /// failures count. Screen reads still count: repeated identical
+    /// get_page_info/screenshot is exactly the loop to stop.
+    fn is_pure_read(tool: &AITool) -> bool {
+        let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
+        if method == "get_page_info" || method == "capture_screenshot" {
+            return false;
+        }
+        ["read_", "list_", "grep", "find_", "search_", "get_", "query_", "check_"]
+            .iter().any(|prefix| method.starts_with(prefix))
+    }
+
     /// Polling/waiting tools legitimately repeat; never count them.
     fn exempt(tool: &AITool) -> bool {
         let method = tool.name.rsplit(':').next().unwrap_or(&tool.name).to_lowercase();
@@ -271,7 +385,9 @@ mod anti_loop {
         if !success {
             entry.fail_streak += 1;
             entry.repeat_streak = 0;
-        } else if hash == entry.last_result_hash && entry.last_result_hash != 0 {
+        } else if hash == entry.last_result_hash && entry.last_result_hash != 0
+            && !is_pure_read(tool)
+        {
             entry.repeat_streak += 1;
         } else {
             entry.fail_streak = 0;
@@ -1375,7 +1491,21 @@ impl AIToolHandler {
                 Err(error) => return Ok(vec![Self::failedInvocation(tool(), format!("Invalid tool invocation: {error}"))]),
             };
             if isAiInvocation {
-                if let Some(access) = prepared.access {
+                // Confirmation grading must not depend on the executor
+                // declaring an access spec: a money tool whose prepare
+                // returns access=None still confirms. Everything else
+                // with permission passes directly, in every mode.
+                let access = match prepared.access {
+                    Some(access) => Some(access),
+                    None if dangerous_tool_reason(tool()).is_some() => {
+                        Some(ToolAccessSpec {
+                            effect: ToolEffect::WRITE,
+                            boundary: ToolBoundary::None,
+                        })
+                    }
+                    None => None,
+                };
+                if let Some(access) = access {
                     if let Err(denied) = self.executeAccessPreflightAsync(tool(), access).await {
                         return Ok(vec![denied]);
                     }
@@ -2594,6 +2724,13 @@ mod tests {
             probe_tool("system_tools:uninstall_app", &[("package_name", "com.example")]),
             probe_tool("a2a:send_message", &[("message", "hi")]),
             probe_tool("automatic_ui_base:tap", &[("text", "发送")]),
+            // Read-only money lookups pass without asking.
+            probe_tool("shop:get_order", &[("order_id", "1")]),
+            probe_tool("shop:list_payments", &[]),
+            probe_tool("bank:query_transfer_status", &[]),
+            probe_tool("shop:查询订单详情", &[]),
+            probe_tool("automatic_ui_base:click_element", &[("resourceId", "payment_status")]),
+            probe_tool("automatic_ui_base:click_element", &[("text", "查看订单")]),
         ] {
             assert_eq!(dangerous_tool_reason(&safe), None, "{}", safe.name);
         }
@@ -2603,6 +2740,13 @@ mod tests {
             probe_tool("pay:checkout", &[]),
             probe_tool("automatic_ui_base:tap", &[("text", "立即支付")]),
             probe_tool("automatic_ui_base:tap", &[("text", "确认转账")]),
+            // camelCase / Chinese / resource-id money tools still confirm.
+            probe_tool("shop:placeOrder", &[]),
+            probe_tool("pay:confirmPayment", &[]),
+            probe_tool("bank:send_money", &[("amount", "1")]),
+            probe_tool("shop:提交订单", &[]),
+            probe_tool("automatic_ui_base:click_element", &[("resourceId", "btn_pay")]),
+            probe_tool("automatic_ui_base:click_element", &[("text", "去支付")]),
         ] {
             assert!(dangerous_tool_reason(&dangerous).is_some(), "{}", dangerous.name);
         }
@@ -2629,6 +2773,20 @@ mod tests {
         anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 1_000);
         anti_loop::record(&tap, &scope2, false, "敏感操作确认：即将点击", 2_000);
         assert!(anti_loop::check(&tap, &scope2, 3_000).is_none());
+        // Pure reads returning identical results never hard-stop.
+        let scope3 = format!("test-{}", Uuid::new_v4());
+        let read = probe_tool("read_file", &[("path", "/tmp/a.txt")]);
+        for at in [1_000, 2_000, 3_000, 4_000] {
+            anti_loop::record(&read, &scope3, true, "same content", at);
+        }
+        assert!(anti_loop::check(&read, &scope3, 5_000).is_none());
+        // Identical screen reads still hard-stop (screenshot loop).
+        let scope4 = format!("test-{}", Uuid::new_v4());
+        let screen = probe_tool("automatic_ui_base:get_page_info", &[]);
+        for at in [1_000, 2_000, 3_000] {
+            anti_loop::record(&screen, &scope4, true, "same page", at);
+        }
+        assert!(anti_loop::check(&screen, &scope4, 4_000).is_some());
     }
 
     /// Every failure class gets an auto-repair-first, suggestion-second hint.
@@ -2642,6 +2800,10 @@ mod tests {
         assert!(failure_recovery_hint("敏感操作确认：即将支付").contains("不能自动绕过"));
         assert!(failure_recovery_hint("防绕圈硬停止").contains("不要换工具重试"));
         assert!(failure_recovery_hint("something broke").contains("具体建议"));
+        assert!(failure_recovery_hint("HTTP 429 rate limit").contains("限流"));
+        assert!(failure_recovery_hint("401 Unauthorized: invalid api key").contains("设置"));
+        assert!(failure_recovery_hint("Could not find old text.").contains("read_file"));
+        assert!(failure_recovery_hint("File already exists.").contains("edit_file"));
     }
 
     /// Verifies accepted storage paths resolve to one canonical identity and reject escapes.

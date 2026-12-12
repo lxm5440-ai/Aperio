@@ -199,6 +199,28 @@ impl StandardFileSystemTools {
     }
 
     #[allow(non_snake_case)]
+    /// Read-back verification for text writes: a write that reports
+    /// success but does not read back byte-identical is a failure the
+    /// model must see, not a silent false success. Returns an error
+    /// message on mismatch/unreadable, None when verified.
+    fn verifyWrittenText(
+        vfs: &VisualFileSystem,
+        path: &str,
+        expected: &str,
+    ) -> Option<String> {
+        match vfs.readFile(path) {
+            Ok(actual) if actual == expected => None,
+            Ok(actual) => Some(format!(
+                "写入后回读不一致：{path} 期望 {} 字节、实际 {} 字节。不要假报成功，先 read_file 核对当前内容再决定重写还是编辑。",
+                expected.len(),
+                actual.len()
+            )),
+            Err(error) => Some(format!(
+                "写入后回读失败：{path}（{error}）。不要假报成功，先确认文件状态再继续。"
+            )),
+        }
+    }
+
     /// Lists directory entries through the visual file system or the owning device.
     pub async fn listFiles(&self, tool: &AITool) -> ToolResult {
         let tool = &route_file!(self, tool, self.fileRouting.prepare(tool, &["path"]));
@@ -663,15 +685,29 @@ impl StandardFileSystemTools {
         };
         let append = parameterBool(tool, "append");
         let vfs = self.vfs();
-        let originalContent = vfs.readFile(&path).unwrap_or_default();
+        let originalRead = vfs.readFile(&path);
+        let originalContent = originalRead.clone().unwrap_or_default();
 
         match self.writeMappedText(&vfs, &path, &content, append) {
             Ok(()) => {
+                // Append can only be verified when the original was
+                // readable; overwrite always verifies against content.
+                let expected = if append {
+                    originalRead.as_ref().ok()
+                        .map(|original| format!("{original}{content}"))
+                } else {
+                    Some(content.clone())
+                };
+                if let Some(expected) = &expected {
+                    if let Some(error) = Self::verifyWrittenText(&vfs, &path, expected) {
+                        return toolError(tool, fileOperationDataToString(&error), error);
+                    }
+                }
                 let operation = if append { "append" } else { "write" };
                 let details = if append {
-                    format!("Content appended to {path}")
+                    format!("Content appended to {path} (read-back verified when original was readable)")
                 } else {
-                    format!("Content written to {path}")
+                    format!("Content written to {path} (read-back verified)")
                 };
                 let newContent = if append {
                     format!("{originalContent}{content}")
@@ -1259,19 +1295,24 @@ impl StandardFileSystemTools {
         }
         let diffContent = fileTextDiff("", &newContent, None);
         match self.writeMappedText(&vfs, &path, &newContent, false) {
-            Ok(()) => successData(
+            Ok(()) => {
+                if let Some(error) = Self::verifyWrittenText(&vfs, &path, &newContent) {
+                    return toolError(tool, String::new(), error);
+                }
+                successData(
                 tool,
                 ToolResultData::FileApplyResultData(FileApplyResultData {
                     operation: fileOperationData(
                         "create",
                         &path,
                         true,
-                        format!("Successfully created file: {path}"),
+                        format!("Successfully created file: {path} (read-back verified)"),
                     ),
                     aiDiffInstructions: String::new(),
                     diffContent: Some(diffContent),
                 }),
-            ),
+                )
+            }
             Err(error) => toolError(
                 tool,
                 String::new(),
@@ -1325,19 +1366,24 @@ impl StandardFileSystemTools {
                 Err(error) => return toolError(tool, String::new(), error),
             };
         match self.writeMappedText(&vfs, &path, &mergedContent, false) {
-            Ok(()) => successData(
-                tool,
-                ToolResultData::FileApplyResultData(FileApplyResultData {
-                    operation: fileOperationData(
-                        "edit",
-                        &path,
-                        true,
-                        format!("Successfully edited file: {path}"),
-                    ),
-                    aiDiffInstructions: String::new(),
-                    diffContent: Some(diffContent),
-                }),
-            ),
+            Ok(()) => {
+                if let Some(error) = Self::verifyWrittenText(&vfs, &path, &mergedContent) {
+                    return toolError(tool, String::new(), error);
+                }
+                successData(
+                    tool,
+                    ToolResultData::FileApplyResultData(FileApplyResultData {
+                        operation: fileOperationData(
+                            "edit",
+                            &path,
+                            true,
+                            format!("Successfully edited file: {path} (read-back verified)"),
+                        ),
+                        aiDiffInstructions: String::new(),
+                        diffContent: Some(diffContent),
+                    }),
+                )
+            }
             Err(error) => toolError(
                 tool,
                 String::new(),
@@ -1913,6 +1959,37 @@ struct FileTextEdit {
     replacement: String,
 }
 
+/// Edit-mismatch feedback: name the closest current line (by shared
+/// trimmed prefix with old's first non-empty line) so the model can
+/// fix `old` in one retry instead of re-reading the whole file.
+fn closestLineHint(base: &str, old: &str) -> String {
+    let wanted = old.lines().map(str::trim).find(|line| !line.is_empty())
+        .unwrap_or("");
+    let mut best: Option<(usize, usize, &str)> = None;
+    for (index, line) in base.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || wanted.is_empty() {
+            continue;
+        }
+        let shared = trimmed.chars().zip(wanted.chars())
+            .take_while(|(a, b)| a == b).count();
+        let contains = trimmed.contains(wanted) || wanted.contains(trimmed);
+        let score = shared + if contains { 1000 } else { 0 };
+        if score > 0 && best.is_none_or(|(best_score, _, _)| score > best_score) {
+            best = Some((score, index + 1, line));
+        }
+    }
+    match best {
+        Some((_, line_no, line)) => {
+            let excerpt: String = line.trim().chars().take(160).collect();
+            format!(
+                "Could not find old text. Closest current line is {line_no}: `{excerpt}`. Copy the current text including indentation and line breaks, with enough surrounding context to identify one location."
+            )
+        }
+        None => "Could not find old text. Copy the current text including indentation and line breaks.".into(),
+    }
+}
+
 /// Applies a Pi-style exact or text-normalized edit and computes its diff before writing.
 fn editFileText(original: &str, old: &str, new: &str) -> Result<(String, String), String> {
     let (bom, source) = match original.strip_prefix('\u{feff}') {
@@ -1934,7 +2011,7 @@ fn editFileText(original: &str, old: &str, new: &str) -> Result<(String, String)
             let normalized = normalizeFileEditMatch(&base);
             let wanted = normalizeFileEditMatch(&old);
             let start = uniqueFileTextMatch(&normalized, &wanted)?
-                .ok_or("Could not find old text. Copy the current text including indentation and line breaks.")?;
+                .ok_or_else(|| closestLineHint(&base, &old))?;
             let end = start + wanted.len();
             let sourceLines = fileTextLineStarts(&base);
             let normalizedLines = fileTextLineStarts(&normalized);

@@ -1159,16 +1159,25 @@ internal class AndroidUiServer(private val context: Context) {
         OperationOverlayService.hide(context, bringFront = false)
     }
 
-    /** Releases hosted screens after automation completes without terminating the reusable window server. */
+    /**
+     * Automation finished (complete_ui_operation, chat inactive, or
+     * app detached all funnel here through focus_window
+     * close_windows=true): the popped virtual screen is NOT closed
+     * automatically. It stays up after the task ends so the user can
+     * review what happened, and only the user closes it — the window
+     * chrome menu's Close, an explicit stop-app (closePackage), or
+     * the overlay pill's 停止/回对话 for the pill itself. The overlay
+     * is likewise left alone instead of hiding and yanking the chat
+     * to the front. Only run-scoped state is reset: the resume
+     * checkpoint and the launch de-dupe cache, so the next task
+     * starts clean and can re-launch the same app on the kept screen.
+     */
     @Synchronized
     fun closeWindows() {
         check(!released) { "Android window owner has been released" }
-        liveServer()?.let { call(it, JSONObject().put("operation", "close_windows")) }
         lastLaunchComponent = null
         lastLaunchResult = null
         clearCheckpoint()
-        // Operation finished: hide the mini-window and return to chat.
-        OperationOverlayService.hide(context, bringFront = true)
     }
 
     /** Disposes windows through Host scheduling without blocking Android's lifecycle thread. */

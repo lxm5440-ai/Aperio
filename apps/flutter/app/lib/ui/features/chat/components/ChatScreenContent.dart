@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../../../core/application/OperitBuildIdentity.dart';
 import '../../../../core/host/AppToastController.dart';
 import '../../settings/assistant_identity/AssistantIdentityStore.dart';
 import '../../../../core/proxy/generated/CoreProxyModels.g.dart' as core_proxy;
@@ -23,7 +22,6 @@ import 'dart:ui' as ui;
 
 import 'ChatArea.dart';
 import 'VirtualAvatarOverlay.dart';
-import 'NewChatIntro.dart';
 import 'ChatLayoutMetrics.dart';
 import 'ChatMultiSelectBar.dart';
 import 'ChatScrollNavigator.dart';
@@ -316,18 +314,19 @@ class ChatScreenContent extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: NewChatIntroOverlay(
-                            currentChatId: currentChatId,
-                            isChatEmpty:
-                                !loading &&
-                                messages.isEmpty &&
-                                errorMessage == null,
-                            isSwitching: loading || isPreparingChatSwitch,
+                      if (!loading &&
+                          !isPreparingChatSwitch &&
+                          messages.isEmpty &&
+                          errorMessage == null)
+                        Positioned.fill(
+                          child: _EmptyChatGreeting(
+                            identity: identity,
+                            onSend: (text) {
+                              messageController.text = text;
+                              onSendMessage();
+                            },
                           ),
                         ),
-                      ),
                       if (!isPreparingChatSwitch && statusLaneInset > 0)
                         Positioned(
                           left: 0,
@@ -357,7 +356,10 @@ class ChatScreenContent extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (!isPreparingChatSwitch && !isMultiSelectMode && showInput)
+                if (!isPreparingChatSwitch &&
+                    !isMultiSelectMode &&
+                    showInput &&
+                    messages.isNotEmpty)
                   QuickPhraseBar(
                     clients: viewModel.clients,
                     messages: messages,
@@ -436,20 +438,6 @@ class ChatScreenContent extends StatelessWidget {
             child: _ChatNoticeBridge(
               messageListenable: toastMessageListenable,
               onDismiss: onDismissToast,
-            ),
-          ),
-          // Acceptance marker: confirms the new build at a glance.
-          Positioned(
-            left: 8,
-            top: 2,
-            child: IgnorePointer(
-              child: Text(
-                operitBuildMarker,
-                style: TextStyle(
-                  fontSize: 10,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.45),
-                ),
-              ),
             ),
           ),
         ],
@@ -904,5 +892,111 @@ class _ChatNoticeBridgeState extends State<_ChatNoticeBridge> {
   @override
   Widget build(BuildContext context) {
     return const SizedBox.shrink();
+  }
+}
+
+/// Empty-chat greeting with quick suggestion cards. Shown only while the
+/// conversation has no messages; tapping a card sends it through the
+/// normal composer path. Suggestions reuse the quick-phrase defaults.
+class _EmptyChatGreeting extends StatelessWidget {
+  const _EmptyChatGreeting({required this.identity, required this.onSend});
+
+  final AssistantIdentity identity;
+  final ValueChanged<String> onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    final hour = DateTime.now().hour;
+    final greeting = hour < 6
+        ? '夜深了'
+        : hour < 12
+        ? '早上好'
+        : hour < 14
+        ? '中午好'
+        : hour < 18
+        ? '下午好'
+        : '晚上好';
+    final name = identity.assistantName.trim();
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                name.isEmpty ? greeting : '$greeting，我是$name',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: colorScheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '想让我帮你做什么？点一张卡，或直接在下面说话、打字。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 22),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final columns = constraints.maxWidth >= 340 ? 2 : 1;
+                  final cardWidth =
+                      (constraints.maxWidth - (columns - 1) * 10) / columns;
+                  return Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: <Widget>[
+                      for (final phrase in QuickPhraseBar.defaultPhrases)
+                        SizedBox(
+                          width: cardWidth,
+                          child: Material(
+                            color: colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(16),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => onSend(phrase),
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minHeight: 64,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: colorScheme.outlineVariant
+                                        .withValues(alpha: 0.55),
+                                  ),
+                                ),
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  phrase,
+                                  style: theme.textTheme.bodyLarge?.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

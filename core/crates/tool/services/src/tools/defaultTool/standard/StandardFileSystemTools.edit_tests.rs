@@ -329,3 +329,13 @@ fn report_sized_unrelated_replacements_produce_complete_patches() {
     assert_eq!(actual, original.replacen(&old, &new, 1));
     assert_eq!(apply_patch(&original, &diff), actual);
 }
+
+/// A mismatched edit names the closest current line for one-shot repair.
+#[test]
+fn edit_mismatch_names_closest_line() {
+    let base = "fn main() {\n    let total = compute_total(items);\n}\n";
+    let error = editFileText(base, "let total = compute_totals(items);", "let total = 0;")
+        .expect_err("mismatched old text must fail");
+    assert!(error.contains("Closest current line is 2"), "{error}");
+    assert!(error.contains("compute_total(items)"), "{error}");
+}

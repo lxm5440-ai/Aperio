@@ -1967,8 +1967,17 @@ const List<String> _monospaceFontFamilyFallback = <String>[
   'monospace',
 ];
 
-/// Warm healing brand seed: cream, peach and warm orange.
-const Color _brandSeedColor = Color(0xFFE08A4E);
+/// Watercolor-cloud brand seed: soft sky blue matching the launcher
+/// icon's cloud outline and wash.
+const Color _brandSeedColor = Color(0xFF5E9CC4);
+
+/// The retired warm-healing one-tap pair. Saved snapshots still carrying
+/// it are read as the watercolor pair so the whole app (not just fresh
+/// installs) moves to the new palette; any other custom color is kept.
+const int _retiredWarmPrimary = 0xFFE8875A;
+const int _retiredWarmSecondary = 0xFFF2B880;
+const int _watercolorPrimary = 0xFF5E9CC4;
+const int _watercolorSecondary = 0xFF9CC8E4;
 
 /// Resolves the application's Material palette for the requested brightness.
 ColorScheme operitColorScheme(
@@ -1983,16 +1992,28 @@ ColorScheme operitColorScheme(
     );
   }
   final preset = themeColorPresetForSnapshot(themePreferenceSnapshot);
+  final retiredWarmPair =
+      themePreferenceSnapshot.useCustomColors &&
+      themePreferenceSnapshot.customPrimaryColor == _retiredWarmPrimary &&
+      themePreferenceSnapshot.customSecondaryColor == _retiredWarmSecondary;
   final customPrimary =
       themePreferenceSnapshot.useCustomColors &&
           themePreferenceSnapshot.customPrimaryColor != null
-      ? Color(themePreferenceSnapshot.customPrimaryColor!)
+      ? Color(
+          retiredWarmPair
+              ? _watercolorPrimary
+              : themePreferenceSnapshot.customPrimaryColor!,
+        )
       : null;
   final seedColor = customPrimary ?? _brandSeedColor;
   final customSecondary =
       themePreferenceSnapshot.useCustomColors &&
           themePreferenceSnapshot.customSecondaryColor != null
-      ? Color(themePreferenceSnapshot.customSecondaryColor!)
+      ? Color(
+          retiredWarmPair
+              ? _watercolorSecondary
+              : themePreferenceSnapshot.customSecondaryColor!,
+        )
       : null;
   final monochrome =
       _isGrayscaleThemeColor(seedColor) &&
@@ -2045,45 +2066,45 @@ ColorScheme operitColorScheme(
     return scheme;
   }
 
-  // Warm healing surfaces: cream in light mode, warm brown in dark mode,
-  // keeping text readable over wallpaper scrims.
+  // Watercolor surfaces: water-white and pale sky in light mode, deep
+  // blue-grey in dark mode, keeping text readable over wallpaper scrims.
   if (brightness == Brightness.dark) {
     return scheme.copyWith(
-      surface: const Color(0xFF241A14),
-      surfaceDim: const Color(0xFF1D1410),
-      surfaceBright: const Color(0xFF3A2A20),
-      surfaceContainerLowest: const Color(0xFF17100C),
-      surfaceContainerLow: const Color(0xFF2A1E16),
-      surfaceContainer: const Color(0xFF33241A),
-      surfaceContainerHigh: const Color(0xFF3E2C20),
-      surfaceContainerHighest: const Color(0xFF4A3526),
-      outline: const Color(0xFF9C7A5E),
-      outlineVariant: const Color(0xFF4A3526),
-      onSurface: const Color(0xFFF7E8D8),
-      onSurfaceVariant: const Color(0xFFD8BFA6),
+      surface: const Color(0xFF14222E),
+      surfaceDim: const Color(0xFF0F1B25),
+      surfaceBright: const Color(0xFF24384A),
+      surfaceContainerLowest: const Color(0xFF0B151E),
+      surfaceContainerLow: const Color(0xFF182A39),
+      surfaceContainer: const Color(0xFF1D3143),
+      surfaceContainerHigh: const Color(0xFF243B50),
+      surfaceContainerHighest: const Color(0xFF2C465E),
+      outline: const Color(0xFF7FA3BC),
+      outlineVariant: const Color(0xFF2C465E),
+      onSurface: const Color(0xFFE3F0F8),
+      onSurfaceVariant: const Color(0xFFB9CFDE),
     );
   } else {
-    // Preview palette: warm cream background, deep brown text, peach
-    // primary container, soft cream cards; dark mode above stays readable.
+    // Icon palette: water-white background, deep blue-grey text, pale
+    // sky primary container, soft white-blue cards.
     return scheme.copyWith(
-      surface: const Color(0xFFF7EFE3),
-      surfaceDim: const Color(0xFFF1E4D0),
-      surfaceBright: const Color(0xFFFFF8EE),
-      surfaceContainerLowest: const Color(0xFFFFFDF8),
-      surfaceContainerLow: const Color(0xFFFFF8EE),
-      surfaceContainer: const Color(0xFFF7EFE3),
-      surfaceContainerHigh: const Color(0xFFF3D9C8),
-      surfaceContainerHighest: const Color(0xFFEBD0B8),
-      primaryContainer: const Color(0xFFF3D9C8),
-      onPrimaryContainer: const Color(0xFF3A2C20),
-      secondaryContainer: const Color(0xFFEEF3EA),
-      onSecondaryContainer: const Color(0xFF3A2C20),
-      tertiaryContainer: const Color(0xFFF6ECF4),
-      onTertiaryContainer: const Color(0xFF3A2C20),
-      outline: const Color(0xFFB08968),
-      outlineVariant: const Color(0xFFD8BFA5),
-      onSurface: const Color(0xFF3A2C20),
-      onSurfaceVariant: const Color(0xFF8A7460),
+      surface: const Color(0xFFF2F8FC),
+      surfaceDim: const Color(0xFFE2EFF7),
+      surfaceBright: const Color(0xFFFBFEFF),
+      surfaceContainerLowest: const Color(0xFFFFFFFF),
+      surfaceContainerLow: const Color(0xFFF7FBFE),
+      surfaceContainer: const Color(0xFFF2F8FC),
+      surfaceContainerHigh: const Color(0xFFDCEEF8),
+      surfaceContainerHighest: const Color(0xFFCBE4F2),
+      primaryContainer: const Color(0xFFD6EBF7),
+      onPrimaryContainer: const Color(0xFF1E3A4D),
+      secondaryContainer: const Color(0xFFE4F1F9),
+      onSecondaryContainer: const Color(0xFF1E3A4D),
+      tertiaryContainer: const Color(0xFFEAF3FA),
+      onTertiaryContainer: const Color(0xFF1E3A4D),
+      outline: const Color(0xFF7FA8C4),
+      outlineVariant: const Color(0xFFBCD6E8),
+      onSurface: const Color(0xFF22384A),
+      onSurfaceVariant: const Color(0xFF5F7A8C),
     );
   }
 }

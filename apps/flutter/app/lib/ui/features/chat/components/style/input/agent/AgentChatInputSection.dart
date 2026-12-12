@@ -372,7 +372,9 @@ class _AgentChatInputSectionState extends State<AgentChatInputSection>
       targetKey: _modelPopupTargetKey,
       alignEnd: false,
       alignment: Alignment.bottomLeft,
-      maxWidth: 300,
+      // Large card selector: near full width, tall enough for the grid.
+      maxWidth: 560,
+      maxAllowedHeight: 680,
       builder: (context, animation) => AgentModelSelectorPopup(
         key: _modelPopupWidgetKey,
         viewModel: widget.viewModel,

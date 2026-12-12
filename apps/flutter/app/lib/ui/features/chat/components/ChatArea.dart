@@ -1871,18 +1871,11 @@ class _EmptyChatArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     if (!showMark) {
       return const SizedBox.shrink();
     }
-    return Center(
-      child: Text(
-        'Operit',
-        style: theme.textTheme.displaySmall?.copyWith(
-          color: theme.colorScheme.primary.withValues(alpha: 0.38),
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
+    // The greeting + suggestion cards overlay owns the empty state;
+    // no wordmark behind it.
+    return const SizedBox.shrink();
   }
 }

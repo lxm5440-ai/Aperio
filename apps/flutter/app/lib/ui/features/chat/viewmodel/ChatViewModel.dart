@@ -319,13 +319,24 @@ class ChatViewModel {
     return _chat.cancelMessage(chatId: chatId);
   }
 
-  /// Guides the active turn without cancelling its current model or tool round.
+  /// Guides the active turn without cancelling its current model or
+  /// tool round. If the turn ended in the race between the user
+  /// tapping guide and Core accepting it, the correction is queued
+  /// as the next task instead of being lost: interjection never
+  /// drops the user's words or the conversation context.
   Future<void> steerMessage({
     required String chatId,
     required String messageText,
-  }) {
+  }) async {
     TaskLogRecorder.noteSupplement(chatId, messageText);
-    return _chat.steerMessage(chatId: chatId, messageText: messageText);
+    try {
+      await _chat.steerMessage(chatId: chatId, messageText: messageText);
+    } catch (_) {
+      await enqueuePendingQueueMessage(
+        chatId: chatId,
+        messageText: messageText,
+      );
+    }
   }
 
   /// Adds a message to the runtime-owned queue for one chat.

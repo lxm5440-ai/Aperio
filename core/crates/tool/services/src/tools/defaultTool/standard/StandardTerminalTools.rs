@@ -314,7 +314,22 @@ impl StandardTerminalTools {
             })
         {
             Ok(data) => {
-                if data.exitCode == 0 || data.timedOut {
+                if data.timedOut {
+                    // A timeout is not a success: report it as a failure
+                    // with the output tail so the model retries with a
+                    // bigger timeout_ms / background session / smaller
+                    // step instead of treating partial output as done.
+                    let tail: String = data.output.chars()
+                        .skip(data.output.chars().count().saturating_sub(2000))
+                        .collect();
+                    toolError(
+                        tool,
+                        format!(
+                            "Error executing hidden terminal command: state=TIMED_OUT after {timeoutMs}ms, command may still be incomplete; do not treat partial output as success. Retry once with a larger timeout_ms, run it in a background session, or split the work.\n{}",
+                            tail.trim()
+                        ),
+                    )
+                } else if data.exitCode == 0 {
                     match hiddenTerminalCommandResultData(&data) {
                         Ok(data) => toolSuccessData(
                             tool,

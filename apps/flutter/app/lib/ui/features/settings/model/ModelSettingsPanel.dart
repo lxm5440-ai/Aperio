@@ -26,6 +26,7 @@ import 'ModelConnectionTestCapabilities.dart';
 import 'ProviderLogo.dart';
 import 'ProviderPluginAuthDialog.dart';
 import 'ProviderTypePicker.dart';
+import 'WebAccountSettingsCard.dart';
 
 class ModelSettingsPanel extends StatefulWidget {
   const ModelSettingsPanel({super.key, GeneratedCoreProxyClients? clients})
@@ -287,6 +288,13 @@ class ModelSettingsPanelState extends State<ModelSettingsPanel>
                   onFollowAll: _setAllFunctionsFollowChat,
                 ),
               ],
+            ),
+            // 网页端账号通道（实验）：独立卡片，不动上面的 API 配置结构。
+            const _SectionCard(
+              title: '网页账号通道（实验）',
+              icon: Icons.language_outlined,
+              initiallyExpanded: false,
+              children: <Widget>[WebAccountSettingsCard()],
             ),
           ],
         );

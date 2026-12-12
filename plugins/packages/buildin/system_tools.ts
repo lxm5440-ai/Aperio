@@ -131,7 +131,14 @@
             { "name": "session_id", "description": { "zh": "BLE 会话 ID。", "en": "BLE session ID." }, "type": "string", "required": true },
             { "name": "limit", "description": { "zh": "读取条数。", "en": "Number of notifications." }, "type": "number", "required": false }
         ] },
-        { "name": "get_device_info", "display": {"label": {"zh": "读取设备信息", "en": "Read device info"}}, "description": { "zh": "获取详细设备信息。", "en": "Get detailed device information." }, "parameters": [] }
+        { "name": "get_device_info", "display": {"label": {"zh": "读取设备信息", "en": "Read device info"}}, "description": { "zh": "获取详细设备信息。", "en": "Get detailed device information." }, "parameters": [] },
+        { "name": "set_assistant_identity", "display": { "label": { "zh": "改名字/虚拟头像", "en": "Change assistant name/avatar" }, "icon": "edit", "targetParameter": "assistant_name" }, "description": { "zh": "按用户语音/文字指令改助手自己的名字和虚拟头像，写入设置里同一份 assistant_identity.json。用户说「你以后叫X」「换个紫罗兰头像」「把虚拟形象关掉/打开」时调用，只改用户明确要求的那几项，没提的不要传。头像预设：青蓝、紫罗兰、暖橙、翡翠、玫瑰、夜空（或 avatar_style 0-5）；选预设会清掉自定义头像图并显示虚拟形象。结果 message 说明了生效方式，如实转告用户，不要声称界面已经立刻刷新。", "en": "Change the assistant's own name and virtual avatar on the user's voice/text instruction, writing the same assistant_identity.json as Settings. Call when the user says rename yourself, switch avatar preset, or show/hide the virtual avatar; only pass fields the user explicitly asked to change. Presets: 青蓝, 紫罗兰, 暖橙, 翡翠, 玫瑰, 夜空 (or avatar_style 0-5); choosing a preset clears any custom avatar image and shows the avatar. Relay the result message's effective-timing note honestly; do not claim the UI already refreshed." }, "parameters": [
+            { "name": "assistant_name", "description": { "zh": "助手的新名字，如小欧。", "en": "The assistant's new name." }, "type": "string", "required": false },
+            { "name": "avatar_preset", "description": { "zh": "虚拟头像预设名：青蓝/紫罗兰/暖橙/翡翠/玫瑰/夜空。", "en": "Virtual avatar preset name: 青蓝/紫罗兰/暖橙/翡翠/玫瑰/夜空." }, "type": "string", "required": false },
+            { "name": "avatar_style", "description": { "zh": "虚拟头像预设序号 0-5，与 avatar_preset 二选一。", "en": "Virtual avatar preset index 0-5; alternative to avatar_preset." }, "type": "number", "required": false },
+            { "name": "avatar_image_path", "description": { "zh": "自定义虚拟头像图片的已有文件路径；传了就用这张图。", "en": "Existing file path of a custom virtual avatar image." }, "type": "string", "required": false },
+            { "name": "show_avatar", "description": { "zh": "是否显示虚拟形象，true 显示、false 隐藏。", "en": "Show (true) or hide (false) the virtual avatar." }, "type": "boolean", "required": false }
+        ] }
     ]
 }
 */
@@ -427,6 +434,161 @@ async function get_device_info(_params: EmptyParams): Promise<ToolResponse> {
     return { success: true, message: "成功获取设备信息", data: result };
 }
 
+type AssistantIdentityParams = {
+    assistant_name?: string;
+    avatar_preset?: string;
+    avatar_style?: number | string;
+    avatar_image_path?: string;
+    show_avatar?: boolean | string;
+};
+
+/**
+ * Same storage as Settings (AssistantIdentityStore): the identity JSON
+ * in the app documents dir, mirrored to the support dir. The Rust
+ * prompt builder and the native overlay/wake readers use these paths.
+ */
+const ASSISTANT_IDENTITY_PATHS = [
+    "/data/user/0/app.operit/app_flutter/assistant_identity.json",
+    "/data/user/0/app.operit/files/assistant_identity.json",
+];
+/** Preset names in persisted index order (assistantAvatarPresetNames). */
+const AVATAR_PRESET_NAMES = ["青蓝", "紫罗兰", "暖橙", "翡翠", "玫瑰", "夜空"];
+
+/**
+ * Changes the assistant's own name / virtual avatar on the user's
+ * instruction. Only fields the user asked for are touched; every
+ * other identity field (wake words, switches) is preserved as-is.
+ */
+async function set_assistant_identity(params: AssistantIdentityParams): Promise<ToolResponse> {
+    const changes: string[] = [];
+    const name = typeof params.assistant_name === "string" ? params.assistant_name.trim() : "";
+    if (params.assistant_name !== undefined) {
+        if (!name || name.length > 20 || /[\u0000-\u001f\u007f]/.test(name)) {
+            return { success: false, message: "名字不合法：请给一个 20 字以内的名字", data: null };
+        }
+    }
+    let presetIndex: number | null = null;
+    if (params.avatar_preset !== undefined && String(params.avatar_preset).trim() !== "") {
+        presetIndex = AVATAR_PRESET_NAMES.indexOf(String(params.avatar_preset).trim());
+        if (presetIndex < 0) {
+            return { success: false, message: "没有这个头像预设，可选：" + AVATAR_PRESET_NAMES.join("、"), data: null };
+        }
+    }
+    if (params.avatar_style !== undefined && params.avatar_style !== "") {
+        const style = Number(params.avatar_style);
+        if (!Number.isInteger(style) || style < 0 || style >= AVATAR_PRESET_NAMES.length) {
+            return { success: false, message: "avatar_style 只能是 0-" + (AVATAR_PRESET_NAMES.length - 1), data: null };
+        }
+        if (presetIndex !== null && presetIndex !== style) {
+            return { success: false, message: "avatar_preset 和 avatar_style 对不上，只传一个", data: null };
+        }
+        presetIndex = style;
+    }
+    const imagePath = typeof params.avatar_image_path === "string" ? params.avatar_image_path.trim() : "";
+    if (imagePath) {
+        const found = await Tools.Files.exists(imagePath).catch(() => null);
+        if (!found?.exists || found.isDirectory) {
+            return { success: false, message: "找不到这张头像图片：" + imagePath, data: null };
+        }
+    }
+    const showAvatar = params.show_avatar === undefined ? undefined
+        : params.show_avatar === true || params.show_avatar === "true";
+    if (!name && presetIndex === null && !imagePath && showAvatar === undefined) {
+        return { success: false, message: "没说清要改什么：可以改名字、换头像预设（" + AVATAR_PRESET_NAMES.join("、") + "），或显示/隐藏虚拟形象", data: null };
+    }
+
+    // Read the current identity so untouched fields survive; defaults
+    // match AssistantIdentity when no file exists yet.
+    let identity: Record<string, unknown> = {
+        assistantName: "", userAddressName: "", wakeWords: [],
+        wakeEnabled: false, backgroundWakeEnabled: false, wakeSensitivity: 1,
+        showAvatars: true, aiAvatarStyle: 0, userAvatarStyle: 0,
+        aiAvatarImagePath: "", userAvatarImagePath: "",
+        floatingWindowEnabled: true, autoReadReplies: true,
+        floatingDotEnabled: true, floatingDotMigrated: true,
+        accessibilityEnabled: false, deviceModelOverride: "",
+    };
+    for (const path of ASSISTANT_IDENTITY_PATHS) {
+        try {
+            const raw = (await Tools.Files.read(path)).content;
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                identity = { ...identity, ...parsed };
+                // Keep the pre-migration dot default-on migration
+                // intact for files written before it existed.
+                if (!("floatingDotMigrated" in parsed)) delete identity.floatingDotMigrated;
+                break;
+            }
+        } catch {
+            // Try the mirror; a missing/corrupt copy never blocks.
+        }
+    }
+
+    if (name) {
+        identity.assistantName = name;
+        changes.push("名字改成「" + name + "」");
+    }
+    if (presetIndex !== null) {
+        identity.aiAvatarStyle = presetIndex;
+        // A custom image would keep covering the preset; clear it.
+        identity.aiAvatarImagePath = "";
+        if (showAvatar === undefined) identity.showAvatars = true;
+        changes.push("虚拟头像换成「" + AVATAR_PRESET_NAMES[presetIndex] + "」预设");
+    }
+    if (imagePath) {
+        identity.aiAvatarImagePath = imagePath;
+        if (showAvatar === undefined) identity.showAvatars = true;
+        changes.push("虚拟头像换成自定义图片");
+    }
+    if (showAvatar !== undefined) {
+        identity.showAvatars = showAvatar;
+        changes.push(showAvatar ? "虚拟形象已显示" : "虚拟形象已隐藏");
+    }
+
+    const encoded = JSON.stringify(identity);
+    const written: string[] = [];
+    const errors: string[] = [];
+    for (const path of ASSISTANT_IDENTITY_PATHS) {
+        try {
+            const result = await Tools.Files.write(path, encoded, false);
+            if (result.operation?.successful) written.push(path);
+            else errors.push(path + "：" + (result.operation?.details ?? "写入失败"));
+        } catch (error: any) {
+            errors.push(path + "：" + String(error?.message ?? error));
+        }
+    }
+    if (!written.length) {
+        return { success: false, message: "改失败了，身份文件写不进去：" + errors.join("；"), data: null };
+    }
+    // Verify by reading back what actually landed on disk.
+    let verified = false;
+    try {
+        const back = JSON.parse((await Tools.Files.read(written[0])).content);
+        verified = (!name || back.assistantName === name)
+            && (presetIndex === null || back.aiAvatarStyle === presetIndex)
+            && (!imagePath || back.aiAvatarImagePath === imagePath)
+            && (showAvatar === undefined || back.showAvatars === showAvatar);
+    } catch {
+        verified = false;
+    }
+    if (!verified) {
+        return { success: false, message: "写入后回读对不上，先不要当成已生效：" + changes.join("，"), data: { written } };
+    }
+    return {
+        success: true,
+        message: "已改好：" + changes.join("，")
+            + "。新名字下一轮对话就生效；头像界面若没立刻变，重开应用或进设置页看就会更新。",
+        data: {
+            assistantName: identity.assistantName,
+            aiAvatarStyle: identity.aiAvatarStyle,
+            aiAvatarPreset: AVATAR_PRESET_NAMES[Number(identity.aiAvatarStyle) || 0],
+            aiAvatarImagePath: identity.aiAvatarImagePath,
+            showAvatars: identity.showAvatars,
+            written,
+        },
+    };
+}
+
 /** Completes a package tool call and reports unexpected errors. */
 async function completeTool<P>(func: (params: P) => Promise<ToolResponse>, params: P): Promise<void> {
     try {
@@ -472,4 +634,5 @@ exports.bluetooth_ble_write_and_read_characteristic = (params: BleWriteAndReadPa
 exports.bluetooth_ble_subscribe_characteristic = (params: BleSubscribeParams) => completeTool(bluetooth_ble_subscribe_characteristic, params);
 exports.bluetooth_ble_read_notifications = (params: BleReadNotificationsParams) => completeTool(bluetooth_ble_read_notifications, params);
 exports.get_device_info = (params: EmptyParams) => completeTool(get_device_info, params);
+exports.set_assistant_identity = (params: AssistantIdentityParams) => completeTool(set_assistant_identity, params);
 exports.main = main;

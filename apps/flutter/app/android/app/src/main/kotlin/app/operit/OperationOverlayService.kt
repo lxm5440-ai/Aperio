@@ -38,13 +38,20 @@ import org.json.JSONObject
  * another app, so the user can watch it work instead of staring at a
  * full-screen chat. Tap the pill (or 回对话) to expand back into the
  * conversation; 停止 cancels the current turn and returns to the chat.
- * The window is draggable and hides automatically when operation ends.
+ * The window is draggable and, once popped, stays until the user
+ * closes it manually (回对话/停止/缩回/关闭) so the result and the
+ * virtual screen can be reviewed; nothing auto-dismisses on a timer.
+ *
+ * The idle light dot can be dragged onto the bottom ✕ cancel zone:
+ * releasing there cancels the current task and hides the dot for this
+ * time. Waking the assistant or leaving Aperio again restores it.
  *
  * Voice mode (MODE_VOICE) is the wake-word surface: waveform bars,
  * 在听/识别文字/思考中/回复文字 all render here so a wake hit never has
  * to jump into the full-screen app; only tapping 全屏 does. Dart drives
  * it through [updateVoice] phases (listening/thinking/speaking/done/
- * error); done/error auto-dismiss back to the light dot.
+ * error); done/error stay readable until the user taps 关闭/全屏 or
+ * wakes the assistant again.
  *
  * Honest fallback: without the overlay permission, or when the user
  * switched 操作悬浮小窗 off in Settings, [show] is a no-op and operation
@@ -64,7 +71,10 @@ class OperationOverlayService : Service() {
     private var voiceBars: List<View> = emptyList()
     private var voicePhase: String = PHASE_LISTENING
     private var voiceActionButton: Button? = null
-    private var voiceDismissRunnable: Runnable? = null
+    private var cancelZoneView: TextView? = null
+    private var cancelZoneHighlighted = false
+    private var cancelHintView: TextView? = null
+    private var cancelHintRunnable: Runnable? = null
     private var miniFocusInput: Boolean = true
     private var historyView: TextView? = null
     private var historyScroll: ScrollView? = null
@@ -74,6 +84,7 @@ class OperationOverlayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_HIDE -> {
+                removeCancelHint()
                 removeOverlay()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -106,6 +117,8 @@ class OperationOverlayService : Service() {
                     return START_NOT_STICKY
                 }
                 miniFocusInput = intent?.getBooleanExtra(EXTRA_FOCUS_INPUT, true) ?: true
+                // A fresh window (wake/open) replaces the cancel hint.
+                removeCancelHint()
                 if (newMode != mode) { removeOverlay(); mode = newMode }
                 startForegroundWithNotification(
                     intent?.getStringExtra(EXTRA_STATUS) ?: DEFAULT_STATUS,
@@ -166,9 +179,179 @@ class OperationOverlayService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         dimRunnable?.let { mainHandler.removeCallbacks(it) }
+        removeCancelHint()
         screenReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         removeOverlay()
         super.onDestroy()
+    }
+
+    private fun dpPx(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    /** Bottom ✕ zone shown only while the dot is being dragged. */
+    private fun showCancelZone() {
+        if (cancelZoneView != null || !Settings.canDrawOverlays(this)) return
+        val wm = windowManager ?: getSystemService(WindowManager::class.java) ?: return
+        windowManager = wm
+        val metrics = resources.displayMetrics
+        val size = dpPx(84)
+        val zone = TextView(this).apply {
+            text = "✕\n取消"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            // Visual only: the dragged dot keeps receiving the touches.
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (metrics.widthPixels - size) / 2
+            y = metrics.heightPixels - dpPx(110) - size / 2
+        }
+        try {
+            wm.addView(zone, params)
+            cancelZoneView = zone
+            cancelZoneHighlighted = false
+            applyCancelZoneStyle(highlighted = false)
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Cancel zone add failed", error)
+            cancelZoneView = null
+        }
+    }
+
+    private fun applyCancelZoneStyle(highlighted: Boolean) {
+        val zone = cancelZoneView ?: return
+        zone.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (highlighted) 0xE6E5484D.toInt() else 0xB3333333.toInt())
+            setStroke(dpPx(2), Color.WHITE)
+        }
+        val scale = if (highlighted) 1.15f else 1f
+        zone.scaleX = scale
+        zone.scaleY = scale
+    }
+
+    private fun updateCancelZoneHighlight(highlighted: Boolean) {
+        if (highlighted == cancelZoneHighlighted) return
+        cancelZoneHighlighted = highlighted
+        applyCancelZoneStyle(highlighted)
+    }
+
+    private fun hideCancelZone() {
+        val zone = cancelZoneView ?: return
+        cancelZoneView = null
+        cancelZoneHighlighted = false
+        try {
+            windowManager?.removeView(zone)
+        } catch (_: Exception) {
+        }
+    }
+
+    /** True when the dragged dot's centre is over the ✕ zone. */
+    private fun isDotInCancelZone(
+        view: View,
+        params: WindowManager.LayoutParams,
+    ): Boolean {
+        val metrics = resources.displayMetrics
+        val dx = params.x + view.width / 2 - metrics.widthPixels / 2
+        val dy = params.y + view.height / 2 - (metrics.heightPixels - dpPx(110))
+        val radius = dpPx(68)
+        return dx * dx + dy * dy <= radius * radius
+    }
+
+    /**
+     * Dot dropped on ✕: cancel the current task and hide the dot for
+     * this time. Its saved position is kept, and the normal restore
+     * paths bring it back — wake word (voice window) or leaving
+     * Aperio again (MainActivity.onStop shows the dot/mini).
+     */
+    private fun cancelDotAndTask() {
+        hideCancelZone()
+        MainActivity.currentActivity()?.requestOverlayStop()
+        // Explicit user cancel: no task is running for the dot logic
+        // any more, even if the Flutter engine is not alive to say so.
+        taskActive = false
+        lastStatus = "已取消，光点已隐藏"
+        appendHistory(this, lastStatus)
+        removeOverlay()
+        showCancelHint()
+    }
+
+    /** Brief bottom hint after a drag-cancel; then the service stops. */
+    private fun showCancelHint() {
+        removeCancelHint()
+        if (!Settings.canDrawOverlays(this)) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        val wm = windowManager ?: getSystemService(WindowManager::class.java)
+        if (wm == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        windowManager = wm
+        val hint = TextView(this).apply {
+            text = "已取消 · 唤醒或打开应用可恢复光点"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(dpPx(16), dpPx(10), dpPx(16), dpPx(10))
+            background = GradientDrawable().apply {
+                cornerRadius = dpPx(24).toFloat()
+                setColor(0xD9333333.toInt())
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dpPx(96)
+        }
+        try {
+            wm.addView(hint, params)
+        } catch (error: Exception) {
+            android.util.Log.w(TAG, "Cancel hint add failed", error)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        cancelHintView = hint
+        val runnable = Runnable {
+            cancelHintRunnable = null
+            removeCancelHint()
+            // Nothing else is showing: end the foreground service so
+            // the dot really stays hidden until the next restore.
+            if (rootView == null) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+        cancelHintRunnable = runnable
+        mainHandler.postDelayed(runnable, 1_800)
+    }
+
+    private fun removeCancelHint() {
+        cancelHintRunnable?.let { mainHandler.removeCallbacks(it) }
+        cancelHintRunnable = null
+        val hint = cancelHintView ?: return
+        cancelHintView = null
+        try {
+            windowManager?.removeView(hint)
+        } catch (_: Exception) {
+        }
     }
 
     /** After 3s idle at the edge, dim slightly and tuck 1/5 off-screen. */
@@ -440,14 +623,25 @@ class OperationOverlayService : Service() {
                             setPadding(dp(8), dp(4), dp(8), dp(4))
                             setOnClickListener { action() }
                         }
-                    // Label flips 取消 (listening) <-> 打断 (speaking).
+                    // Label flips 取消 (listening) <-> 打断 (speaking)
+                    // <-> 关闭 (done/error, kept until manually closed).
                     val actionButton = voiceButton("取消") {
-                        if (voicePhase == PHASE_SPEAKING) {
-                            MainActivity.currentActivity()
-                                ?.requestOverlayVoiceInterrupt()
-                            status.text = "在听，请说话…"
-                        } else {
-                            MainActivity.currentActivity()
+                        when (voicePhase) {
+                            PHASE_SPEAKING -> {
+                                MainActivity.currentActivity()
+                                    ?.requestOverlayVoiceInterrupt()
+                                status.text = "在听，请说话…"
+                            }
+                            PHASE_DONE, PHASE_ERROR -> {
+                                MainActivity.currentActivity()
+                                    ?.requestOverlayVoiceCancel(close = true)
+                                if (dotEnabledInSettings(this@OperationOverlayService)) {
+                                    showDot(this@OperationOverlayService)
+                                } else {
+                                    hide(this@OperationOverlayService, bringFront = false)
+                                }
+                            }
+                            else -> MainActivity.currentActivity()
                                 ?.requestOverlayVoiceCancel()
                         }
                     }
@@ -715,6 +909,10 @@ class OperationOverlayService : Service() {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
                     if (kotlin.math.abs(dx) > dp(8) || kotlin.math.abs(dy) > dp(8)) {
+                        if (!moved) {
+                            // Dragging wins over the pending long-press.
+                            longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                        }
                         moved = true
                     }
                     val metrics = resources.displayMetrics
@@ -728,11 +926,23 @@ class OperationOverlayService : Service() {
                         wm.updateViewLayout(view, params)
                     } catch (_: Exception) {
                     }
+                    if (mode == MODE_DOT && moved && !longPressed) {
+                        // Bottom ✕ cancel zone while dragging the dot.
+                        showCancelZone()
+                        updateCancelZoneHighlight(isDotInCancelZone(view, params))
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
-                    if (!moved && !longPressed) {
+                    if (mode == MODE_DOT && moved && !longPressed &&
+                        isDotInCancelZone(view, params)
+                    ) {
+                        // Dropped on ✕: cancel task, hide dot this
+                        // time, keep its saved position for restore.
+                        cancelDotAndTask()
+                    } else if (!moved && !longPressed) {
+                        hideCancelZone()
                         if (mode == MODE_DOT) {
                             val now = System.currentTimeMillis()
                             if (now - lastTapAtMs < 300) {
@@ -755,6 +965,7 @@ class OperationOverlayService : Service() {
                             hide(this@OperationOverlayService, bringFront = false)
                         }
                     } else if (moved && mode != MODE_MINI && mode != MODE_VOICE) {
+                        hideCancelZone()
                         // Snap to nearest edge and remember position.
                         val width = resources.displayMetrics.widthPixels
                         params.x = if (params.x + view.width / 2 < width / 2) dp(8)
@@ -763,11 +974,14 @@ class OperationOverlayService : Service() {
                         getSharedPreferences("operit_overlay", MODE_PRIVATE).edit()
                             .putInt("x", params.x).putInt("y", params.y).apply()
                         scheduleDotDim(view, params)
+                    } else {
+                        hideCancelZone()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    hideCancelZone()
                     scheduleDotDim(view, params)
                     true
                 }
@@ -814,11 +1028,14 @@ class OperationOverlayService : Service() {
         }
     }
 
-    /** Applies a Dart-driven voice phase/level update to the window. */
+    /**
+     * Applies a Dart-driven voice phase/level update to the window.
+     * Done/error never auto-dismiss: the popped window stays for
+     * review until the user taps 关闭/全屏 or wakes the assistant
+     * again (which reuses this window for the next listening phase).
+     */
     private fun applyVoiceUpdate(phase: String, level: Float) {
         voicePhase = phase
-        voiceDismissRunnable?.let { mainHandler.removeCallbacks(it) }
-        voiceDismissRunnable = null
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
         val clamped = level.coerceIn(0f, 1f)
@@ -834,27 +1051,17 @@ class OperationOverlayService : Service() {
             }
             bar.alpha = if (phase == PHASE_ERROR) 0.35f else 1f
         }
-        voiceActionButton?.text = if (phase == PHASE_SPEAKING) "打断" else "取消"
-        if (phase == PHASE_DONE || phase == PHASE_ERROR) {
-            // Done: switch to result mini-window (keep typing/speaking);
-            // error: leave readable, then return to the dot.
-            val runnable = Runnable {
-                if (mode == MODE_VOICE && rootView != null) {
-                    if (phase == PHASE_DONE) showResult(this, lastStatus)
-                    else if (dotEnabledInSettings(this)) showDot(this)
-                    else hide(this, bringFront = false)
-                }
-            }
-            voiceDismissRunnable = runnable
-            mainHandler.postDelayed(runnable, if (phase == PHASE_ERROR) 6_000 else 4_000)
+        voiceActionButton?.text = when (phase) {
+            PHASE_SPEAKING -> "打断"
+            PHASE_DONE, PHASE_ERROR -> "关闭"
+            else -> "取消"
         }
     }
 
     private fun removeOverlay() {
         breathAnimator?.cancel()
         breathAnimator = null
-        voiceDismissRunnable?.let { mainHandler.removeCallbacks(it) }
-        voiceDismissRunnable = null
+        hideCancelZone()
         voiceBars = emptyList()
         historyView = null
         historyScroll = null

@@ -1,15 +1,22 @@
 // ignore_for_file: file_names
 
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
+import '../../../../core/application/OperitBuildIdentity.dart';
 import '../../../../l10n/generated/app_localizations.dart';
+import '../assistant_identity/AssistantIdentityStore.dart';
 import '../models/SettingsModels.dart';
 
-/// Settings home / sidebar, early-version list style: every group is
-/// one section (one type per section) shown as a plain grouped list —
-/// small section title, one rounded container, icon + title rows with
-/// dividers and a chevron. No overview square cards, no tab chips;
-/// all existing categories are visible by scrolling, nothing new added.
+/// Settings home / sidebar: search pinned at the top, then the assistant
+/// identity card (avatar + name + one status line, tapping opens the
+/// 专属助手 section where name/avatar/wake/virtual-face are edited — the
+/// card itself holds no switches), then plain grouped lists in four
+/// sections （AI与模型 / 能力 / 外观与交互 / 数据与系统）. Every existing
+/// category stays reachable by scrolling; nothing new is invented and
+/// each switch lives on exactly one category page.
 class SettingsCategoryList extends StatefulWidget {
   const SettingsCategoryList({
     super.key,
@@ -40,6 +47,12 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
   String _query = '';
 
   @override
+  void initState() {
+    super.initState();
+    unawaited(AssistantIdentityStore.load());
+  }
+
+  @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
@@ -65,38 +78,40 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
         SettingsCategory.about: '关于 版本 更新',
       };
 
+  // Four sections only. The old 全局行为 page sits in 能力 as
+  // 助手与手机操控 (identity card above jumps to its 专属助手 section);
+  // 个人资料 moves to 数据与系统 so the top card is the one identity
+  // entry. Token 用量 stays hidden on the phone home (chat top bar).
   static const List<_SettingsCategoryGroup> _groups =
       <_SettingsCategoryGroup>[
         _SettingsCategoryGroup(
           title: 'AI与模型',
           categories: <SettingsCategory>[
-            SettingsCategory.profile,
             SettingsCategory.model,
             SettingsCategory.tts,
             SettingsCategory.localModels,
-            SettingsCategory.usage,
           ],
         ),
         _SettingsCategoryGroup(
-          title: '工具与权限',
+          title: '能力',
           categories: <SettingsCategory>[
+            SettingsCategory.globalBehavior,
             SettingsCategory.tools,
             SettingsCategory.workspace,
           ],
         ),
         _SettingsCategoryGroup(
-          title: '显示与交互',
-          categories: <SettingsCategory>[
-            SettingsCategory.globalBehavior,
-            SettingsCategory.appearance,
-          ],
+          title: '外观与交互',
+          categories: <SettingsCategory>[SettingsCategory.appearance],
         ),
         _SettingsCategoryGroup(
           title: '数据与系统',
           categories: <SettingsCategory>[
+            SettingsCategory.profile,
             SettingsCategory.accessLinks,
             SettingsCategory.data,
             SettingsCategory.taskLog,
+            SettingsCategory.usage,
             SettingsCategory.about,
           ],
         ),
@@ -153,6 +168,13 @@ class _SettingsCategoryListState extends State<SettingsCategoryList> {
       ),
     );
     final listChildren = <Widget>[
+      if (query.isEmpty) ...<Widget>[
+        const SizedBox(height: 12),
+        _AssistantIdentityHeader(
+          onTap: () =>
+              widget.onCategorySelected(SettingsCategory.globalBehavior),
+        ),
+      ],
       if (groups.isEmpty)
         const Padding(
           padding: EdgeInsets.fromLTRB(4, 20, 4, 8),
@@ -257,12 +279,12 @@ class SettingsCategoryTile extends StatelessWidget {
   final int colorIndex;
 
   static const List<Color> _tileColors = <Color>[
-    Color(0xFF7C5CFC),
-    Color(0xFF2F7CF6),
-    Color(0xFF18A957),
-    Color(0xFFF2994A),
-    Color(0xFF0E9BB5),
-    Color(0xFFEB5757),
+    Color(0xFF5E9CC4),
+    Color(0xFF4C8BB5),
+    Color(0xFF6FA8C9),
+    Color(0xFF3E7396),
+    Color(0xFF7FB3D5),
+    Color(0xFF5486A8),
   ];
 
   @override
@@ -322,6 +344,112 @@ class SettingsCategoryTile extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Assistant identity card at the very top of Settings: avatar, editable
+/// name (edited in 专属助手, reached by tapping) and one status line.
+/// Display only — no switches here, so nothing is duplicated.
+class _AssistantIdentityHeader extends StatelessWidget {
+  const _AssistantIdentityHeader({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+    return ValueListenableBuilder<AssistantIdentity>(
+      valueListenable: AssistantIdentityStore.current,
+      builder: (context, identity, _) {
+        final name = identity.assistantName.trim();
+        final displayName = name.isEmpty
+            ? '小欧 · Aperio'
+            : (name.contains('Aperio') ? name : '$name · Aperio');
+        final version = operitBuildMarker.split(' ').first;
+        final preset = assistantAvatarPresetColors[identity.aiAvatarStyle
+            .clamp(0, assistantAvatarPresetColors.length - 1)];
+        return Material(
+          color: colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(20),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+              child: Row(
+                children: <Widget>[
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: <Color>[Color(preset[0]), Color(preset[1])],
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: identity.aiAvatarImagePath.isNotEmpty
+                        ? Image.file(
+                            File(identity.aiAvatarImagePath),
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) =>
+                                _initial(name),
+                          )
+                        : _initial(name),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '本机运行中 · $version',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 22,
+                    color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _initial(String name) {
+    return Center(
+      child: Text(
+        name.isEmpty ? '小欧' : name.characters.first,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );

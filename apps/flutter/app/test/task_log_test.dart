@@ -130,4 +130,55 @@ void main() {
     expect(lesson, contains('play_qq_music'));
     expect(await store.similarTaskLesson('明天天气怎么样'), isNull);
   });
+
+  test('skill lesson aggregates successes and picks leanest proven path',
+      () async {
+    var stored = '';
+    final store = TaskLogStore(
+      readText: () async => stored,
+      writeText: (text) async => stored = text,
+    );
+    // Slow success with extra wandering steps.
+    final slow = entry(
+      id: 'chat-1-3000',
+      title: '查罗甸到三都的路线',
+      startedAtMs: 3000,
+    );
+    slow.steps.add(TaskLogStep(
+      atMs: 3500,
+      kind: 'toolCall',
+      title: '调用工具 get_page_info',
+      detail: '',
+    ));
+    await store.upsert(slow);
+    // Lean success: one direct tool with parameter template.
+    await store.upsert(entry(
+      id: 'chat-1-4000',
+      title: '罗甸到三都路线怎么走',
+      startedAtMs: 4000,
+    ));
+    // Similar failure contributes a pitfall to avoid.
+    final failed = entry(
+      id: 'chat-1-5000',
+      title: '查罗甸到三都路线',
+      startedAtMs: 5000,
+      verdict: TaskVerdict.failed,
+    );
+    failed.steps.add(TaskLogStep(
+      atMs: 5500,
+      kind: 'toolResult',
+      title: '工具结果 capture_screenshot',
+      detail: '截图绕圈无进展',
+      ok: false,
+    ));
+    await store.upsert(failed);
+
+    final lesson = await store.similarTaskLesson('帮我查一下罗甸到三都的路线');
+    expect(lesson, contains('技能套用'));
+    expect(lesson, contains('成功2次'));
+    expect(lesson, contains('open_map_route(origin,destination)'));
+    expect(lesson, isNot(contains('get_page_info')));
+    expect(lesson, contains('历史失败步'));
+    expect(lesson, contains('截图绕圈无进展'));
+  });
 }

@@ -74,7 +74,6 @@ class _GlobalBehaviorSettingsPanelState
   /// Builds application language and global chat behavior settings.
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       children: <Widget>[
@@ -87,19 +86,15 @@ class _GlobalBehaviorSettingsPanelState
           title: '应用接入',
           children: <Widget>[AppAccessSettingsCard()],
         ),
+        // Language, chat layout and input habits share one card instead
+        // of three, so this page is 专属助手 / 应用接入 / 语言与聊天习惯.
         _GlobalBehaviorSectionCard(
-          title: l10n.settingsAppLanguageTitle,
-          children: const <Widget>[AppLanguageControl()],
-        ),
-        _GlobalBehaviorSectionCard(
-          title: l10n.settingsGlobalBehaviorChatLayoutSection,
-          children: const <Widget>[_ChatScrollNavigatorSideControl()],
-        ),
-        _GlobalBehaviorSectionCard(
-          title: l10n.settingsGlobalBehaviorChatInputSection,
-          children: const <Widget>[
-            _EnterSendsMessageControl(),
-            _LongPastedTextBehaviorControl(),
+          title: '语言与聊天习惯',
+          children: <Widget>[
+            const AppLanguageControl(),
+            const _ChatScrollNavigatorSideControl(),
+            const _EnterSendsMessageControl(),
+            const _LongPastedTextBehaviorControl(),
           ],
         ),
       ],

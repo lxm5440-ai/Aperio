@@ -649,16 +649,21 @@ class ThemeComposerTextEditor extends StatelessWidget {
             key: const ValueKey<String>('chat.input'),
             controller: controller,
             focusNode: focusNode,
-            minLines: inputExpanded ? 10 : 1,
+            // Large composer by default: two lines tall before typing.
+            minLines: inputExpanded ? 10 : 2,
             maxLines: inputExpanded ? 16 : 6,
             enabled: true,
             readOnly: readOnly,
             textInputAction: TextInputAction.newline,
             contentInsertionConfiguration: contentInsertionConfiguration,
-            style: theme.textTheme.bodyMedium?.copyWith(height: 20 / 14),
+            style: theme.textTheme.bodyLarge?.copyWith(
+              fontSize: 16,
+              height: 22 / 16,
+            ),
             decoration: InputDecoration(
               hintText: hintText,
-              hintStyle: theme.textTheme.bodyMedium?.copyWith(
+              hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                fontSize: 16,
                 color: scheme.onSurfaceVariant,
               ),
               filled: false,

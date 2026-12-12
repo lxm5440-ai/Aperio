@@ -28,7 +28,6 @@ import '../../../common/contributions/ToolPkgChatUiCatalog.dart';
 import '../../../main/navigation/ToolPkgCatalogChangeBus.dart';
 import '../../../main/MainLayoutController.dart';
 import '../../../main/TopBarController.dart';
-import '../../../main/components/TopBarTitleText.dart';
 import '../../../main/components/SidebarChatCreation.dart';
 import '../PendingChatDraftHandler.dart';
 import '../components/ChatScreenContent.dart';
@@ -50,9 +49,9 @@ import '../components/style/input/common/MentionTokenUtils.dart';
 import '../components/style/input/common/PendingQueueMessageItem.dart';
 import '../components/style/input/common/SlashCommandCatalog.dart';
 import '../components/workspace/ChatContextStatsTopBarButton.dart';
+import '../components/workspace/TopBarModelCapsule.dart';
 import '../components/workspace/WorkspaceLayoutMetrics.dart';
 import '../components/workspace/WorkspaceSession.dart';
-import '../components/workspace/WorkspaceTopBarButton.dart';
 import '../components/MessageContextMenu.dart' show cleanMessageContent;
 import '../tts/TtsPlaybackController.dart';
 import '../../../../core/voice/SystemSpeechService.dart';
@@ -389,6 +388,7 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   late final MainLayoutAttachmentBuilder _workspaceMainLayoutAttachment =
       _buildWorkspaceMainLayoutAttachment;
   String _currentChatTitle = '';
+  int _modelCapsuleRevision = 0;
   ({
     core_proxy.ChatDisplayIdentity? identity,
     ({core_proxy.ToolPkgUiRoute route, Object? input})? avatarAction,
@@ -1266,18 +1266,16 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
   }
 
   Future<void> _openModelSelectorDialog() {
-    final maxDialogHeight = (MediaQuery.sizeOf(context).height * 0.72).clamp(
-      280.0,
-      440.0,
-    );
+    final screenSize = MediaQuery.sizeOf(context);
+    final maxDialogHeight = (screenSize.height * 0.82).clamp(320.0, 680.0);
     return showDialog<void>(
       context: context,
       builder: (dialogContext) => Dialog(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        insetPadding: const EdgeInsets.all(24),
+        insetPadding: const EdgeInsets.all(16),
         child: SizedBox(
-          width: 300,
+          width: (screenSize.width - 32).clamp(280.0, 560.0),
           child: ConstrainedBox(
             constraints: BoxConstraints(maxHeight: maxDialogHeight),
             child: AgentModelSelectorPopup(
@@ -3921,23 +3919,19 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     final workspaceName = _getBoundWorkspaceName();
     final chatTitle = _currentChatTitle.trim();
+    final primaryText = workspaceName != null && workspaceName.isNotEmpty
+        ? workspaceName
+        : (chatTitle.isNotEmpty ? chatTitle : '新对话');
 
-    final String primaryText;
-    final String secondaryText;
-    if (workspaceName != null && workspaceName.isNotEmpty) {
-      primaryText = workspaceName;
-      secondaryText = chatTitle;
-    } else {
-      primaryText = chatTitle.isNotEmpty ? chatTitle : 'New Chat';
-      secondaryText = '';
-    }
-
+    // Left capsule: avatar progress ring + 「新对话 · 本机」 in one pill;
+    // tapping opens the 本机 panel (context / Token / node routing).
     controller.setTitleContent(
       TopBarTitleContent((context) {
-        return TopBarTitleText(
-          primaryText: primaryText,
-          secondaryText: secondaryText,
-          contentColor: Theme.of(context).colorScheme.onSurface,
+        return ChatContextStatsTopBarButton(
+          viewModel: _viewModel,
+          currentChatId: _currentChatId,
+          processingStateListenable: _topBarProcessingStateNotifier,
+          idleLabelOverride: '$primaryText · 本机',
         );
       }),
       owner: _topBarTitleOwner,
@@ -3951,38 +3945,71 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
     }
     controller.setActions((context) {
       return <Widget>[
-        ChatContextStatsTopBarButton(
+        TopBarModelCapsule(
           viewModel: _viewModel,
           currentChatId: _currentChatId,
-          processingStateListenable: _topBarProcessingStateNotifier,
-        ),
-        IconButton(
-          icon: const Icon(Icons.data_usage_outlined),
-          tooltip: 'Token 用量',
-          onPressed: () {
-            final entry = ScreenRouteRegistry.toEntry(
-              screen: const SettingsScreenRoute(
-                category: SettingsCategory.usage,
-              ),
-            );
-            AppRouterGateway.navigate(
-              routeId: entry.routeId,
-              args: entry.args,
-              source: entry.source,
-            );
+          revision: _modelCapsuleRevision,
+          onPressed: () async {
+            await _openModelSelectorDialog();
+            if (!mounted) return;
+            setState(() => _modelCapsuleRevision++);
+            _updateTopBarActions();
           },
         ),
-        WorkspaceTopBarButton(
-          open: _workspaceOpen,
-          hasBoundWorkspace: _currentWorkspacePath?.trim().isNotEmpty == true,
-          onPressed: _toggleWorkspace,
-        ),
-        IconButton(
-          icon: Icon(
-            _canvasOpen ? Icons.article : Icons.article_outlined,
-          ),
-          tooltip: 'Canvas 画布（查看最后一条回复）',
-          onPressed: _toggleCanvas,
+        PopupMenuButton<String>(
+          icon: const Icon(Icons.more_vert_rounded),
+          tooltip: '更多',
+          onSelected: (value) {
+            switch (value) {
+              case 'usage':
+                final entry = ScreenRouteRegistry.toEntry(
+                  screen: const SettingsScreenRoute(
+                    category: SettingsCategory.usage,
+                  ),
+                );
+                AppRouterGateway.navigate(
+                  routeId: entry.routeId,
+                  args: entry.args,
+                  source: entry.source,
+                );
+              case 'workspace':
+                _toggleWorkspace();
+              case 'canvas':
+                _toggleCanvas();
+            }
+          },
+          itemBuilder: (context) => <PopupMenuEntry<String>>[
+            const PopupMenuItem<String>(
+              value: 'usage',
+              child: ListTile(
+                leading: Icon(Icons.data_usage_outlined),
+                title: Text('Token 用量'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'workspace',
+              child: ListTile(
+                leading: Icon(
+                  _workspaceOpen
+                      ? Icons.folder_open_outlined
+                      : Icons.folder_outlined,
+                ),
+                title: Text(_workspaceOpen ? '关闭工作区' : '工作区'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+            PopupMenuItem<String>(
+              value: 'canvas',
+              child: ListTile(
+                leading: Icon(
+                  _canvasOpen ? Icons.article : Icons.article_outlined,
+                ),
+                title: const Text('Canvas 画布'),
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ],
         ),
       ];
     }, owner: _topBarActionsOwner);
@@ -4511,15 +4538,15 @@ class _AIChatSurfaceState extends State<_AIChatSurface> {
               gradient: const LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: <Color>[Color(0xE6E8875A), Color(0xE68A5A3B)],
+                colors: <Color>[Color(0xE65E9CC4), Color(0xE63E7396)],
               ),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: const Color(0xFFFFD9A8).withValues(alpha: 0.45),
+                color: const Color(0xFFB9D9EE).withValues(alpha: 0.45),
               ),
               boxShadow: <BoxShadow>[
                 BoxShadow(
-                  color: const Color(0xFF8A5A3B).withValues(alpha: 0.35),
+                  color: const Color(0xFF3E7396).withValues(alpha: 0.35),
                   blurRadius: 16,
                   offset: const Offset(0, 6),
                 ),
