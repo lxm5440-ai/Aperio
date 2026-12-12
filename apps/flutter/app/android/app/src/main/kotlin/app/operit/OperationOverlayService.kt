@@ -915,9 +915,11 @@ class OperationOverlayService : Service() {
          * windowizes to the mini-window only then; a manual switch
          * out with no task shows just the dot, never pops the mini.
          */
+        // No explicit setTaskActive() function here: the property's
+        // synthetic setter already has that JVM signature, and an
+        // explicit one is a platform declaration clash. Callers
+        // assign the property directly (MainActivity channel handler).
         @Volatile var taskActive: Boolean = false
-
-        fun setTaskActive(active: Boolean) { taskActive = active }
 
         private const val HISTORY_KEY = "overlay_history"
         private const val HISTORY_MAX = 50

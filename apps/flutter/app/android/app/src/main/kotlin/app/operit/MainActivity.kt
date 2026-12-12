@@ -229,9 +229,8 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) { result.error("OVERLAY_SETTINGS_FAILED", e.message, null) }
                     }
                     "setTaskActive" -> {
-                        OperationOverlayService.setTaskActive(
-                            call.argument<Boolean>("active") ?: false,
-                        )
+                        OperationOverlayService.taskActive =
+                            call.argument<Boolean>("active") ?: false
                         result.success(true)
                     }
                     "appendOverlayHistory" -> {
