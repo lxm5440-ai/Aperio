@@ -551,6 +551,20 @@ jobs:
           path: tools/release/work/android-v8
           key: ${{ runner.os }}-${{ runner.arch }}-android-v8-${{ env.ANDROID_V8_VERSION }}-${{ hashFiles('tools/build_scripts/prepare_android_v8.py') }}
 
+      - name: Build delta update patch (best effort)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        continue-on-error: true
+        run: |
+          version="$(sed -n 's/^version:[[:space:]]*//p' apps/flutter/app/pubspec.yaml | head -n 1 | tr -d '[:space:]')"
+          test -n "$version"
+          shopt -s nullglob
+          apks=(tools/release/dist/operit2-app-android-*.apk)
+          test "${#apks[@]}" -gt 0
+          python -m pip install --quiet bsdiff4
+          python tools/build_scripts/make_delta_patch.py --new-apk "${apks[0]}" --version "$version" --out-dir tools/release/dist
       - name: Publish GitHub Release
         if: github.ref == 'refs/heads/main'
         env:
@@ -564,11 +578,15 @@ jobs:
           shopt -s nullglob
           apks=(tools/release/dist/operit2-app-android-*.apk)
           test "${#apks[@]}" -gt 0
+          assets=("${apks[@]}")
+          for extra in tools/release/dist/aperio-*.patch tools/release/dist/aperio-update.json; do
+            if [ -f "$extra" ]; then assets+=("$extra"); fi
+          done
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${apks[@]}" --clobber
+            gh release upload "$tag" "${assets[@]}" --clobber
             gh release edit "$tag" --title "Aperio ${tag}" --draft=false
           else
-            gh release create "$tag" "${apks[@]}" --target "$GITHUB_SHA" --title "Aperio ${tag}" --notes "Automated Android build from ${GITHUB_SHA}."
+            gh release create "$tag" "${assets[@]}" --target "$GITHUB_SHA" --title "Aperio ${tag}" --notes "Automated Android build from ${GITHUB_SHA}."
           fi
           url="$(gh release view "$tag" --json url --jq .url)"
           echo "Release: ${url}" >> "$GITHUB_STEP_SUMMARY"
